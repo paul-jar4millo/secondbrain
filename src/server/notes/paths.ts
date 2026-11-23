@@ -4,6 +4,11 @@ import { join } from "node:path";
 
 const drivePrefix = /^[A-Za-z]:/;
 
+/** Longest file or folder name common filesystems accept, in UTF-8 bytes. */
+export const maxSegmentBytes = 255;
+/** Longest note path accepted, in UTF-8 bytes (Linux `PATH_MAX`). */
+export const maxNotePathBytes = 4096;
+
 export class InvalidNotePathError extends Error {
   constructor(readonly path: string) {
     super(`Invalid note path: ${path}`);
@@ -15,8 +20,30 @@ export function isMissing(error: unknown): boolean {
   return error instanceof Error && "code" in error && error.code === "ENOENT";
 }
 
+/** True for a filesystem error caused by a name or path that is too long. */
+export function isPathTooLong(error: unknown): boolean {
+  return (
+    error instanceof Error && "code" in error && error.code === "ENAMETOOLONG"
+  );
+}
+
+/** Checks the byte limits of a note path before it reaches the filesystem. */
+export function fitsPathLimits(input: string): boolean {
+  return (
+    Buffer.byteLength(input, "utf8") <= maxNotePathBytes &&
+    input
+      .split(/[/\\]/)
+      .every((part) => Buffer.byteLength(part, "utf8") <= maxSegmentBytes)
+  );
+}
+
 export function isSafeSegment(segment: string): boolean {
-  if (segment === ".." || /^\.git$/i.test(segment) || /[\0\\]/.test(segment))
+  if (
+    segment === ".." ||
+    /^\.git$/i.test(segment) ||
+    /[\0\\]/.test(segment) ||
+    Buffer.byteLength(segment, "utf8") > maxSegmentBytes
+  )
     return false;
   if (process.platform !== "win32") return true;
   return !(
@@ -33,6 +60,7 @@ function normalize(input: string): string {
     .split("/")
     .filter((part) => part !== "" && part !== ".");
   if (
+    Buffer.byteLength(input, "utf8") > maxNotePathBytes ||
     path.startsWith("/") ||
     drivePrefix.test(segments[0] ?? "") ||
     segments.some((part) => !isSafeSegment(part))

@@ -17,7 +17,7 @@ import {
   RevisionConflictError,
   SyncPausedError,
 } from "../server/notes/index.js";
-import { isMissing } from "../server/notes/paths.js";
+import { isMissing, isPathTooLong } from "../server/notes/paths.js";
 import type { createTools } from "./tools.js";
 
 function toolResult(
@@ -74,7 +74,9 @@ function mapError(
       ),
     };
   }
-  if (error instanceof InvalidNotePathError) {
+  // The checkout root counts towards the filesystem limit, so a path within
+  // the schema limits can still be too long there; it is still bad input.
+  if (error instanceof InvalidNotePathError || isPathTooLong(error)) {
     return {
       result: toolError(
         "VALIDATION_ERROR",

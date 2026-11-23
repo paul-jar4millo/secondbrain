@@ -111,8 +111,9 @@ export interface NotesStoreConfig {
   /** Loaded before the store accepts work; a persisted pause blocks writes. */
   latch?: SyncLatch;
   /**
-   * With a remote, the first write waits for a finished sync attempt, so a
-   * restart cannot commit onto a branch that has diverged from upstream.
+   * With a remote, the first write waits for a sync attempt that reached
+   * the remote, so a restart cannot commit onto a branch that has diverged
+   * from upstream. A blocked checkout or a pause does not count as one.
    */
   syncBeforeFirstWrite?: boolean;
 }
@@ -258,7 +259,7 @@ export class NotesStore {
     });
   }
 
-  /** Waits for one finished sync attempt before the first change after boot. */
+  /** Waits for one sync attempt against the remote before the first change. */
   async #firstSync(): Promise<void> {
     if (this.#firstSyncPending) await this.syncOnce();
   }
@@ -324,15 +325,13 @@ export class NotesStore {
 
   syncOnce(): Promise<SyncState> {
     const remote = this.#remote;
-    if (!remote || this.#state.status === "conflict")
-      return Promise.resolve(this.#state);
+    if (!remote || this.#pause) return Promise.resolve(this.#state);
     if (this.#syncing) return this.#syncing;
 
     this.#syncing = this.#withLock(() =>
       this.#syncIfAllowed(remote, false),
     ).finally(() => {
       this.#syncing = undefined;
-      this.#firstSyncPending = false;
     });
     return this.#syncing;
   }
@@ -360,15 +359,14 @@ export class NotesStore {
 
   resume(): Promise<SyncState> {
     const remote = this.#remote;
-    if (!remote || this.#state.status !== "conflict")
-      return Promise.resolve(this.#state);
+    if (!remote || !this.#pause) return Promise.resolve(this.#state);
     return this.#withLock(() => this.#syncIfAllowed(remote, true));
   }
 
   /** Runs under the store lock, retaining a conflict pause through the retry. */
   async #syncIfAllowed(remote: GitRemote, resume: boolean): Promise<SyncState> {
     const previous = this.#state;
-    const paused = previous.status === "conflict";
+    const paused = this.#pause !== null;
     if (paused !== resume) return previous;
 
     const { lastSuccessAt } = previous;
@@ -383,7 +381,14 @@ export class NotesStore {
           lastError: null,
         });
       }
-      next = this.#outcomeState(await this.#git.sync(remote));
+      let outcome: SyncOutcome;
+      try {
+        outcome = await this.#git.sync(remote);
+      } finally {
+        // Only an attempt that reached the remote counts as the boot sync.
+        this.#firstSyncPending = false;
+      }
+      next = this.#outcomeState(outcome);
     } catch (error) {
       next = {
         status: error instanceof CheckoutError ? "blocked" : "error",
@@ -391,7 +396,13 @@ export class NotesStore {
         ...failure(error),
       };
     }
-    if (paused && (next.status === "blocked" || next.status === "error")) {
+    // A checkout that is not a working copy is a configuration mistake the
+    // owner must see; the pause stays saved and returns once it is fixed.
+    if (
+      paused &&
+      (next.status === "blocked" || next.status === "error") &&
+      next.code !== "not_repository"
+    ) {
       return this.#setState(
         this.#pausedState(
           this.#pause ?? this.#newPause([], {}),
@@ -485,12 +496,20 @@ export class NotesStore {
       throw error;
     }
     if (this.#state.status === "blocked") {
-      this.#setState(this.#restingState(this.#state.lastSuccessAt));
+      this.#setState(
+        this.#pause
+          ? this.#pausedState(this.#pause, summaries.conflict)
+          : this.#restingState(this.#state.lastSuccessAt),
+      );
     }
   }
 
+  /**
+   * Moves into the `blocked` state. A conflict pause hides other checkout
+   * problems, but not a missing working copy, which startup must refuse.
+   */
   #block(error: CheckoutError): void {
-    if (this.#state.status === "conflict") return;
+    if (this.#pause && error.code !== "not_repository") return;
     this.#setState({
       status: "blocked",
       lastSuccessAt: this.#state.lastSuccessAt,
@@ -529,7 +548,7 @@ export class NotesStore {
     options: WriteOptions,
     message: string,
   ): Promise<boolean> {
-    if (this.#state.status === "conflict") throw new SyncPausedError();
+    if (this.#pause) throw new SyncPausedError();
     const filename = await noteFilename(this.#root, path);
     // A clean checkout on the configured branch means the file on disk is
     // the committed note, so its revision is the base the write replaces.

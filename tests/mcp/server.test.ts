@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import SQLite from "better-sqlite3";
 import pino from "pino";
 import {
   afterAll,
@@ -1293,5 +1294,125 @@ it("bounds shutdown when an alert provider never settles", async () => {
 it("refuses to start when the notes directory is not a Git working copy", async () => {
   await expect(start({ SB_NOTES_DIR: root })).rejects.toThrow(
     "SB_NOTES_DIR must point to the root of a Git working copy",
+  );
+});
+
+it("refuses to start on a missing working copy even while a conflict pause is saved", async () => {
+  vi.spyOn(NotesGit.prototype, "sync").mockResolvedValue({
+    kind: "conflict",
+    paths: ["shared.md"],
+  });
+  const first = await start({ SB_NOTES_REMOTE: "origin" });
+  const firstClient = await connect();
+  await expect
+    .poll(() => call(firstClient, "status_get"), { timeout: 10_000 })
+    .toMatchObject({ components: { "notes-sync": { code: "conflict" } } });
+  await first.close();
+  app = undefined;
+
+  await expect(
+    start({ SB_NOTES_REMOTE: "origin", SB_NOTES_DIR: root }),
+  ).rejects.toThrow(
+    "SB_NOTES_DIR must point to the root of a Git working copy",
+  );
+
+  // The refused start leaves the saved pause in place.
+  await start({ SB_NOTES_REMOTE: "origin" });
+  const client = await connect();
+  expect(await call(client, "status_get")).toMatchObject({
+    components: { "notes-sync": { code: "conflict" } },
+  });
+  await expectToolError(
+    client,
+    "notes_write",
+    { path: "new.md", markdown: "Still paused", expectedHash: null },
+    "SYNC_PAUSED",
+  );
+});
+
+it("rejects overlong note paths as invalid input without degrading mcp", async () => {
+  await start();
+  const client = await connect();
+  for (const path of [
+    `${"a".repeat(300)}.md`,
+    `${"é".repeat(130)}.md`,
+    `${"d/".repeat(2_048)}note.md`,
+  ]) {
+    await expectToolError(client, "notes_read", { path }, "VALIDATION_ERROR");
+    await expectToolError(
+      client,
+      "notes_write",
+      { path, markdown: "Too long", expectedHash: null },
+      "VALIDATION_ERROR",
+    );
+  }
+  await expectToolError(
+    client,
+    "notes_list",
+    { prefix: `${"d".repeat(300)}/` },
+    "VALIDATION_ERROR",
+  );
+
+  // The checkout root also counts towards the OS limit, so a path within the
+  // schema limits can still fail on the filesystem.
+  vi.spyOn(NotesStore.prototype, "read").mockRejectedValueOnce(
+    Object.assign(new Error("Synthetic long path"), { code: "ENAMETOOLONG" }),
+  );
+  await expectToolError(
+    client,
+    "notes_read",
+    { path: "deep/note.md" },
+    "VALIDATION_ERROR",
+  );
+  expect(await call(client, "status_get")).toMatchObject({
+    components: { mcp: { state: "ok" } },
+  });
+});
+
+it("logs a failed save of the notes sync pause without its paths and keeps writes blocked", async () => {
+  const { logger, entries } = captureLogs();
+  const release = Promise.withResolvers<void>();
+  vi.spyOn(NotesGit.prototype, "sync").mockImplementation(async () => {
+    await release.promise;
+    return { kind: "conflict", paths: ["private-conflict.md"] };
+  });
+  await start({ SB_NOTES_REMOTE: "origin" }, { logger });
+  const client = await connect();
+
+  // Another connection removes the table, so saving the pause fails.
+  const sqlite = new SQLite(join(root, "data", "secondbrain.sqlite"));
+  try {
+    sqlite.exec("DROP TABLE notes_sync_state");
+  } finally {
+    sqlite.close();
+  }
+  release.resolve();
+
+  await expect
+    .poll(() => call(client, "status_get"), { timeout: 10_000 })
+    .toMatchObject({
+      components: {
+        "notes-sync": { code: "conflict" },
+        sqlite: {
+          state: "degraded",
+          code: "sqlite_error",
+          message: "Could not save the notes sync state; see the server log",
+        },
+      },
+    });
+  expect(entries).toContainEqual(
+    expect.objectContaining({
+      msg: "Could not save the notes sync state",
+      source: "notes_sync_state",
+      errorType: "SqliteError",
+      code: "sqlite_error",
+    }),
+  );
+  expect(JSON.stringify(entries)).not.toContain("private-conflict");
+  await expectToolError(
+    client,
+    "notes_write",
+    { path: "new.md", markdown: "Blocked", expectedHash: null },
+    "SYNC_PAUSED",
   );
 });

@@ -1,12 +1,16 @@
 import { z } from "zod";
 import { pagingShape } from "../server/data/shared.js";
+import { fitsPathLimits } from "../server/notes/paths.js";
 
-const notePath = z.string().min(1).max(4096);
+const pathLimits = {
+  message: "Path is too long: at most 4096 bytes and 255 bytes per name",
+};
+const notePath = z.string().min(1).max(4096).refine(fitsPathLimits, pathLimits);
 const noteHash = z.string().regex(/^[0-9a-f]{64}$/);
 
 export const notesListSchema = z.strictObject({
   ...pagingShape,
-  prefix: z.string().max(4096).default(""),
+  prefix: z.string().max(4096).refine(fitsPathLimits, pathLimits).default(""),
   cursor: z.string().min(1).max(131_072).optional(),
 });
 

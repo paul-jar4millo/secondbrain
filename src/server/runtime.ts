@@ -26,15 +26,30 @@ const latchSource = "notes_sync_state";
 const defaultShutdownTimeoutMs = 30_000;
 
 /** Persists the notes sync pause and reports SQLite failures to save it. */
-function sqliteLatch(db: Database, registry: StatusRegistry): SyncLatch {
+function sqliteLatch(
+  db: Database,
+  registry: StatusRegistry,
+  logger: FastifyBaseLogger,
+): SyncLatch {
   return {
     load: () => loadSyncPause(db),
     save(pause) {
       try {
         saveSyncPause(db, pause);
       } catch (error) {
+        const sqlite = sqliteFailureCode(error);
+        const code = sqlite ?? "sync_state_save_failed";
+        // The error and the pause can carry note paths; log the code only.
+        logger.error(
+          {
+            source: latchSource,
+            errorType: sqlite ? "SqliteError" : "UnexpectedError",
+            code,
+          },
+          "Could not save the notes sync state",
+        );
         void registry.reportFailure("sqlite", latchSource, {
-          code: sqliteFailureCode(error) ?? "sync_state_save_failed",
+          code,
           message: "Could not save the notes sync state; see the server log",
         });
         throw error;
@@ -175,7 +190,7 @@ export async function buildServer(
       remote: config.notesRemote
         ? { name: config.notesRemote, branch: config.notesBranch ?? "main" }
         : undefined,
-      latch: sqliteLatch(db, registry),
+      latch: sqliteLatch(db, registry, logger),
       syncBeforeFirstWrite: true,
       onStateChange: (state) => {
         if (state.code !== "not_repository")

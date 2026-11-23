@@ -38,6 +38,7 @@ import {
   RevisionConflictError,
   SyncPausedError,
 } from "./index.js";
+import { fitsPathLimits, normalizeNotePath } from "./paths.js";
 
 // Every test here spawns real Git processes; Windows under load needs more than 5 s.
 vi.setConfig({ testTimeout: 20_000 });
@@ -401,6 +402,35 @@ describe("NotesStore", () => {
     expect(await git(local, "ls-files")).toBe("Topics/Exact.md\nshared.md");
   });
 
+  it("rejects names and paths beyond the filesystem byte limits before touching the disk", async () => {
+    // Writing a 255-byte name would exceed MAX_PATH on Windows checkouts.
+    const longest = `${"é".repeat(126)}.md`;
+    expect(normalizeNotePath(`topics/${longest}`)).toBe(`topics/${longest}`);
+    expect(fitsPathLimits(`topics/${longest}`)).toBe(true);
+
+    const head = await git(local, "rev-parse", "HEAD");
+    for (const path of [
+      `${"a".repeat(253)}.md`,
+      // 130 characters but 260 UTF-8 bytes.
+      `${"é".repeat(130)}.md`,
+      `${"d".repeat(300)}/note.md`,
+      `${"d/".repeat(2_048)}note.md`,
+    ]) {
+      expect(fitsPathLimits(path)).toBe(false);
+      await expect(
+        store.write(path, "Rejected\n", { author }),
+      ).rejects.toBeInstanceOf(InvalidNotePathError);
+      await expect(store.read(path)).rejects.toBeInstanceOf(
+        InvalidNotePathError,
+      );
+    }
+    await expect(store.list(`${"d".repeat(300)}/`)).rejects.toBeInstanceOf(
+      InvalidNotePathError,
+    );
+    expect(await git(local, "rev-parse", "HEAD")).toBe(head);
+    expect(await git(local, "status", "--porcelain")).toBe("");
+  });
+
   it("rejects a file symlink", async (context) => {
     const outside = join(temp, "outside.md");
     await writeFile(outside, "Outside the notes clone\n");
@@ -736,6 +766,86 @@ describe("NotesStore", () => {
     store = await open();
     await store.write("other.md", "No gate", { author });
     expect(sync).not.toHaveBeenCalled();
+  });
+
+  it("keeps the first write waiting until a sync reaches the remote, through a blocked boot and a resume", async () => {
+    await store.stop();
+    const sync = vi
+      .spyOn(NotesGit.prototype, "sync")
+      .mockResolvedValue({ kind: "ok" });
+
+    // A dirty checkout at boot fails before any fetch, so it does not count.
+    await writeFile(join(local, "stray.md"), "Untracked\n");
+    store = await open({ syncBeforeFirstWrite: true });
+    expect(await store.syncOnce()).toMatchObject({
+      status: "blocked",
+      code: "dirty",
+    });
+    expect(sync).not.toHaveBeenCalled();
+    await rm(join(local, "stray.md"));
+    await store.write("first.md", "After the fix\n", { author });
+    expect(sync).toHaveBeenCalledTimes(1);
+    await store.write("second.md", "No second wait\n", { author });
+    expect(sync).toHaveBeenCalledTimes(1);
+
+    // A successful resume is the boot sync of a store that started paused.
+    await store.stop();
+    sync.mockClear();
+    let saved: SyncPause | null = {
+      code: "conflict",
+      since: "2026-11-23T10:00:00.000Z",
+      lastSuccessAt: null,
+      preRebaseOid: null,
+      upstreamOid: null,
+      paths: ["shared.md"],
+    };
+    const latch: SyncLatch = {
+      load: () => saved,
+      save: (pause) => {
+        saved = pause;
+      },
+    };
+    store = await open({ latch, syncBeforeFirstWrite: true });
+    expect((await store.resume()).status).toBe("ok");
+    expect(saved).toBeNull();
+    expect(sync).toHaveBeenCalledTimes(1);
+    await store.write("third.md", "After resume\n", { author });
+    expect(sync).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a missing working copy even while a conflict pause is saved", async () => {
+    const plain = join(temp, "plain");
+    await mkdir(plain);
+    const pause: SyncPause = {
+      code: "conflict",
+      since: "2026-11-23T10:00:00.000Z",
+      lastSuccessAt: null,
+      preRebaseOid: null,
+      upstreamOid: null,
+      paths: ["shared.md"],
+    };
+    const save = vi.fn();
+    const notGit = await open({
+      root: plain,
+      latch: { load: () => pause, save },
+    });
+    expect(notGit.syncState).toMatchObject({
+      status: "blocked",
+      code: "not_repository",
+    });
+    expect(await notGit.resume()).toMatchObject({ code: "not_repository" });
+    expect(await notGit.syncOnce()).toMatchObject({ code: "not_repository" });
+    await expect(
+      notGit.write("new.md", "Blocked", { author }),
+    ).rejects.toBeInstanceOf(SyncPausedError);
+    expect(save).not.toHaveBeenCalled();
+
+    // Other checkout problems keep the pause in front.
+    await writeFile(join(local, "stray.md"), "Untracked\n");
+    await store.stop();
+    store = await open({ latch: { load: () => pause, save } });
+    expect(store.syncState).toMatchObject({ status: "conflict" });
+    expect(save).not.toHaveBeenCalled();
   });
 
   it("aborts the rebase even when conflict inspection fails", async () => {
