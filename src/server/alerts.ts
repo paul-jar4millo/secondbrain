@@ -1,7 +1,7 @@
 import type { ServerConfig } from "./config.js";
 import type { ComponentState } from "./status.js";
 
-export type AlertSeverity = "degraded" | "down" | "resolved";
+export type AlertSeverity = "degraded" | "paused" | "down" | "resolved";
 
 /**
  * What leaves the server. It holds only allowlisted fields: the component
@@ -57,6 +57,7 @@ function ntfyPriorityFor(severity: AlertSeverity): string {
   switch (severity) {
     case "down":
       return "urgent";
+    case "paused":
     case "degraded":
       return "high";
     case "resolved":
@@ -68,6 +69,8 @@ function ntfyTagsFor(severity: AlertSeverity): string {
   switch (severity) {
     case "down":
       return "rotating_light";
+    case "paused":
+      return "pause_button";
     case "degraded":
       return "warning";
     case "resolved":

@@ -1,9 +1,17 @@
+import { PassThrough } from "node:stream";
 import pino from "pino";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { VERSION } from "../index.js";
 import { type FetchLike, NtfyAlerter } from "./alerts.js";
-import { buildApp } from "./app.js";
+import {
+  buildApp,
+  DEFAULT_BODY_LIMIT,
+  DEFAULT_CONNECTION_TIMEOUT_MS,
+  DEFAULT_KEEP_ALIVE_TIMEOUT_MS,
+  DEFAULT_REQUEST_TIMEOUT_MS,
+} from "./app.js";
 import { loadConfig } from "./config.js";
+import { createLogger } from "./logger.js";
 import { StatusRegistry } from "./status.js";
 
 describe("HTTP server routes", () => {
@@ -106,5 +114,61 @@ describe("HTTP server routes", () => {
     });
     expect(response.body).not.toContain("network down");
     registry.close();
+  });
+
+  it("serializes paused state in GET /status and applies hardening limits", async () => {
+    const registry = new StatusRegistry();
+    await registry.report("notes", {
+      state: "paused",
+      code: "conflict",
+      message: "Notes sync stopped on a rebase conflict",
+    });
+    const app = createTestApp(registry);
+
+    const response = await app.inject({ method: "GET", url: "/status" });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({
+      overall: "paused",
+      components: {
+        notes: {
+          state: "paused",
+          code: "conflict",
+        },
+      },
+    });
+    expect(app.initialConfig.bodyLimit).toBe(DEFAULT_BODY_LIMIT);
+    expect(app.server.requestTimeout).toBe(DEFAULT_REQUEST_TIMEOUT_MS);
+    expect(app.initialConfig.connectionTimeout).toBe(
+      DEFAULT_CONNECTION_TIMEOUT_MS,
+    );
+    expect(app.initialConfig.keepAliveTimeout).toBe(
+      DEFAULT_KEEP_ALIVE_TIMEOUT_MS,
+    );
+  });
+
+  it("redacts authorization headers and secret fields in pino logs", () => {
+    const chunks: string[] = [];
+    const stream = new PassThrough();
+    stream.on("data", (chunk: Buffer) => chunks.push(chunk.toString("utf8")));
+
+    const logger = createLogger("info", stream);
+    logger.info(
+      {
+        req: { headers: { authorization: "Bearer synthetic-bearer-123" } },
+        config: {
+          token: "synthetic-token-456",
+          webhookUrl: "https://discord.example/secret-webhook",
+          ntfyUrl: "https://ntfy.example/secret-topic",
+        },
+      },
+      "Request handled",
+    );
+
+    const output = chunks.join("");
+    expect(output).toContain("[REDACTED]");
+    expect(output).not.toContain("synthetic-bearer-123");
+    expect(output).not.toContain("synthetic-token-456");
+    expect(output).not.toContain("secret-webhook");
+    expect(output).not.toContain("secret-topic");
   });
 });

@@ -2,6 +2,13 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
+import type { Database } from "../data/db.js";
+import {
+  getNotesSyncState,
+  type PersistedNotesSyncState,
+  type SaveNotesSyncStateInput,
+  saveNotesSyncState,
+} from "../data/sync.js";
 import {
   CheckoutError,
   type CheckoutProblem,
@@ -73,6 +80,10 @@ export interface SyncState {
   readonly lastSuccessAt: string | null;
   readonly code: SyncCode | null;
   readonly lastError: string | null;
+  /** Timestamp when the current conflict pause started, when persisted. */
+  readonly issueSince?: string;
+  /** Upstream OID that triggered the latched conflict pause, when persisted. */
+  readonly conflictUpstreamOid?: string;
   /** Set when the state change callback threw or rejected for this state. */
   readonly observerFailed?: true;
 }
@@ -81,6 +92,8 @@ export interface NotesStoreConfig {
   root: string;
   committer: GitIdentity;
   remote?: GitRemote;
+  /** SQLite database used to persist sync pause state across restarts. */
+  db?: Database;
   /** Deadline for each Git command, network ones included. */
   gitTimeoutMs?: number;
   /**
@@ -138,7 +151,9 @@ export class NotesStore {
   readonly #root: string;
   readonly #git: NotesGit;
   readonly #remote: GitRemote | undefined;
+  readonly #db: Database | undefined;
   readonly #onStateChange: NotesStoreConfig["onStateChange"];
+  #persisted: PersistedNotesSyncState | null = null;
   #tail: Promise<void> = Promise.resolve();
   #state: SyncState;
   #conflictingPaths: readonly string[] = [];
@@ -155,6 +170,7 @@ export class NotesStore {
   constructor(config: NotesStoreConfig) {
     this.#root = resolve(config.root);
     this.#remote = config.remote && { ...config.remote };
+    this.#db = config.db;
     this.#git = new NotesGit(
       this.#root,
       { ...config.committer },
@@ -162,7 +178,10 @@ export class NotesStore {
       config.gitTimeoutMs ?? defaultGitTimeoutMs,
     );
     this.#onStateChange = config.onStateChange;
-    this.#state = this.#restingState(null);
+    if (this.#db) {
+      this.#persisted = getNotesSyncState(this.#db);
+    }
+    this.#state = this.#initialState();
   }
 
   /** Checks the working copy and reports a problem as the `blocked` state. */
@@ -280,6 +299,12 @@ export class NotesStore {
     this.#timer = undefined;
   }
 
+  /** Stops periodic sync and waits for any in-flight operation to finish. */
+  async close(): Promise<void> {
+    this.stop();
+    await this.#tail;
+  }
+
   /** Retries sync after a conflict; the pause ends only if it succeeds. */
   resume(): Promise<SyncState> {
     const remote = this.#remote;
@@ -294,8 +319,10 @@ export class NotesStore {
     const paused = previous.status === "conflict";
     if (paused !== resume) return previous;
 
+    const attemptAt = Date.now();
     const { lastSuccessAt } = previous;
     let next: SyncState;
+    let outcome: SyncOutcome | undefined;
     try {
       await this.#git.ready();
       if (!paused) {
@@ -306,7 +333,38 @@ export class NotesStore {
           lastError: null,
         });
       }
-      next = this.#outcomeState(await this.#git.sync(remote));
+      outcome = await this.#git.sync(
+        remote,
+        ({ preRebaseOid, upstreamOid }) => {
+          if (paused) {
+            this.#persist({
+              phase: "paused",
+              lastAttemptAt: attemptAt,
+              lastSuccessAt: this.#persisted?.lastSuccessAt ?? null,
+              lastPushedOid: this.#persisted?.lastPushedOid ?? null,
+              preRebaseOid,
+              upstreamOid,
+              conflictUpstreamOid:
+                this.#persisted?.conflictUpstreamOid ?? upstreamOid,
+              issueCode: "conflict",
+              issueSince: this.#persisted?.issueSince ?? attemptAt,
+            });
+          } else {
+            this.#persist({
+              phase: "syncing",
+              lastAttemptAt: attemptAt,
+              lastSuccessAt: this.#persisted?.lastSuccessAt ?? null,
+              lastPushedOid: this.#persisted?.lastPushedOid ?? null,
+              preRebaseOid,
+              upstreamOid,
+              conflictUpstreamOid: null,
+              issueCode: null,
+              issueSince: null,
+            });
+          }
+        },
+      );
+      next = this.#outcomeState(outcome);
     } catch (error) {
       next = {
         status: error instanceof CheckoutError ? "blocked" : "error",
@@ -315,13 +373,44 @@ export class NotesStore {
       };
     }
     if (paused && (next.status === "blocked" || next.status === "error")) {
+      const issueSince = this.#persisted?.issueSince ?? attemptAt;
+      const conflictUpstreamOid =
+        this.#persisted?.conflictUpstreamOid ??
+        previous.conflictUpstreamOid ??
+        null;
+      if (conflictUpstreamOid !== null) {
+        this.#persist({
+          phase: "paused",
+          lastAttemptAt: attemptAt,
+          lastSuccessAt: this.#persisted?.lastSuccessAt ?? null,
+          lastPushedOid: this.#persisted?.lastPushedOid ?? null,
+          preRebaseOid:
+            outcome?.kind === "error"
+              ? (outcome.preRebaseOid ?? this.#persisted?.preRebaseOid ?? null)
+              : (this.#persisted?.preRebaseOid ?? null),
+          upstreamOid:
+            outcome?.kind === "error"
+              ? (outcome.upstreamOid ?? this.#persisted?.upstreamOid ?? null)
+              : (this.#persisted?.upstreamOid ?? null),
+          conflictUpstreamOid,
+          issueCode: "conflict",
+          issueSince,
+        });
+      }
       return this.#setState({
         status: "conflict",
         lastSuccessAt,
         code: "conflict",
         lastError: `Notes sync is paused after a conflict. Retry failed: ${next.lastError}`,
+        ...(previous.issueSince !== undefined && {
+          issueSince: previous.issueSince,
+        }),
+        ...(previous.conflictUpstreamOid !== undefined && {
+          conflictUpstreamOid: previous.conflictUpstreamOid,
+        }),
       });
     }
+    this.#persistOutcome(next, outcome, attemptAt);
     if (next.status === "ok") this.#conflictingPaths = [];
     return this.#setState(next);
   }
@@ -338,11 +427,21 @@ export class NotesStore {
     }
     if (outcome.kind === "conflict") {
       this.#conflictingPaths = outcome.paths;
+      const issueSince =
+        this.#persisted?.phase === "paused" &&
+        this.#persisted.issueCode === "conflict" &&
+        this.#persisted.issueSince !== null
+          ? new Date(this.#persisted.issueSince).toISOString()
+          : new Date().toISOString();
       return {
         status: "conflict",
         lastSuccessAt,
         code: "conflict",
         lastError: summaries.conflict,
+        ...(this.#db !== undefined && {
+          issueSince,
+          conflictUpstreamOid: outcome.upstreamOid,
+        }),
       };
     }
     const code =
@@ -350,6 +449,105 @@ export class NotesStore {
         ? "timeout"
         : (`${outcome.step}_failed` as const);
     return { status: "error", lastSuccessAt, code, lastError: summaries[code] };
+  }
+
+  #initialState(): SyncState {
+    const lastSuccessAt =
+      this.#persisted?.lastSuccessAt !== null &&
+      this.#persisted?.lastSuccessAt !== undefined
+        ? new Date(this.#persisted.lastSuccessAt).toISOString()
+        : null;
+    if (
+      this.#remote &&
+      this.#persisted?.phase === "paused" &&
+      this.#persisted.issueCode === "conflict"
+    ) {
+      return {
+        status: "conflict",
+        lastSuccessAt,
+        code: "conflict",
+        lastError: summaries.conflict,
+        ...(this.#persisted.issueSince !== null && {
+          issueSince: new Date(this.#persisted.issueSince).toISOString(),
+        }),
+        ...(this.#persisted.conflictUpstreamOid !== null && {
+          conflictUpstreamOid: this.#persisted.conflictUpstreamOid,
+        }),
+      };
+    }
+    return this.#restingState(lastSuccessAt);
+  }
+
+  #persist(input: SaveNotesSyncStateInput): void {
+    if (!this.#db) return;
+    this.#persisted = saveNotesSyncState(this.#db, input);
+  }
+
+  #persistOutcome(
+    next: SyncState,
+    outcome: SyncOutcome | undefined,
+    attemptAt: number,
+  ): void {
+    if (!this.#db) return;
+    if (next.status === "ok" && outcome?.kind === "ok") {
+      const successAt = next.lastSuccessAt
+        ? Date.parse(next.lastSuccessAt)
+        : Date.now();
+      this.#persist({
+        phase: "idle",
+        lastAttemptAt: attemptAt,
+        lastSuccessAt: successAt,
+        lastPushedOid: outcome.pushedOid,
+        preRebaseOid: outcome.preRebaseOid,
+        upstreamOid: outcome.upstreamOid,
+        conflictUpstreamOid: null,
+        issueCode: null,
+        issueSince: null,
+      });
+      return;
+    }
+    if (next.status === "conflict" && outcome?.kind === "conflict") {
+      const issueSince = next.issueSince
+        ? Date.parse(next.issueSince)
+        : Date.now();
+      this.#persist({
+        phase: "paused",
+        lastAttemptAt: attemptAt,
+        lastSuccessAt: this.#persisted?.lastSuccessAt ?? null,
+        lastPushedOid: this.#persisted?.lastPushedOid ?? null,
+        preRebaseOid: outcome.preRebaseOid,
+        upstreamOid: outcome.upstreamOid,
+        conflictUpstreamOid: outcome.upstreamOid,
+        issueCode: "conflict",
+        issueSince,
+      });
+      return;
+    }
+    const phase = next.status === "blocked" ? "paused" : "degraded";
+    const issueCode = next.code ?? "sync_failed";
+    const issueSince =
+      this.#persisted?.phase === phase &&
+      this.#persisted.issueCode === issueCode &&
+      this.#persisted.issueSince !== null
+        ? this.#persisted.issueSince
+        : Date.now();
+    this.#persist({
+      phase,
+      lastAttemptAt: attemptAt,
+      lastSuccessAt: this.#persisted?.lastSuccessAt ?? null,
+      lastPushedOid: this.#persisted?.lastPushedOid ?? null,
+      preRebaseOid:
+        outcome?.kind === "error"
+          ? (outcome.preRebaseOid ?? this.#persisted?.preRebaseOid ?? null)
+          : (this.#persisted?.preRebaseOid ?? null),
+      upstreamOid:
+        outcome?.kind === "error"
+          ? (outcome.upstreamOid ?? this.#persisted?.upstreamOid ?? null)
+          : (this.#persisted?.upstreamOid ?? null),
+      conflictUpstreamOid: null,
+      issueCode,
+      issueSince,
+    });
   }
 
   #restingState(lastSuccessAt: string | null): SyncState {
@@ -370,6 +568,23 @@ export class NotesStore {
       throw error;
     }
     if (this.#state.status === "blocked") {
+      if (
+        this.#db &&
+        this.#persisted?.phase === "paused" &&
+        this.#persisted.issueCode !== "conflict"
+      ) {
+        this.#persist({
+          phase: "idle",
+          lastAttemptAt: this.#persisted.lastAttemptAt,
+          lastSuccessAt: this.#persisted.lastSuccessAt,
+          lastPushedOid: this.#persisted.lastPushedOid,
+          preRebaseOid: this.#persisted.preRebaseOid,
+          upstreamOid: this.#persisted.upstreamOid,
+          conflictUpstreamOid: null,
+          issueCode: null,
+          issueSince: null,
+        });
+      }
       this.#setState(this.#restingState(this.#state.lastSuccessAt));
     }
   }

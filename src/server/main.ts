@@ -1,8 +1,5 @@
-import pino from "pino";
-import { createAlertersFromConfig } from "./alerts.js";
-import { buildApp } from "./app.js";
 import { ConfigError, loadConfig, type ServerConfig } from "./config.js";
-import { ALERTS_COMPONENT, StatusRegistry } from "./status.js";
+import { createServerRuntime } from "./runtime.js";
 
 async function main(): Promise<void> {
   let config: ServerConfig;
@@ -16,28 +13,8 @@ async function main(): Promise<void> {
     return;
   }
 
-  const logger = pino({ level: config.logLevel });
-  const alerters = createAlertersFromConfig(config);
-  const registry = new StatusRegistry({ alerters, logger });
-
-  if (alerters.length === 0) {
-    await registry.report(
-      ALERTS_COMPONENT,
-      { state: "disabled", message: "No alert channels configured" },
-      { notify: false },
-    );
-  } else {
-    await registry.report(
-      ALERTS_COMPONENT,
-      {
-        state: "ok",
-        message: `Alert channels active (${alerters.map(({ name }) => name).join(", ")})`,
-      },
-      { notify: false },
-    );
-  }
-
-  const app = buildApp({ config, registry, logger });
+  const runtime = await createServerRuntime({ config });
+  const { app, logger } = runtime;
 
   let shuttingDown = false;
   const shutdown = async (signal: NodeJS.Signals): Promise<void> => {
@@ -47,8 +24,7 @@ async function main(): Promise<void> {
     shuttingDown = true;
     logger.info({ signal }, "Shutting down server");
     try {
-      registry.close();
-      await app.close();
+      await runtime.close();
       process.exit(0);
     } catch (error) {
       logger.error({ err: error }, "Error while closing server");
@@ -71,6 +47,9 @@ async function main(): Promise<void> {
     logger.info({ address, dataDir: config.dataDir }, "Server listening");
   } catch (error) {
     logger.error({ err: error }, "Failed to start server");
+    await runtime.close().catch((closeError: unknown) => {
+      logger.error({ err: closeError }, "Error while closing server");
+    });
     process.exitCode = 1;
   }
 }

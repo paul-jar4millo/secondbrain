@@ -5,8 +5,8 @@ import {
   type AlertSeverity,
 } from "./alerts.js";
 
-export type ComponentState = "ok" | "degraded" | "down" | "disabled";
-export type OverallState = "ok" | "degraded" | "down";
+export type ComponentState = "ok" | "degraded" | "paused" | "down" | "disabled";
+export type OverallState = "ok" | "degraded" | "paused" | "down";
 
 export interface ComponentStatus {
   state: ComponentState;
@@ -65,7 +65,8 @@ const identifier = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const rank: Record<AlertSeverity, number> = {
   resolved: 0,
   degraded: 1,
-  down: 2,
+  paused: 2,
+  down: 3,
 };
 
 /** What one channel has received for one component. */
@@ -140,7 +141,10 @@ export class StatusRegistry {
     const status = this.storeComponent(name, input, nowIso, previous);
     if (name === ALERTS_COMPONENT) return Promise.resolve();
 
-    const unhealthy = status.state === "degraded" || status.state === "down";
+    const unhealthy =
+      status.state === "degraded" ||
+      status.state === "paused" ||
+      status.state === "down";
     if (
       status.state === "disabled" ||
       (options.notify === false && !unhealthy)
@@ -153,7 +157,7 @@ export class StatusRegistry {
     const incident = this.incident(name);
     const current = incident.desired?.severity;
     const severity: AlertSeverity = unhealthy
-      ? (status.state as "degraded" | "down")
+      ? (status.state as "degraded" | "paused" | "down")
       : "resolved";
     const unchanged =
       severity === "resolved"
@@ -183,7 +187,9 @@ export class StatusRegistry {
       if (status.state === "down") {
         return "down";
       }
-      if (status.state === "degraded") {
+      if (status.state === "paused") {
+        worst = "paused";
+      } else if (status.state === "degraded" && worst === "ok") {
         worst = "degraded";
       }
     }

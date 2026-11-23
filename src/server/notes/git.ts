@@ -69,9 +69,25 @@ export class GitTimeoutError extends Error {
 }
 
 export type SyncOutcome =
-  | { kind: "ok" }
-  | { kind: "conflict"; paths: string[] }
-  | { kind: "error"; step: "fetch" | "rebase" | "push"; cause: unknown };
+  | {
+      kind: "ok";
+      preRebaseOid: string;
+      upstreamOid: string;
+      pushedOid: string;
+    }
+  | {
+      kind: "conflict";
+      paths: string[];
+      preRebaseOid: string;
+      upstreamOid: string;
+    }
+  | {
+      kind: "error";
+      step: "fetch" | "rebase" | "push";
+      cause: unknown;
+      preRebaseOid?: string;
+      upstreamOid?: string;
+    };
 
 export class NotesGit {
   #gitDir: string | undefined;
@@ -228,14 +244,23 @@ export class NotesGit {
     }
   }
 
-  async sync(remote: GitRemote): Promise<SyncOutcome> {
+  async sync(
+    remote: GitRemote,
+    onFetched?: (oids: { preRebaseOid: string; upstreamOid: string }) => void,
+  ): Promise<SyncOutcome> {
     const branch = `refs/heads/${remote.branch}`;
     await this.run(["check-ref-format", branch]);
+    const preRebaseOid = await this.head();
+    let upstreamOid: string;
     try {
       await this.run(["fetch", "--no-tags", "--", remote.name, branch]);
+      upstreamOid = (
+        await this.run(["rev-parse", "--verify", "FETCH_HEAD"])
+      ).trimEnd();
     } catch (cause) {
-      return { kind: "error", step: "fetch", cause };
+      return { kind: "error", step: "fetch", cause, preRebaseOid };
     }
+    onFetched?.({ preRebaseOid, upstreamOid });
     try {
       // Replaying every local commit, even when upstream already has the same
       // change, keeps one commit per agent write and so its authorship.
@@ -260,15 +285,16 @@ export class NotesGit {
         await this.#abortRebase();
       }
       return paths.length
-        ? { kind: "conflict", paths }
-        : { kind: "error", step: "rebase", cause };
+        ? { kind: "conflict", paths, preRebaseOid, upstreamOid }
+        : { kind: "error", step: "rebase", cause, preRebaseOid, upstreamOid };
     }
     try {
       await this.run(["push", "--", remote.name, `HEAD:${branch}`]);
     } catch (cause) {
-      return { kind: "error", step: "push", cause };
+      return { kind: "error", step: "push", cause, preRebaseOid, upstreamOid };
     }
-    return { kind: "ok" };
+    const pushedOid = await this.head();
+    return { kind: "ok", preRebaseOid, upstreamOid, pushedOid };
   }
 
   async #abortRebase(): Promise<void> {
