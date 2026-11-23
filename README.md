@@ -117,3 +117,9 @@ timestamp. The snapshot digest uses only the paths and bytes of imported
 files. An interrupted run can resume against the same notes checkout and
 database using `vault-import-manifest.json` in `SB_IMPORT_STATE_DIR`, which
 defaults to `SB_DATA_DIR`.
+
+## Deploy
+
+The server ships as a container image (`ghcr.io/paul-jar4millo/secondbrain-mcp`)
+that runs with Compose. See [docs/deploy.md](docs/deploy.md) for first-time
+setup, upgrades and backups.
