@@ -6,6 +6,7 @@ import {
   mkdir,
   readdir,
   readFile,
+  realpath,
   rename,
   rm,
   writeFile,
@@ -99,6 +100,20 @@ async function headCommit(git: NotesGit): Promise<string | null> {
   }
 }
 
+async function resolveDestination(directory: string): Promise<string> {
+  try {
+    return await realpath(directory);
+  } catch (error) {
+    if (!isMissing(error)) throw error;
+    const parent = path.dirname(directory);
+    if (parent === directory) throw error;
+    return path.join(
+      await resolveDestination(parent),
+      path.basename(directory),
+    );
+  }
+}
+
 function inside(child: string, parent: string): boolean {
   const relative = path.relative(parent, child);
   return (
@@ -113,7 +128,7 @@ function tableHasRows(db: SQLite.Database, table: string): boolean {
   return db.prepare(`SELECT 1 FROM main.${quoted} LIMIT 1`).get() !== undefined;
 }
 
-async function assertEmptyDatabase(databasePath: string): Promise<void> {
+async function inspectDatabaseFile(databasePath: string) {
   const info = await lstat(databasePath).catch((error: unknown) => {
     if (!isMissing(error)) throw error;
   });
@@ -123,6 +138,10 @@ async function assertEmptyDatabase(databasePath: string): Promise<void> {
       "SB_DATA_DIR must hold a regular, unlinked SQLite database.",
     );
   }
+  return info;
+}
+
+function assertEmptyDatabase(databasePath: string): void {
   const db = new SQLite(databasePath, { readonly: true, fileMustExist: true });
   try {
     const tables = db
@@ -353,9 +372,18 @@ export async function applyVaultImport(
   plan: VaultImportPlan,
   options: ApplyVaultOptions,
 ): Promise<VaultImportApplySummary> {
-  const dataDir = path.resolve(options.dataDir);
-  const notesDir = path.resolve(options.notesDir);
-  const stateDir = path.resolve(options.stateDir ?? dataDir);
+  const [dataDir, notesDir, stateDir, sourceRoot] = await Promise.all([
+    resolveDestination(path.resolve(options.dataDir)),
+    realpath(path.resolve(options.notesDir)).catch((cause: unknown) => {
+      throw new ImportError(
+        3,
+        "SB_NOTES_DIR must point to an existing Git working copy.",
+        { cause },
+      );
+    }),
+    resolveDestination(path.resolve(options.stateDir ?? options.dataDir)),
+    realpath(plan.sourceRoot),
+  ]);
   if (inside(dataDir, notesDir) || inside(stateDir, notesDir)) {
     throw new ImportError(
       3,
@@ -363,8 +391,8 @@ export async function applyVaultImport(
     );
   }
   if (
-    [notesDir, dataDir, stateDir].some((dir) => inside(dir, plan.sourceRoot)) ||
-    inside(plan.sourceRoot, notesDir)
+    [notesDir, dataDir, stateDir].some((dir) => inside(dir, sourceRoot)) ||
+    inside(sourceRoot, notesDir)
   ) {
     throw new ImportError(
       3,
@@ -372,6 +400,7 @@ export async function applyVaultImport(
     );
   }
   const databasePath = path.join(dataDir, "secondbrain.sqlite");
+  const databaseFile = await inspectDatabaseFile(databasePath);
   const manifestPath = path.join(stateDir, "vault-import-manifest.json");
   const manifest = await readManifest(manifestPath);
   if (
@@ -416,7 +445,7 @@ export async function applyVaultImport(
         "Refusing to overwrite an existing or dirty notes checkout. Use an empty notes checkout.",
       );
     }
-    await assertEmptyDatabase(databasePath);
+    if (databaseFile) assertEmptyDatabase(databasePath);
     await writeManifest(manifestPath, {
       snapshotDigest: plan.snapshotDigest,
       notesDir,

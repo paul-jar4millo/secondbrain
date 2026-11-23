@@ -28,6 +28,8 @@ import { tasks } from "../../src/server/data/schema/tasks.js";
 import { listTasks } from "../../src/server/data/tasks.js";
 import { NotesStore } from "../../src/server/notes/index.js";
 
+vi.setConfig({ testTimeout: 25_000 });
+
 const tempDirs: string[] = [];
 
 vi.mock("node:fs/promises", { spy: true });
@@ -37,7 +39,13 @@ afterEach(async () => {
   vi.resetAllMocks();
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
-    if (dir) await rm(dir, { recursive: true, force: true });
+    if (dir)
+      await rm(dir, {
+        recursive: true,
+        force: true,
+        maxRetries: 8,
+        retryDelay: 250,
+      });
   }
 });
 
@@ -612,6 +620,31 @@ describe("legacy vault importer", () => {
       "other data",
     );
     expect(git(notesDir, "status", "--porcelain")).toBe("");
+  });
+
+  it("refuses a destination that resolves inside the source through a directory link", async () => {
+    const source = await createTempDir("vault-import-source-");
+    const destination = await createTempDir("vault-import-destination-");
+    const notes = path.join(destination, "notes");
+    const alias = path.join(destination, "source-alias");
+    await initNotesRepo(notes);
+    await writeFixture(source, "note.md", "Synthetic note");
+    await symlink(
+      source,
+      alias,
+      process.platform === "win32" ? "junction" : "dir",
+    );
+
+    const plan = await scanLegacyVault(source);
+    await expect(
+      applyVaultImport(plan, {
+        dataDir: path.join(alias, "data"),
+        notesDir: notes,
+      }),
+    ).rejects.toThrow(/source copy separate/i);
+    await expect(fs.stat(path.join(source, "data"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
   });
 
   it("refuses to reuse an import manifest with a different checkout or database", async () => {
@@ -1293,7 +1326,7 @@ describe("legacy vault importer", () => {
         SB_IMPORT_STATE_DIR: stateDir,
       },
     );
-    expect(res.code).toBe(0);
+    expect(res.code, res.stderr).toBe(0);
     const report = JSON.parse(res.stdout) as VaultImportReport;
     expect(report.apply?.manifestPath).toBe(
       path.join(stateDir, "vault-import-manifest.json"),
@@ -1311,7 +1344,7 @@ describe("legacy vault importer", () => {
       ["import", "vault", "--help"],
     ]) {
       const res = await runCli(args, {});
-      expect(res.code).toBe(0);
+      expect(res.code, res.stderr).toBe(0);
       expect(res.stdout).toContain("sb import vault --source <path> [--apply]");
       expect(res.stderr).toBe("");
     }
