@@ -37,7 +37,7 @@ jobs:
 
   publish:
     name: Publish image to GHCR
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
