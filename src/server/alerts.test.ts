@@ -1,9 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import {
-  AlertDeliveryError,
+  AlertChannelError,
   type AlertEvent,
-  CompositeAlerter,
-  createAlerterFromConfig,
+  createAlertersFromConfig,
   DiscordWebhookAlerter,
   type FetchLike,
   NtfyAlerter,
@@ -13,24 +12,29 @@ const sampleEvent: AlertEvent = {
   component: "notes-sync",
   severity: "down",
   previousState: "ok",
-  message: "rebase conflict on daily/2026-11-23.md",
+  code: "conflict",
   timestamp: "2026-11-23T00:00:00.000Z",
 };
 
+const ntfyUrl = "https://ntfy.example.com/synthetic-topic-secret";
+const discordUrl = "https://discord.com/api/webhooks/1/synthetic-token-secret";
+
+function okFetch(status = 200) {
+  return vi.fn<FetchLike>(
+    async () => new Response(status === 204 ? null : "ok", { status }),
+  );
+}
+
 describe("NtfyAlerter", () => {
   it("posts plain text with Title, Priority, and Tags headers", async () => {
-    const fetchMock = vi.fn<FetchLike>(
-      async () => new Response("ok", { status: 200 }),
-    );
-    const alerter = new NtfyAlerter("https://ntfy.example.com/secondbrain", {
-      fetch: fetchMock,
-    });
+    const fetchMock = okFetch();
+    const alerter = new NtfyAlerter(ntfyUrl, { fetch: fetchMock });
 
     await alerter.send(sampleEvent);
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0] ?? [];
-    expect(url).toBe("https://ntfy.example.com/secondbrain");
+    expect(url).toBe(ntfyUrl);
     expect(init?.method).toBe("POST");
     expect(init?.headers).toEqual({
       "Content-Type": "text/plain; charset=utf-8",
@@ -38,43 +42,23 @@ describe("NtfyAlerter", () => {
       Priority: "urgent",
       Tags: "rotating_light",
     });
-    expect(init?.body).toContain("Component: notes-sync");
-    expect(init?.body).toContain("Severity: down");
-    expect(init?.body).toContain("rebase conflict on daily/2026-11-23.md");
+    expect(init?.body).toBe(
+      [
+        "Component: notes-sync",
+        "Severity: down",
+        "Previous state: ok",
+        "Code: conflict",
+        "Timestamp: 2026-11-23T00:00:00.000Z",
+        "Details: see /status",
+      ].join("\n"),
+    );
   });
 
-  it("uses warning headers for degraded alerts", async () => {
-    const fetchMock = vi.fn<FetchLike>(
-      async () => new Response("ok", { status: 200 }),
-    );
-    const alerter = new NtfyAlerter("https://ntfy.example.com/secondbrain", {
-      fetch: fetchMock,
-    });
+  it("uses warning headers for degraded alerts and resolved headers for recovery", async () => {
+    const fetchMock = okFetch();
+    const alerter = new NtfyAlerter(ntfyUrl, { fetch: fetchMock });
 
-    await alerter.send({
-      component: "queue",
-      severity: "degraded",
-      previousState: "ok",
-      message: "backlog growing",
-      timestamp: "2026-11-23T00:02:00.000Z",
-    });
-
-    const [, init] = fetchMock.mock.calls[0] ?? [];
-    expect(init?.headers).toMatchObject({
-      Title: "[secondbrain] queue is degraded",
-      Priority: "high",
-      Tags: "warning",
-    });
-  });
-
-  it("uses resolved headers for recovery alerts", async () => {
-    const fetchMock = vi.fn<FetchLike>(
-      async () => new Response("ok", { status: 200 }),
-    );
-    const alerter = new NtfyAlerter("https://ntfy.example.com/secondbrain", {
-      fetch: fetchMock,
-    });
-
+    await alerter.send({ ...sampleEvent, severity: "degraded" });
     await alerter.send({
       component: "notes-sync",
       severity: "resolved",
@@ -82,127 +66,86 @@ describe("NtfyAlerter", () => {
       timestamp: "2026-11-23T00:05:00.000Z",
     });
 
-    const [, init] = fetchMock.mock.calls[0] ?? [];
-    expect(init?.headers).toMatchObject({
+    expect(fetchMock.mock.calls[0]?.[1]?.headers).toMatchObject({
+      Title: "[secondbrain] notes-sync is degraded",
+      Priority: "high",
+      Tags: "warning",
+    });
+    expect(fetchMock.mock.calls[1]?.[1]?.headers).toMatchObject({
       Title: "[secondbrain] notes-sync resolved",
       Priority: "default",
       Tags: "white_check_mark",
     });
   });
 
-  it("throws when ntfy responds with an HTTP error", async () => {
-    const fetchMock = vi.fn<FetchLike>(
-      async () =>
-        new Response("error", { status: 502, statusText: "Bad Gateway" }),
-    );
-    const alerter = new NtfyAlerter("https://ntfy.example.com/secondbrain", {
-      fetch: fetchMock,
-    });
-
-    await expect(alerter.send(sampleEvent)).rejects.toThrow(/HTTP 502/);
+  it("maps HTTP, network and timeout failures to codes without the URL", async () => {
+    const cases: [FetchLike, Partial<AlertChannelError>][] = [
+      [
+        async () => new Response("error", { status: 502 }),
+        { code: "http_error", status: 502 },
+      ],
+      [
+        async () => {
+          throw new TypeError(`fetch failed for ${ntfyUrl}`);
+        },
+        { code: "network_error" },
+      ],
+      [
+        async () => {
+          throw new DOMException(`timed out on ${ntfyUrl}`, "TimeoutError");
+        },
+        { code: "timeout" },
+      ],
+    ];
+    for (const [fetchImpl, expected] of cases) {
+      const alerter = new NtfyAlerter(ntfyUrl, { fetch: fetchImpl });
+      const error = await alerter.send(sampleEvent).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(AlertChannelError);
+      expect(error).toMatchObject({ channel: "ntfy", ...expected });
+      expect(JSON.stringify(error)).not.toContain("secret");
+      expect(String(error)).not.toContain("secret");
+      expect((error as Error).cause).toBeUndefined();
+    }
   });
 });
 
 describe("DiscordWebhookAlerter", () => {
   it("posts JSON content to the webhook URL", async () => {
-    const fetchMock = vi.fn<FetchLike>(
-      async () => new Response(null, { status: 204 }),
-    );
-    const alerter = new DiscordWebhookAlerter(
-      "https://discord.com/api/webhooks/1/abc",
-      { fetch: fetchMock },
-    );
+    const fetchMock = okFetch(204);
+    const alerter = new DiscordWebhookAlerter(discordUrl, { fetch: fetchMock });
 
     await alerter.send(sampleEvent);
 
-    expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0] ?? [];
-    expect(url).toBe("https://discord.com/api/webhooks/1/abc");
+    expect(url).toBe(discordUrl);
     expect(init?.method).toBe("POST");
-    expect(init?.headers).toEqual({
-      "Content-Type": "application/json",
+    expect(init?.headers).toEqual({ "Content-Type": "application/json" });
+    expect(JSON.parse(String(init?.body))).toEqual({
+      content: "**[DOWN]** `notes-sync` — conflict",
     });
-    const parsed = JSON.parse(String(init?.body)) as { content: string };
-    expect(parsed.content).toContain("[DOWN]");
-    expect(parsed.content).toContain("notes-sync");
-    expect(parsed.content).toContain("rebase conflict");
   });
 
-  it("truncates content to Discord's 2000-character limit", async () => {
-    const fetchMock = vi.fn<FetchLike>(
-      async () => new Response(null, { status: 204 }),
-    );
-    const alerter = new DiscordWebhookAlerter(
-      "https://discord.com/api/webhooks/1/abc",
-      { fetch: fetchMock },
-    );
-
-    await alerter.send({
-      ...sampleEvent,
-      message: "x".repeat(2500),
+  it("throws a coded error when Discord responds with an HTTP error", async () => {
+    const alerter = new DiscordWebhookAlerter(discordUrl, {
+      fetch: async () => new Response("rate limited", { status: 429 }),
     });
 
-    const [, init] = fetchMock.mock.calls[0] ?? [];
-    const parsed = JSON.parse(String(init?.body)) as { content: string };
-    expect(parsed.content.length).toBe(2000);
-    expect(parsed.content.endsWith("...")).toBe(true);
-  });
-
-  it("throws when Discord responds with an HTTP error", async () => {
-    const fetchMock = vi.fn<FetchLike>(
-      async () =>
-        new Response("rate limited", {
-          status: 429,
-          statusText: "Too Many Requests",
-        }),
-    );
-    const alerter = new DiscordWebhookAlerter(
-      "https://discord.com/api/webhooks/1/abc",
-      { fetch: fetchMock },
-    );
-
-    await expect(alerter.send(sampleEvent)).rejects.toThrow(/HTTP 429/);
+    await expect(alerter.send(sampleEvent)).rejects.toMatchObject({
+      channel: "discord",
+      code: "http_error",
+      status: 429,
+    });
   });
 });
 
-describe("CompositeAlerter", () => {
-  it("delivers to remaining alerters when one fails and reports failures", async () => {
-    const failing = {
-      name: "ntfy",
-      send: vi.fn(async () => {
-        throw new Error("connection refused");
-      }),
-    };
-    const succeeding = {
-      name: "discord",
-      send: vi.fn(async () => {}),
-    };
-    const composite = new CompositeAlerter([failing, succeeding]);
-
-    await expect(composite.send(sampleEvent)).rejects.toThrow(
-      AlertDeliveryError,
-    );
-    expect(failing.send).toHaveBeenCalledTimes(1);
-    expect(succeeding.send).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe("createAlerterFromConfig", () => {
-  it("returns undefined, a single alerter, or a composite based on config", () => {
-    expect(createAlerterFromConfig({})).toBeUndefined();
+describe("createAlertersFromConfig", () => {
+  it("returns one alerter per configured channel", () => {
+    expect(createAlertersFromConfig({})).toEqual([]);
     expect(
-      createAlerterFromConfig({ ntfyUrl: "https://ntfy.example.com/a" })?.name,
-    ).toBe("ntfy");
-    expect(
-      createAlerterFromConfig({
-        discordWebhookUrl: "https://discord.com/api/webhooks/1/a",
-      })?.name,
-    ).toBe("discord");
-    expect(
-      createAlerterFromConfig({
+      createAlertersFromConfig({
         ntfyUrl: "https://ntfy.example.com/a",
         discordWebhookUrl: "https://discord.com/api/webhooks/1/a",
-      })?.name,
-    ).toBe("composite");
+      }).map(({ name }) => name),
+    ).toEqual(["ntfy", "discord"]);
   });
 });

@@ -16,6 +16,7 @@ export const healthResponseSchema = z.object({
 
 export const componentStatusSchema = z.object({
   state: z.enum(["ok", "degraded", "down", "disabled"]),
+  code: z.string().optional(),
   message: z.string().optional(),
   details: z.record(z.string(), z.unknown()).optional(),
   since: z.string(),

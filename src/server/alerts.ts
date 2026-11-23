@@ -3,12 +3,17 @@ import type { ComponentState } from "./status.js";
 
 export type AlertSeverity = "degraded" | "down" | "resolved";
 
+/**
+ * What leaves the server. It holds only allowlisted fields: the component
+ * name, states, a short machine code and a timestamp. Component messages and
+ * details stay in `/status`, so private note data and Git output never reach
+ * an alert provider.
+ */
 export interface AlertEvent {
   component: string;
   severity: AlertSeverity;
   previousState?: ComponentState;
-  message?: string;
-  details?: Record<string, unknown>;
+  code?: string;
   timestamp: string;
 }
 
@@ -24,43 +29,28 @@ export interface HttpAlerterOptions {
   timeoutMs?: number;
 }
 
-export interface AlertDeliveryFailure {
-  alerter: string;
-  error: string;
-}
+export type AlertFailureCode = "http_error" | "timeout" | "network_error";
 
-export class AlertDeliveryError extends Error {
-  readonly failures: readonly AlertDeliveryFailure[];
-
-  constructor(failures: readonly AlertDeliveryFailure[]) {
-    const summary = failures
-      .map((failure) => `${failure.alerter}: ${failure.error}`)
-      .join("; ");
-    super(`Alert delivery failed (${summary})`);
-    this.name = "AlertDeliveryError";
-    this.failures = failures;
+/** A channel failure that carries no URL, header or response body. */
+export class AlertChannelError extends Error {
+  constructor(
+    readonly channel: string,
+    readonly code: AlertFailureCode,
+    readonly status?: number,
+  ) {
+    super(
+      `${channel} alert delivery failed: ${code}${status ? ` ${status}` : ""}`,
+    );
+    this.name = "AlertChannelError";
   }
 }
 
 const DEFAULT_TIMEOUT_MS = 10_000;
-const DISCORD_MAX_CONTENT_LENGTH = 2000;
-
-function sanitizeHeaderValue(value: string): string {
-  return value.replaceAll(/[\r\n]+/g, " ").trim();
-}
-
-function formatErrorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-function buildRequestSignal(timeoutMs: number): AbortSignal | undefined {
-  return timeoutMs > 0 ? AbortSignal.timeout(timeoutMs) : undefined;
-}
 
 function formatNtfyTitle(event: AlertEvent): string {
   const status =
     event.severity === "resolved" ? "resolved" : `is ${event.severity}`;
-  return sanitizeHeaderValue(`[secondbrain] ${event.component} ${status}`);
+  return `[secondbrain] ${event.component} ${status}`;
 }
 
 function ntfyPriorityFor(severity: AlertSeverity): string {
@@ -93,28 +83,52 @@ function formatPlainTextBody(event: AlertEvent): string {
   if (event.previousState !== undefined) {
     lines.push(`Previous state: ${event.previousState}`);
   }
-  if (event.message !== undefined) {
-    lines.push(`Message: ${event.message}`);
+  if (event.code !== undefined) {
+    lines.push(`Code: ${event.code}`);
   }
-  lines.push(`Timestamp: ${event.timestamp}`);
+  lines.push(`Timestamp: ${event.timestamp}`, "Details: see /status");
   return lines.join("\n");
 }
 
 function formatDiscordContent(event: AlertEvent): string {
   const label = event.severity.toUpperCase();
-  const header = `**[${label}]** \`${event.component}\``;
-  const parts = [header];
+  const parts = [`**[${label}]** \`${event.component}\``];
   if (event.severity === "resolved" && event.previousState !== undefined) {
     parts.push(`recovered (was ${event.previousState})`);
   }
-  if (event.message !== undefined) {
-    parts.push(`— ${event.message}`);
+  if (event.code !== undefined) {
+    parts.push(`— ${event.code}`);
   }
-  const content = parts.join(" ");
-  if (content.length <= DISCORD_MAX_CONTENT_LENGTH) {
-    return content;
+  return parts.join(" ");
+}
+
+/** Posts to a channel and maps any failure to a code without the URL. */
+async function post(
+  channel: string,
+  fetchImpl: FetchLike,
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+): Promise<void> {
+  let response: Response;
+  try {
+    response = await fetchImpl(url, {
+      ...init,
+      method: "POST",
+      signal: timeoutMs > 0 ? AbortSignal.timeout(timeoutMs) : undefined,
+    });
+  } catch (error) {
+    const timedOut =
+      error instanceof Error &&
+      (error.name === "TimeoutError" || error.name === "AbortError");
+    throw new AlertChannelError(
+      channel,
+      timedOut ? "timeout" : "network_error",
+    );
   }
-  return `${content.slice(0, DISCORD_MAX_CONTENT_LENGTH - 3)}...`;
+  if (!response.ok) {
+    throw new AlertChannelError(channel, "http_error", response.status);
+  }
 }
 
 export class NtfyAlerter implements Alerter {
@@ -129,24 +143,22 @@ export class NtfyAlerter implements Alerter {
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   }
 
-  async send(event: AlertEvent): Promise<void> {
-    const response = await this.fetchImpl(this.url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "text/plain; charset=utf-8",
-        Title: formatNtfyTitle(event),
-        Priority: ntfyPriorityFor(event.severity),
-        Tags: ntfyTagsFor(event.severity),
+  send(event: AlertEvent): Promise<void> {
+    return post(
+      this.name,
+      this.fetchImpl,
+      this.url,
+      {
+        headers: {
+          "Content-Type": "text/plain; charset=utf-8",
+          Title: formatNtfyTitle(event),
+          Priority: ntfyPriorityFor(event.severity),
+          Tags: ntfyTagsFor(event.severity),
+        },
+        body: formatPlainTextBody(event),
       },
-      body: formatPlainTextBody(event),
-      signal: buildRequestSignal(this.timeoutMs),
-    });
-
-    if (!response.ok) {
-      throw new Error(
-        `ntfy returned HTTP ${response.status} ${response.statusText}`.trim(),
-      );
-    }
+      this.timeoutMs,
+    );
   }
 }
 
@@ -162,79 +174,30 @@ export class DiscordWebhookAlerter implements Alerter {
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   }
 
-  async send(event: AlertEvent): Promise<void> {
-    const response = await this.fetchImpl(this.webhookUrl, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
+  send(event: AlertEvent): Promise<void> {
+    return post(
+      this.name,
+      this.fetchImpl,
+      this.webhookUrl,
+      {
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content: formatDiscordContent(event) }),
       },
-      body: JSON.stringify({
-        content: formatDiscordContent(event),
-      }),
-      signal: buildRequestSignal(this.timeoutMs),
-    });
-
-    if (!response.ok) {
-      throw new Error(
-        `Discord webhook returned HTTP ${response.status} ${response.statusText}`.trim(),
-      );
-    }
-  }
-}
-
-export class CompositeAlerter implements Alerter {
-  readonly name = "composite";
-  private readonly alerters: readonly Alerter[];
-
-  constructor(alerters: readonly Alerter[]) {
-    this.alerters = [...alerters];
-  }
-
-  async send(event: AlertEvent): Promise<void> {
-    if (this.alerters.length === 0) {
-      return;
-    }
-
-    const results = await Promise.allSettled(
-      this.alerters.map((alerter) => alerter.send(event)),
+      this.timeoutMs,
     );
-
-    const failures: AlertDeliveryFailure[] = [];
-    for (let i = 0; i < results.length; i++) {
-      const result = results[i];
-      const alerter = this.alerters[i];
-      if (result?.status === "rejected" && alerter !== undefined) {
-        failures.push({
-          alerter: alerter.name,
-          error: formatErrorMessage(result.reason),
-        });
-      }
-    }
-
-    if (failures.length > 0) {
-      throw new AlertDeliveryError(failures);
-    }
   }
 }
 
-export function createAlerterFromConfig(
+export function createAlertersFromConfig(
   config: Pick<ServerConfig, "ntfyUrl" | "discordWebhookUrl">,
   options: HttpAlerterOptions = {},
-): Alerter | undefined {
+): Alerter[] {
   const alerters: Alerter[] = [];
-
   if (config.ntfyUrl !== undefined) {
     alerters.push(new NtfyAlerter(config.ntfyUrl, options));
   }
   if (config.discordWebhookUrl !== undefined) {
     alerters.push(new DiscordWebhookAlerter(config.discordWebhookUrl, options));
   }
-
-  if (alerters.length === 0) {
-    return undefined;
-  }
-  if (alerters.length === 1) {
-    return alerters[0];
-  }
-  return new CompositeAlerter(alerters);
+  return alerters;
 }

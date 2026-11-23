@@ -70,6 +70,23 @@ describe("loadConfig", () => {
     ).toThrow(/SB_DISCORD_WEBHOOK_URL/);
   });
 
+  it("rejects alert URLs with embedded credentials without echoing them", () => {
+    for (const env of [
+      { SB_NTFY_URL: "https://agent:synthetic-secret@ntfy.example.com/t" },
+      { SB_DISCORD_WEBHOOK_URL: "https://synthetic-secret@discord.example/w" },
+    ]) {
+      let message = "";
+      try {
+        loadConfig(env);
+      } catch (error) {
+        expect(error).toBeInstanceOf(ConfigError);
+        message = (error as Error).message;
+      }
+      expect(message).toContain("must not contain a user name or password");
+      expect(message).not.toContain("synthetic-secret");
+    }
+  });
+
   it("rejects unknown log levels", () => {
     expect(() => loadConfig({ SB_LOG_LEVEL: "verbose" })).toThrow(ConfigError);
     expect(() => loadConfig({ SB_LOG_LEVEL: "verbose" })).toThrow(

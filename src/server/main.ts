@@ -1,5 +1,5 @@
 import pino from "pino";
-import { createAlerterFromConfig } from "./alerts.js";
+import { createAlertersFromConfig } from "./alerts.js";
 import { buildApp } from "./app.js";
 import { ConfigError, loadConfig, type ServerConfig } from "./config.js";
 import { ALERTS_COMPONENT, StatusRegistry } from "./status.js";
@@ -17,10 +17,10 @@ async function main(): Promise<void> {
   }
 
   const logger = pino({ level: config.logLevel });
-  const alerter = createAlerterFromConfig(config);
-  const registry = new StatusRegistry({ alerter, logger });
+  const alerters = createAlertersFromConfig(config);
+  const registry = new StatusRegistry({ alerters, logger });
 
-  if (alerter === undefined) {
+  if (alerters.length === 0) {
     await registry.report(
       ALERTS_COMPONENT,
       { state: "disabled", message: "No alert channels configured" },
@@ -29,7 +29,10 @@ async function main(): Promise<void> {
   } else {
     await registry.report(
       ALERTS_COMPONENT,
-      { state: "ok", message: `Alert channel active (${alerter.name})` },
+      {
+        state: "ok",
+        message: `Alert channels active (${alerters.map(({ name }) => name).join(", ")})`,
+      },
       { notify: false },
     );
   }
@@ -44,6 +47,7 @@ async function main(): Promise<void> {
     shuttingDown = true;
     logger.info({ signal }, "Shutting down server");
     try {
+      registry.close();
       await app.close();
       process.exit(0);
     } catch (error) {

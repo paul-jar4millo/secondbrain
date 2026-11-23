@@ -47,6 +47,11 @@ const httpUrlSchema = z.preprocess(
       protocol: /^https?$/,
       error: "must be a valid http:// or https:// URL",
     })
+    .refine((value) => {
+      if (!URL.canParse(value)) return true;
+      const url = new URL(value);
+      return url.username === "" && url.password === "";
+    }, "must not contain a user name or password")
     .optional(),
 );
 

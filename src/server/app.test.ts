@@ -83,7 +83,7 @@ describe("HTTP server routes", () => {
       fetch: failingFetch,
     });
     const logger = pino({ level: "silent" });
-    const registry = new StatusRegistry({ alerter, logger });
+    const registry = new StatusRegistry({ alerters: [alerter], logger });
     const app = createTestApp(registry);
 
     await registry.report("notes-sync", {
@@ -100,6 +100,11 @@ describe("HTTP server routes", () => {
     expect(body.overall).toBe("down");
     expect(body.components["notes-sync"]?.state).toBe("down");
     expect(body.components.alerts?.state).toBe("degraded");
-    expect(body.components.alerts?.message).toContain("network down");
+    expect(body.components.alerts).toMatchObject({
+      message: "Alert delivery failed; retrying",
+      details: { failures: [{ channel: "ntfy", code: "network_error" }] },
+    });
+    expect(response.body).not.toContain("network down");
+    registry.close();
   });
 });
