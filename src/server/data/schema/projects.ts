@@ -6,7 +6,13 @@ import {
   sqliteTable,
   text,
 } from "drizzle-orm/sqlite-core";
-import { positiveSafeIntegerCheck, titleCheck } from "./constraints.js";
+import {
+  legacyIdCheck,
+  positiveSafeIntegerCheck,
+  textCheck,
+  timestampCheck,
+  titleCheck,
+} from "./constraints.js";
 
 export const projectStatuses = ["active", "archived"] as const;
 
@@ -24,11 +30,13 @@ export const projects = sqliteTable(
   },
   (table) => [
     check("projects_id", positiveSafeIntegerCheck(table.id)),
+    check("projects_legacy_id", legacyIdCheck(table.legacyId)),
     check("projects_title", titleCheck(table.title)),
+    check("projects_body_md", textCheck(table.bodyMd)),
     check("projects_status", sql`${table.status} IN ('active', 'archived')`),
     check("projects_revision", positiveSafeIntegerCheck(table.revision)),
-    check("projects_created_at", sql`typeof(${table.createdAt}) = 'integer'`),
-    check("projects_updated_at", sql`typeof(${table.updatedAt}) = 'integer'`),
+    check("projects_created_at", timestampCheck(table.createdAt)),
+    check("projects_updated_at", timestampCheck(table.updatedAt)),
     index("projects_status_id").on(table.status, table.id),
   ],
 );

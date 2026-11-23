@@ -1,4 +1,4 @@
-import { and, eq, gt, lt, sql } from "drizzle-orm";
+import { and, eq, getTableColumns, gt, lt, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Database } from "./db.js";
 import { taskStatuses, tasks } from "./schema/tasks.js";
@@ -42,7 +42,10 @@ export const updateTaskSchema = z.strictObject({
     .refine(hasDefinedFields, "Task patch must include at least one field"),
 });
 
-export type Task = typeof tasks.$inferSelect;
+// legacy_id only links offline imports to old vault notes; it stays internal.
+const { legacyId: _legacyId, ...taskColumns } = getTableColumns(tasks);
+
+export type Task = Omit<typeof tasks.$inferSelect, "legacyId">;
 
 function validateProjectReference<T>(write: () => T): T {
   try {
@@ -54,7 +57,7 @@ function validateProjectReference<T>(write: () => T): T {
       error.code === "SQLITE_CONSTRAINT_FOREIGNKEY"
     ) {
       throw new DataError(
-        "VALIDATION",
+        "VALIDATION_ERROR",
         "The referenced project does not exist",
       );
     }
@@ -69,14 +72,14 @@ export function createTask(db: Database, input: unknown): Task {
     db
       .insert(tasks)
       .values({ ...fields, bodyMd, createdAt: now, updatedAt: now })
-      .returning()
+      .returning(taskColumns)
       .get(),
   );
 }
 
 export function getTask(db: Database, input: unknown): Task {
   const { id } = parseInput(getTaskSchema, input);
-  const task = db.select().from(tasks).where(eq(tasks.id, id)).get();
+  const task = db.select(taskColumns).from(tasks).where(eq(tasks.id, id)).get();
   if (!task) throw new DataError("NOT_FOUND", `Task ${id} was not found`);
   return task;
 }
@@ -88,7 +91,7 @@ export function listTasks(db: Database, input: unknown = {}) {
   );
   const scope = JSON.stringify(["tasks", projectId, status, dueBefore]);
   const rows = db
-    .select()
+    .select(taskColumns)
     .from(tasks)
     .where(
       and(
@@ -128,7 +131,7 @@ export function updateTask(db: Database, input: unknown): Task {
             revision: sql`${tasks.revision} + 1`,
           })
           .where(and(eq(tasks.id, id), eq(tasks.revision, expectedRevision)))
-          .returning()
+          .returning(taskColumns)
           .get();
         if (updated) return updated;
         const exists = tx

@@ -11,9 +11,7 @@ coverage/
 *.key
 
 # Data: never in the repository
-data/
-!/src/data/
-!/tests/data/
+/data/
 *.sqlite
 *.sqlite-*
 *.db

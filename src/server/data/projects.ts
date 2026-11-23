@@ -1,4 +1,4 @@
-import { and, eq, gt, sql } from "drizzle-orm";
+import { and, eq, getTableColumns, gt, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Database } from "./db.js";
 import { projectStatuses, projects } from "./schema/projects.js";
@@ -36,7 +36,10 @@ export const updateProjectSchema = z.strictObject({
     .refine(hasDefinedFields, "Project patch must include at least one field"),
 });
 
-export type Project = typeof projects.$inferSelect;
+// legacy_id only links offline imports to old vault notes; it stays internal.
+const { legacyId: _legacyId, ...projectColumns } = getTableColumns(projects);
+
+export type Project = Omit<typeof projects.$inferSelect, "legacyId">;
 
 export function createProject(db: Database, input: unknown): Project {
   const { title, bodyMd = "" } = parseInput(createProjectSchema, input);
@@ -44,13 +47,17 @@ export function createProject(db: Database, input: unknown): Project {
   return db
     .insert(projects)
     .values({ title, bodyMd, createdAt: now, updatedAt: now })
-    .returning()
+    .returning(projectColumns)
     .get();
 }
 
 export function getProject(db: Database, input: unknown): Project {
   const { id } = parseInput(getProjectSchema, input);
-  const project = db.select().from(projects).where(eq(projects.id, id)).get();
+  const project = db
+    .select(projectColumns)
+    .from(projects)
+    .where(eq(projects.id, id))
+    .get();
   if (!project) throw new DataError("NOT_FOUND", `Project ${id} was not found`);
   return project;
 }
@@ -59,7 +66,7 @@ export function listProjects(db: Database, input: unknown = {}) {
   const { cursor, limit, status } = parseInput(listProjectsSchema, input);
   const scope = JSON.stringify(["projects", status]);
   const rows = db
-    .select()
+    .select(projectColumns)
     .from(projects)
     .where(
       and(
@@ -90,7 +97,7 @@ export function updateProject(db: Database, input: unknown): Project {
         .where(
           and(eq(projects.id, id), eq(projects.revision, expectedRevision)),
         )
-        .returning()
+        .returning(projectColumns)
         .get();
       if (updated) return updated;
       const exists = tx

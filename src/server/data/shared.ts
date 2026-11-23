@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 export class DataError extends Error {
-  readonly code: "NOT_FOUND" | "CONFLICT" | "VALIDATION";
+  readonly code: "NOT_FOUND" | "CONFLICT" | "VALIDATION_ERROR";
 
   constructor(code: DataError["code"], message: string) {
     super(message);
@@ -33,7 +33,7 @@ export function hasDefinedFields(patch: Record<string, unknown>) {
 export function parseInput<T>(schema: z.ZodType<T>, input: unknown): T {
   const parsed = schema.safeParse(input);
   if (!parsed.success) {
-    throw new DataError("VALIDATION", z.prettifyError(parsed.error));
+    throw new DataError("VALIDATION_ERROR", z.prettifyError(parsed.error));
   }
   return parsed.data;
 }
@@ -54,7 +54,7 @@ export function decodeCursor(cursor: string | undefined, scope: string) {
     if (!(error instanceof SyntaxError)) throw error;
   }
   throw new DataError(
-    "VALIDATION",
+    "VALIDATION_ERROR",
     "Cursor must match the requested list and filters",
   );
 }

@@ -8,7 +8,10 @@ import {
 } from "drizzle-orm/sqlite-core";
 import {
   dayCheck,
+  legacyIdCheck,
   positiveSafeIntegerCheck,
+  textCheck,
+  timestampCheck,
   titleCheck,
 } from "./constraints.js";
 import { projects } from "./projects.js";
@@ -39,7 +42,9 @@ export const tasks = sqliteTable(
   },
   (table) => [
     check("tasks_id", positiveSafeIntegerCheck(table.id)),
+    check("tasks_legacy_id", legacyIdCheck(table.legacyId)),
     check("tasks_title", titleCheck(table.title)),
+    check("tasks_body_md", textCheck(table.bodyMd)),
     check(
       "tasks_status",
       sql`${table.status} IN ('pending', 'doing', 'done', 'cancelled')`,
@@ -60,12 +65,12 @@ export const tasks = sqliteTable(
   )`,
     ),
     check("tasks_revision", positiveSafeIntegerCheck(table.revision)),
-    check("tasks_created_at", sql`typeof(${table.createdAt}) = 'integer'`),
-    check("tasks_updated_at", sql`typeof(${table.updatedAt}) = 'integer'`),
+    check("tasks_created_at", timestampCheck(table.createdAt)),
+    check("tasks_updated_at", timestampCheck(table.updatedAt)),
     check(
       "tasks_closed_at",
       sql`${table.closedAt} IS NULL OR (
-    typeof(${table.closedAt}) = 'integer' AND ${table.status} IN ('done', 'cancelled')
+    ${timestampCheck(table.closedAt)} AND ${table.status} IN ('done', 'cancelled')
   )`,
     ),
     index("tasks_project_id_id").on(table.projectId, table.id),

@@ -54,7 +54,7 @@ test("initializes an empty file, applies connection settings, and reopens withou
       .prepare("SELECT count(*) FROM __drizzle_migrations")
       .pluck()
       .get(),
-  ).toBe(1);
+  ).toBe(2);
   expect(getProject(db, { id: project.id })).toEqual(project);
   expect(getTask(db, { id: task.id })).toEqual(task);
 });
@@ -62,9 +62,8 @@ test("initializes an empty file, applies connection settings, and reopens withou
 test("creates, reads, archives, and filters projects with optimistic revisions", () => {
   vi.spyOn(Date, "now").mockReturnValue(1_000);
   const project = createProject(db, { title: "Example" });
-  expect(project).toMatchObject({
+  expect(project).toStrictEqual({
     id: 1,
-    legacyId: null,
     title: "Example",
     bodyMd: "",
     status: "active",
@@ -122,8 +121,8 @@ test("creates and edits tasks, maps foreign key errors, and filters by project, 
     dueOn: "2028-02-29",
     plannedOn: "2028-02-01",
   });
+  expect(task).not.toHaveProperty("legacyId");
   expect(task).toMatchObject({
-    legacyId: null,
     projectId: project.id,
     status: "pending",
     priority: true,
@@ -158,7 +157,7 @@ test("creates and edits tasks, maps foreign key errors, and filters by project, 
     listTasks(db, { dueBefore: "2028-02-29" }).items.map((item) => item.title),
   ).toEqual(["Exclude: other project", "Exclude: other status"]);
   expect(() => createTask(db, { title: "Orphan", projectId: 99 })).toThrow(
-    expect.objectContaining({ code: "VALIDATION" }),
+    expect.objectContaining({ code: "VALIDATION_ERROR" }),
   );
   expect(() =>
     updateTask(db, {
@@ -166,7 +165,7 @@ test("creates and edits tasks, maps foreign key errors, and filters by project, 
       expectedRevision: 2,
       patch: { projectId: 99 },
     }),
-  ).toThrow(expect.objectContaining({ code: "VALIDATION" }));
+  ).toThrow(expect.objectContaining({ code: "VALIDATION_ERROR" }));
   expect(getTask(db, { id: task.id })).toEqual(updated);
   expect(() => updateTask(db, { id: 99, expectedRevision: 1, patch })).toThrow(
     expect.objectContaining({ code: "NOT_FOUND" }),
@@ -221,17 +220,44 @@ test("maintains closure timestamps across task status changes and preserves impo
     )
     .run();
   const id = Number(result.lastInsertRowid);
+  const imported = updateTask(db, {
+    id,
+    expectedRevision: 1,
+    patch: { title: "Imported and edited" },
+  });
+  expect(imported).toMatchObject({ status: "done", closedAt: null });
+  expect(imported).not.toHaveProperty("legacyId");
   expect(
     updateTask(db, {
       id,
-      expectedRevision: 1,
-      patch: { title: "Imported and edited" },
+      expectedRevision: 2,
+      patch: { status: "done", title: "Imported, done again" },
     }),
-  ).toMatchObject({
-    legacyId: "old-task",
-    status: "done",
-    closedAt: null,
-  });
+  ).toMatchObject({ status: "done", closedAt: null });
+  expect(
+    db.$client
+      .prepare("SELECT legacy_id FROM tasks WHERE id = ?")
+      .pluck()
+      .get(id),
+  ).toBe("old-task");
+
+  clock.mockReturnValue(5_000);
+  const closed = createTask(db, { title: "Close, then cancel" });
+  expect(
+    updateTask(db, {
+      id: closed.id,
+      expectedRevision: 1,
+      patch: { status: "done" },
+    }).closedAt,
+  ).toBe(5_000);
+  clock.mockReturnValue(6_000);
+  expect(
+    updateTask(db, {
+      id: closed.id,
+      expectedRevision: 2,
+      patch: { status: "cancelled" },
+    }),
+  ).toMatchObject({ status: "cancelled", closedAt: 6_000 });
 });
 
 test("pages by ID across edits and inserts and binds cursors to their filters and table", () => {
@@ -255,14 +281,14 @@ test("pages by ID across edits and inserts and binds cursors to their filters an
   expect(last.nextCursor).toBeNull();
   expect(() =>
     listProjects(db, { status: "archived", cursor: first.nextCursor }),
-  ).toThrow(expect.objectContaining({ code: "VALIDATION" }));
+  ).toThrow(expect.objectContaining({ code: "VALIDATION_ERROR" }));
   expect(() => listTasks(db, { cursor: first.nextCursor })).toThrow(
-    expect.objectContaining({ code: "VALIDATION" }),
+    expect.objectContaining({ code: "VALIDATION_ERROR" }),
   );
 });
 
 test("rejects invalid input before writing", () => {
-  const code = expect.objectContaining({ code: "VALIDATION" });
+  const code = expect.objectContaining({ code: "VALIDATION_ERROR" });
   expect(() => createProject(db, { title: "\t\u00a0\n" })).toThrow(code);
   expect(() => createProject(db, { title: "x".repeat(501) })).toThrow(code);
   expect(() => createTask(db, { title: "Date", dueOn: "2027-02-29" })).toThrow(
@@ -293,6 +319,14 @@ test("enforces constraints for offline imports that write directly to SQLite", (
     "status = 'disabled'",
     "revision = 0",
     "revision = 1.5",
+    "title = X'68656c6c6f'",
+    "body_md = X'68656c6c6f'",
+    "legacy_id = ''",
+    "legacy_id = char(32, 9)",
+    "legacy_id = 'a' || char(0)",
+    "legacy_id = X'6f6c64'",
+    "created_at = -1",
+    "updated_at = 9007199254740992",
   ]) {
     expect(() =>
       db.$client
@@ -310,6 +344,8 @@ test("enforces constraints for offline imports that write directly to SQLite", (
     "recurrence = 'weekly', recurrence_day = 5",
     "recurrence = 'monthly', recurrence_day = 32",
     "closed_at = 1",
+    "status = 'done', closed_at = -1",
+    "due_on = X'323032382d30322d3239'",
   ]) {
     expect(() =>
       db.$client
@@ -331,8 +367,13 @@ test("enforces constraints for offline imports that write directly to SQLite", (
       "UPDATE tasks SET legacy_id = 'legacy-1', recurrence = 'monthly', recurrence_day = 31, due_on = '2028-02-29' WHERE id = ?",
     )
     .run(task.id);
+  expect(
+    db.$client
+      .prepare("SELECT legacy_id FROM tasks WHERE id = ?")
+      .pluck()
+      .get(task.id),
+  ).toBe("legacy-1");
   expect(getTask(db, { id: task.id })).toMatchObject({
-    legacyId: "legacy-1",
     recurrence: "monthly",
     recurrenceDay: 31,
     dueOn: "2028-02-29",
@@ -377,7 +418,7 @@ test("task pagination advances by ID within the selected filters", () => {
       dueBefore: "2028-02-02",
       cursor: page.nextCursor,
     }),
-  ).toThrow(expect.objectContaining({ code: "VALIDATION" }));
+  ).toThrow(expect.objectContaining({ code: "VALIDATION_ERROR" }));
 });
 
 test("only one of two concurrent connections can write the same revision", async () => {
