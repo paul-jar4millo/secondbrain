@@ -212,12 +212,24 @@ async function writeNotes(
   if (!completed) {
     const paths = [...expected.keys()];
     for (let i = 0; i < paths.length; i += 100) {
+      const chunk = paths.slice(i, i + 100);
+      // A refused earlier run leaves index entries whose stat data still matches
+      // the files; Git would trust them instead of hashing the bytes again.
+      await git.run([
+        "rm",
+        "--cached",
+        "--force",
+        "--quiet",
+        "--ignore-unmatch",
+        "--",
+        ...chunk,
+      ]);
       await git.run([
         ...gitWithoutEolConversion,
         "add",
         "--force",
         "--",
-        ...paths.slice(i, i + 100),
+        ...chunk,
       ]);
     }
     verifyBlobs(await git.run(["ls-files", "--stage", "-z"]), expected, 1);
