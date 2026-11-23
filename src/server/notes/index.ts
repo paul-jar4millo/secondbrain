@@ -36,7 +36,7 @@ export interface NoteMatch {
 
 export interface WriteOptions {
   author: GitIdentity;
-  expectedRevision?: string;
+  expectedRevision?: string | null;
   message?: string;
 }
 
@@ -92,7 +92,7 @@ export interface NotesStoreConfig {
 export class RevisionConflictError extends Error {
   constructor(
     readonly path: string,
-    readonly expectedRevision: string,
+    readonly expectedRevision: string | null,
     readonly actualRevision: string | null,
   ) {
     super(`Revision mismatch for ${path}`);
@@ -108,6 +108,15 @@ const summaries: Record<Exclude<SyncCode, CheckoutProblem>, string> = {
   timeout: "A Git command timed out; the next sync retries",
   sync_failed: "Notes sync failed",
 };
+
+export class SyncPausedError extends Error {
+  constructor() {
+    super(
+      "Resolve the Git conflict and resume notes sync before changing notes",
+    );
+    this.name = "SyncPausedError";
+  }
+}
 
 function revisionOf(content: Buffer): string {
   return createHash("sha256").update(content).digest("hex");
@@ -182,17 +191,35 @@ export class NotesStore {
   }
 
   write(input: string, content: string, options: WriteOptions): Promise<Note> {
+    return this.#withLock(() => this.#write(input, content, options));
+  }
+
+  writeWithCommit(
+    input: string,
+    content: string,
+    options: WriteOptions,
+  ): Promise<Note & { commitOid: string }> {
     return this.#withLock(async () => {
-      const path = normalizeNotePath(input);
-      const bytes = Buffer.from(content, "utf8");
-      await this.#mutate(
-        path,
-        bytes,
-        options,
-        options.message ?? `Update note ${path}`,
-      );
-      return noteFrom(path, bytes);
+      const note = await this.#write(input, content, options);
+      const commitOid = (await this.#git.run(["rev-parse", "HEAD"])).trimEnd();
+      return { ...note, commitOid };
     });
+  }
+
+  async #write(
+    input: string,
+    content: string,
+    options: WriteOptions,
+  ): Promise<Note> {
+    const path = normalizeNotePath(input);
+    const bytes = Buffer.from(content, "utf8");
+    await this.#mutate(
+      path,
+      bytes,
+      options,
+      options.message ?? `Update note ${path}`,
+    );
+    return noteFrom(path, bytes);
   }
 
   delete(input: string, options: DeleteOptions): Promise<void> {
@@ -380,6 +407,7 @@ export class NotesStore {
     options: WriteOptions,
     message: string,
   ): Promise<void> {
+    if (this.#state.status === "conflict") throw new SyncPausedError();
     const filename = await noteFilename(this.#root, path);
     // A clean checkout on the configured branch means the file on disk is
     // the committed note, so its revision is the base the write replaces.

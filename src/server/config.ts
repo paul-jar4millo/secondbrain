@@ -16,6 +16,12 @@ export interface ServerConfig {
   host: string;
   port: number;
   dataDir: string;
+  credentialsFile?: string;
+  mcpAllowedOrigins?: string[];
+  notesDir?: string;
+  notesRemote?: string;
+  notesBranch?: string;
+  notesSyncIntervalMs?: number;
   ntfyUrl?: string;
   discordWebhookUrl?: string;
   logLevel: LogLevel;
@@ -81,24 +87,55 @@ const logLevelSchema = z.preprocess(
     .optional(),
 );
 
+const notesSyncIntervalSchema = z.preprocess(
+  emptyToUndefined,
+  z
+    .string()
+    .trim()
+    .regex(/^\d+$/, "must be an integer")
+    .transform(Number)
+    .pipe(z.int().min(1).max(2_147_483_647))
+    .optional(),
+);
+
+const allowedOriginsSchema = z.preprocess(
+  emptyToUndefined,
+  z
+    .string()
+    .transform((value) => value.split(",").map((origin) => origin.trim()))
+    .pipe(
+      z.array(
+        z
+          .string()
+          .refine(
+            (origin) =>
+              /^https?:\/\//.test(origin) &&
+              URL.canParse(origin) &&
+              new URL(origin).origin === origin,
+            "must be an HTTP(S) origin without a path",
+          ),
+      ),
+    )
+    .optional(),
+);
+
 const envSchema = z.object({
   SB_HOST: optionalTrimmedString,
   SB_PORT: portSchema,
   SB_DATA_DIR: optionalTrimmedString,
+  SB_CREDENTIALS_FILE: optionalTrimmedString,
+  SB_MCP_ALLOWED_ORIGINS: allowedOriginsSchema,
+  SB_NOTES_DIR: optionalTrimmedString,
+  SB_NOTES_REMOTE: optionalTrimmedString,
+  SB_NOTES_BRANCH: optionalTrimmedString,
+  SB_NOTES_SYNC_INTERVAL_MS: notesSyncIntervalSchema,
   SB_NTFY_URL: httpUrlSchema,
   SB_DISCORD_WEBHOOK_URL: httpUrlSchema,
   SB_LOG_LEVEL: logLevelSchema,
 });
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
-  const result = envSchema.safeParse({
-    SB_HOST: env.SB_HOST,
-    SB_PORT: env.SB_PORT,
-    SB_DATA_DIR: env.SB_DATA_DIR,
-    SB_NTFY_URL: env.SB_NTFY_URL,
-    SB_DISCORD_WEBHOOK_URL: env.SB_DISCORD_WEBHOOK_URL,
-    SB_LOG_LEVEL: env.SB_LOG_LEVEL,
-  });
+  const result = envSchema.safeParse(env);
 
   if (!result.success) {
     const details = result.error.issues
@@ -116,6 +153,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     port: parsed.SB_PORT ?? 8787,
     dataDir: parsed.SB_DATA_DIR ?? "./data",
     logLevel: parsed.SB_LOG_LEVEL ?? "info",
+    ...(parsed.SB_CREDENTIALS_FILE && {
+      credentialsFile: parsed.SB_CREDENTIALS_FILE,
+    }),
+    ...(parsed.SB_MCP_ALLOWED_ORIGINS && {
+      mcpAllowedOrigins: parsed.SB_MCP_ALLOWED_ORIGINS,
+    }),
+    ...(parsed.SB_NOTES_DIR && { notesDir: parsed.SB_NOTES_DIR }),
+    ...(parsed.SB_NOTES_REMOTE && { notesRemote: parsed.SB_NOTES_REMOTE }),
+    ...(parsed.SB_NOTES_BRANCH && { notesBranch: parsed.SB_NOTES_BRANCH }),
+    ...(parsed.SB_NOTES_SYNC_INTERVAL_MS && {
+      notesSyncIntervalMs: parsed.SB_NOTES_SYNC_INTERVAL_MS,
+    }),
   };
 
   if (parsed.SB_NTFY_URL !== undefined) {

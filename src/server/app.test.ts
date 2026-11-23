@@ -1,10 +1,23 @@
+import { randomBytes } from "node:crypto";
 import pino from "pino";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { VERSION } from "../index.js";
 import { type FetchLike, NtfyAlerter } from "./alerts.js";
 import { buildApp } from "./app.js";
+import { parseCredentials } from "./auth/credentials.js";
 import { loadConfig } from "./config.js";
 import { StatusRegistry } from "./status.js";
+
+const token = randomBytes(32).toString("base64url");
+const headers = { authorization: `Bearer ${token}` };
+const credentials = parseCredentials([
+  {
+    roleId: "status-test",
+    token,
+    scopes: ["status:read"],
+    gitAuthor: { name: "Fixture", email: "test@example.invalid" },
+  },
+]);
 
 describe("HTTP server routes", () => {
   const apps: Array<ReturnType<typeof buildApp>> = [];
@@ -21,7 +34,7 @@ describe("HTTP server routes", () => {
   function createTestApp(registry: StatusRegistry, startedAt?: number) {
     const config = loadConfig({ SB_LOG_LEVEL: "silent" });
     const logger = pino({ level: "silent" });
-    const app = buildApp({ config, registry, logger, startedAt });
+    const app = buildApp({ config, registry, credentials, logger, startedAt });
     apps.push(app);
     return app;
   }
@@ -48,7 +61,11 @@ describe("HTTP server routes", () => {
     });
 
     const app = createTestApp(registry, Date.now() - 2_000);
-    const response = await app.inject({ method: "GET", url: "/status" });
+    const response = await app.inject({
+      method: "GET",
+      url: "/status",
+      headers,
+    });
 
     expect(response.statusCode).toBe(200);
     const body = response.json() as {
@@ -91,7 +108,11 @@ describe("HTTP server routes", () => {
       message: "git fetch failed",
     });
 
-    const response = await app.inject({ method: "GET", url: "/status" });
+    const response = await app.inject({
+      method: "GET",
+      url: "/status",
+      headers,
+    });
     expect(response.statusCode).toBe(200);
     const body = response.json() as {
       overall: string;

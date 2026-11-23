@@ -1,4 +1,8 @@
-import Fastify, { type FastifyBaseLogger } from "fastify";
+import Fastify, {
+  type FastifyBaseLogger,
+  type FastifyReply,
+  type FastifyRequest,
+} from "fastify";
 import {
   serializerCompiler,
   validatorCompiler,
@@ -7,6 +11,9 @@ import {
 import pino from "pino";
 import { z } from "zod";
 import { VERSION } from "../index.js";
+import { createTools, type ToolDependencies } from "../mcp/tools.js";
+import { handleMcp } from "../mcp/transport.js";
+import type { Credential, Credentials, Scope } from "./auth/credentials.js";
 import type { ServerConfig } from "./config.js";
 import type { StatusRegistry } from "./status.js";
 
@@ -32,13 +39,15 @@ export const statusResponseSchema = z.object({
 export interface BuildAppOptions {
   config: ServerConfig;
   registry: StatusRegistry;
+  credentials: Credentials;
+  mcp?: Pick<ToolDependencies, "db" | "notes">;
   logger?: FastifyBaseLogger;
   startedAt?: number;
   version?: string;
 }
 
 export function buildApp(options: BuildAppOptions) {
-  const { config, registry } = options;
+  const { config, registry, credentials } = options;
   const startedAt = options.startedAt ?? Date.now();
   const version = options.version ?? VERSION;
   const loggerInstance = options.logger ?? pino({ level: config.logLevel });
@@ -49,6 +58,42 @@ export function buildApp(options: BuildAppOptions) {
 
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
+  app.decorateRequest("credential", null);
+  const allowedOrigins = new Set(config.mcpAllowedOrigins);
+
+  function authorize(scope?: Scope) {
+    return async (request: FastifyRequest, reply: FastifyReply) => {
+      const { authorization, origin } = request.headers;
+      reply.header("cache-control", "no-store");
+      if (origin !== undefined && !allowedOrigins.has(origin)) {
+        return reply
+          .code(403)
+          .send({ code: "FORBIDDEN", message: "Untrusted Origin" });
+      }
+      const credential = credentials.authenticate(authorization);
+      if (!credential) {
+        return reply.header("www-authenticate", "Bearer").code(401).send({
+          code: "UNAUTHORIZED",
+          message: "A valid Bearer credential is required",
+        });
+      }
+      if (scope && !credential.scopes.has(scope)) {
+        return reply.code(403).send({
+          code: "FORBIDDEN",
+          message: "The credential lacks the required scope",
+        });
+      }
+      request.setDecorator("credential", credential);
+    };
+  }
+
+  function getStatus() {
+    return {
+      ...registry.snapshot(),
+      version,
+      uptime: Math.max(0, (Date.now() - startedAt) / 1000),
+    };
+  }
 
   app.get(
     "/healthz",
@@ -65,23 +110,36 @@ export function buildApp(options: BuildAppOptions) {
   app.get(
     "/status",
     {
+      onRequest: authorize("status:read"),
       schema: {
         response: {
           200: statusResponseSchema,
         },
       },
     },
-    () => {
-      const snapshot = registry.snapshot();
-      const uptime = Math.max(0, (Date.now() - startedAt) / 1000);
-      return {
-        overall: snapshot.overall,
-        components: snapshot.components,
-        version,
-        uptime,
-      };
-    },
+    getStatus,
   );
+
+  if (options.mcp) {
+    const tools = createTools({ ...options.mcp, getStatus });
+    const onRequest = authorize();
+    app.post("/mcp", { onRequest }, async (request, reply) => {
+      const credential = request.getDecorator<Credential>("credential");
+      const response = await handleMcp(request, credential, tools, version);
+      reply.code(response.status);
+      response.headers.forEach((value, name) => {
+        reply.header(name, value);
+      });
+      return reply.send(response.body ? await response.text() : undefined);
+    });
+    app.route({
+      method: ["GET", "DELETE"],
+      url: "/mcp",
+      onRequest,
+      handler: (_request, reply) =>
+        reply.header("allow", "POST").code(405).send(),
+    });
+  }
 
   return app;
 }

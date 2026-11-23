@@ -1,8 +1,6 @@
 import pino from "pino";
-import { createAlertersFromConfig } from "./alerts.js";
-import { buildApp } from "./app.js";
 import { ConfigError, loadConfig, type ServerConfig } from "./config.js";
-import { ALERTS_COMPONENT, StatusRegistry } from "./status.js";
+import { buildServer } from "./runtime.js";
 
 async function main(): Promise<void> {
   let config: ServerConfig;
@@ -17,27 +15,18 @@ async function main(): Promise<void> {
   }
 
   const logger = pino({ level: config.logLevel });
-  const alerters = createAlertersFromConfig(config);
-  const registry = new StatusRegistry({ alerters, logger });
-
-  if (alerters.length === 0) {
-    await registry.report(
-      ALERTS_COMPONENT,
-      { state: "disabled", message: "No alert channels configured" },
-      { notify: false },
-    );
-  } else {
-    await registry.report(
-      ALERTS_COMPONENT,
-      {
-        state: "ok",
-        message: `Alert channels active (${alerters.map(({ name }) => name).join(", ")})`,
-      },
-      { notify: false },
-    );
+  let app: Awaited<ReturnType<typeof buildServer>>;
+  try {
+    app = await buildServer(config, logger);
+  } catch (error) {
+    if (error instanceof ConfigError) {
+      process.stderr.write(`${error.message}\n`);
+    } else {
+      logger.error({ err: error }, "Failed to initialize server stores");
+    }
+    process.exitCode = 1;
+    return;
   }
-
-  const app = buildApp({ config, registry, logger });
 
   let shuttingDown = false;
   const shutdown = async (signal: NodeJS.Signals): Promise<void> => {
@@ -47,12 +36,10 @@ async function main(): Promise<void> {
     shuttingDown = true;
     logger.info({ signal }, "Shutting down server");
     try {
-      registry.close();
       await app.close();
-      process.exit(0);
     } catch (error) {
       logger.error({ err: error }, "Error while closing server");
-      process.exit(1);
+      process.exitCode = 1;
     }
   };
 
@@ -71,6 +58,7 @@ async function main(): Promise<void> {
     logger.info({ address, dataDir: config.dataDir }, "Server listening");
   } catch (error) {
     logger.error({ err: error }, "Failed to start server");
+    await app.close();
     process.exitCode = 1;
   }
 }
