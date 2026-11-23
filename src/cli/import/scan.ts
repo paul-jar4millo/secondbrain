@@ -1,13 +1,12 @@
-/** Walks a read-only legacy vault copy and builds a deterministic import plan. */
+/** Scans the legacy vault copy without modifying it. */
 import { lstat, readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
-import { isSafeSegment, normalizePath } from "../../server/notes/paths.js";
+import { isSafeSegment } from "../../server/notes/paths.js";
 import {
   classifyDocument,
-  findLinksToMovedDocuments,
-  getSecondBrainBlock,
-  isLegacyFinancePath,
-  type MovedDocumentInfo,
+  documentTimestamps,
+  isFinancePath,
+  legacyStableId,
   parseFrontmatter,
   parseInlineTasks,
   parseStandaloneProject,
@@ -16,16 +15,13 @@ import {
   splitFrontmatter,
 } from "./parse.js";
 import {
-  type ExcludedEntry,
-  ImportUsageError,
-  type ImportWarning,
-  type PlannedFileCopy,
+  ImportError,
   type PlannedProject,
   type PlannedTask,
   type VaultImportPlan,
 } from "./types.js";
 
-export const LEGACY_EXCLUDED_ROOTS = new Set([
+const excludedRoots = new Set([
   "apps",
   "skills",
   "tooling",
@@ -35,119 +31,110 @@ export const LEGACY_EXCLUDED_ROOTS = new Set([
   "shared",
   "scratch",
   "library-files",
-  "SecondBrain",
-  "secrets",
+  "secondbrain",
 ]);
-
-const SECRET_FILENAME_PATTERN =
+const secretFilename =
   /(?:\.(?:pem|key|p12|pfx|sqlite|sqlite-wal|sqlite-shm)$|^(?:id_rsa|id_ed25519)(?:\.pub)?$)/i;
 
-function compareCodePoints(a: string, b: string): number {
+function compare(a: string, b: string) {
   return a < b ? -1 : a > b ? 1 : 0;
-}
-
-function isMarkdownFilename(name: string): boolean {
-  return name.toLowerCase().endsWith(".md");
-}
-
-function computeSnapshotDigest(
-  filesToCopy: PlannedFileCopy[],
-  projects: PlannedProject[],
-  tasks: PlannedTask[],
-): string {
-  const payload = {
-    filesToCopy: filesToCopy.map((file) => ({
-      path: file.path,
-      kind: file.kind,
-      sha256: file.sha256,
-      sizeBytes: file.sizeBytes,
-    })),
-    projects: projects.map((project) => ({
-      legacyId: project.legacyId,
-      sourcePath: project.sourcePath,
-      title: project.title,
-      bodyMd: project.bodyMd,
-      status: project.status,
-      createdAt: project.createdAt,
-      updatedAt: project.updatedAt,
-    })),
-    tasks: tasks.map((task) => ({
-      legacyId: task.legacyId,
-      sourcePath: task.sourcePath,
-      sourceKind: task.sourceKind,
-      sourceLine: task.sourceLine ?? null,
-      title: task.title,
-      bodyMd: task.bodyMd,
-      status: task.status,
-      priority: task.priority,
-      dueOn: task.dueOn,
-      plannedOn: task.plannedOn,
-      recurrence: task.recurrence,
-      recurrenceDay: task.recurrenceDay,
-      projectLegacyId: task.resolvedProjectLegacyId,
-      createdAt: task.createdAt,
-      updatedAt: task.updatedAt,
-      closedAt: task.closedAt,
-    })),
-  };
-  return sha256Hex(JSON.stringify(payload));
 }
 
 export async function scanLegacyVault(
   sourceInput: string,
 ): Promise<VaultImportPlan> {
   const sourceRoot = path.resolve(sourceInput);
-  let rootInfo: Awaited<ReturnType<typeof stat>>;
-  try {
-    rootInfo = await stat(sourceRoot);
-  } catch {
-    throw new ImportUsageError(
+  const rootInfo = await stat(sourceRoot).catch(() => {
+    throw new ImportError(
+      2,
       `--source does not exist or cannot be read: ${sourceInput}`,
     );
-  }
+  });
   if (!rootInfo.isDirectory()) {
-    throw new ImportUsageError(
+    throw new ImportError(
+      2,
       `--source must point to a directory: ${sourceInput}`,
     );
   }
 
-  const filesToCopy: PlannedFileCopy[] = [];
-  const copiedMarkdownTexts: { path: string; markdown: string }[] = [];
-  const projects: PlannedProject[] = [];
-  const tasks: PlannedTask[] = [];
-  const excluded: ExcludedEntry[] = [];
-  const warnings: ImportWarning[] = [];
+  const plan: VaultImportPlan = {
+    sourceRoot,
+    snapshotDigest: "",
+    filesToCopy: [],
+    projects: [],
+    tasks: [],
+    excluded: [],
+    warnings: [],
+  };
+  const { filesToCopy, projects, tasks, excluded, warnings } = plan;
+  const usedIds = new Map<string, PlannedProject | PlannedTask>();
+  const copiedPaths = new Map<string, string>();
 
-  // Track seen legacy IDs across projects and tasks to catch duplicates.
-  const seenLegacyIds = new Map<
-    string,
-    { path: string; line?: number; kind: "project" | "task" }
-  >();
-  const movedDocuments: MovedDocumentInfo[] = [];
+  function keepRecord(
+    record: PlannedProject | PlannedTask,
+    fallbackKey: string,
+  ) {
+    const legacyId = record.legacyId;
+    const existing = usedIds.get(legacyId);
+    if (existing) {
+      record.legacyId = legacyStableId(fallbackKey);
+      for (let suffix = 1; usedIds.has(record.legacyId); suffix++) {
+        record.legacyId = legacyStableId(`${fallbackKey}:${suffix}`);
+      }
+      const firstLocation =
+        "sourceLine" in existing && existing.sourceLine !== undefined
+          ? `${existing.sourcePath}:${existing.sourceLine}`
+          : existing.sourcePath;
+      warnings.push({
+        code: "duplicate-id",
+        path: record.sourcePath,
+        line: "sourceKind" in record ? record.sourceLine : undefined,
+        legacyId,
+        message: `Duplicate legacy id ${legacyId} (first seen at ${firstLocation}); imported as ${record.legacyId}`,
+      });
+    }
+    usedIds.set(record.legacyId, record);
+  }
+
+  function planCopy(
+    relative: string,
+    kind: "note" | "attachment",
+    bytes: Buffer,
+  ) {
+    // Compare every prefix so directory aliases cannot split the checkout.
+    const segments = relative.split("/");
+    for (let depth = 1; depth <= segments.length; depth++) {
+      const prefix = segments.slice(0, depth).join("/");
+      const folded = prefix.normalize("NFC").toLowerCase();
+      const previous = copiedPaths.get(folded);
+      if (previous !== undefined && previous !== prefix) {
+        throw new Error(
+          `Source paths collide in the notes checkout: "${previous}" and "${prefix}".`,
+        );
+      }
+      copiedPaths.set(folded, prefix);
+    }
+    filesToCopy.push({ path: relative, kind, sha256: sha256Hex(bytes) });
+  }
 
   async function walk(relativeDir: string): Promise<void> {
-    const absoluteDir = relativeDir
-      ? path.join(sourceRoot, ...relativeDir.split("/"))
-      : sourceRoot;
-    const entries = (await readdir(absoluteDir, { withFileTypes: true })).sort(
-      (a, b) => compareCodePoints(a.name, b.name),
-    );
-
+    const absoluteDir = path.join(sourceRoot, relativeDir);
+    const entries = await readdir(absoluteDir, { withFileTypes: true });
+    entries.sort((a, b) => compare(a.name, b.name));
     for (const entry of entries) {
       const relative = relativeDir
         ? `${relativeDir}/${entry.name}`
         : entry.name;
+      const lowerName = entry.name.toLowerCase();
       const fullPath = path.join(absoluteDir, entry.name);
-
       if (entry.isSymbolicLink()) {
         excluded.push({
           path: relative,
           reason: "symlink",
-          detail: "Symbolic links are excluded from vault import",
+          detail: "Symbolic link excluded",
         });
         continue;
       }
-
       if (entry.name.startsWith(".")) {
         excluded.push({
           path: relative,
@@ -156,46 +143,33 @@ export async function scanLegacyVault(
         });
         continue;
       }
-
-      if (
-        relativeDir === "" &&
-        entry.isDirectory() &&
-        LEGACY_EXCLUDED_ROOTS.has(entry.name)
-      ) {
+      if (entry.isDirectory() && !relativeDir && excludedRoots.has(lowerName)) {
         excluded.push({
           path: relative,
           reason: "excluded-root",
-          detail: `Legacy non-vault directory "${entry.name}" excluded`,
+          detail: "Legacy non-vault directory excluded",
         });
         continue;
       }
-
-      if (entry.isDirectory() && entry.name.toLowerCase() === "secrets") {
+      if (
+        (entry.isDirectory() && lowerName === "secrets") ||
+        secretFilename.test(entry.name)
+      ) {
         excluded.push({
           path: relative,
           reason: "secret",
-          detail: "Secrets directory excluded",
+          detail: "Secret or database entry excluded",
         });
         continue;
       }
-
-      if (!isSafeSegment(entry.name)) {
+      if (
+        !isSafeSegment(entry.name) ||
+        (!relativeDir && /^[A-Za-z]:/.test(entry.name))
+      ) {
         excluded.push({
           path: relative,
           reason: "unsafe-path",
-          detail: "Path segment is not safe across filesystems",
-        });
-        continue;
-      }
-
-      let normalizedRelative: string;
-      try {
-        normalizedRelative = normalizePath(relative);
-      } catch {
-        excluded.push({
-          path: relative,
-          reason: "unsafe-path",
-          detail: "Path is not valid for the notes repository",
+          detail: "Path is invalid for the notes checkout",
         });
         continue;
       }
@@ -203,324 +177,139 @@ export async function scanLegacyVault(
       const info = await lstat(fullPath);
       if (info.isSymbolicLink()) {
         excluded.push({
-          path: normalizedRelative,
+          path: relative,
           reason: "symlink",
-          detail: "Symbolic links are excluded from vault import",
+          detail: "Symbolic link excluded",
         });
         continue;
       }
-
       if (info.isDirectory()) {
-        await walk(normalizedRelative);
+        await walk(relative);
         continue;
       }
-
       if (!info.isFile()) {
         excluded.push({
-          path: normalizedRelative,
+          path: relative,
           reason: "unsafe-path",
           detail: "Special filesystem entry excluded",
         });
         continue;
       }
 
-      if (SECRET_FILENAME_PATTERN.test(entry.name)) {
+      const markdown = lowerName.endsWith(".md");
+      const financePath = isFinancePath(relative, markdown);
+      if (financePath) {
         excluded.push({
-          path: normalizedRelative,
-          reason: "secret",
-          detail: "Secret or database file excluded",
+          path: relative,
+          reason: "finance",
+          detail: financePath,
         });
         continue;
       }
-
-      const rawBytes = await readFile(fullPath);
-      const digest = sha256Hex(rawBytes);
-
-      if (!isMarkdownFilename(entry.name)) {
-        const financePathDetail = isLegacyFinancePath(normalizedRelative);
-        if (financePathDetail) {
-          excluded.push({
-            path: normalizedRelative,
-            reason: "finance",
-            detail: financePathDetail,
-          });
-          continue;
-        }
-        filesToCopy.push({
-          path: normalizedRelative,
-          kind: "attachment",
-          sha256: digest,
-          sizeBytes: rawBytes.length,
-          sourceAbsolutePath: fullPath,
-        });
+      const bytes = await readFile(fullPath);
+      if (!markdown) {
+        planCopy(relative, "attachment", bytes);
         continue;
       }
 
-      const markdown = rawBytes.toString("utf8");
-      const split = splitFrontmatter(markdown);
-      const parsedFrontmatter = parseFrontmatter(split.rawYaml);
-      const hasFrontmatterError = parsedFrontmatter.errors.length > 0;
-      if (hasFrontmatterError) {
+      const { rawYaml, body, bodyLineOffset } = splitFrontmatter(
+        bytes.toString("utf8"),
+      );
+      const { metadata, errors } = parseFrontmatter(rawYaml);
+      if (errors.length) {
         warnings.push({
           code: "malformed-frontmatter",
-          path: normalizedRelative,
-          message: `Malformed YAML frontmatter: ${parsedFrontmatter.errors.join("; ")}`,
+          path: relative,
+          message: `Malformed YAML frontmatter. Preserved original Markdown. ${errors.join("; ")}`,
         });
       }
 
-      const classification = classifyDocument(
-        normalizedRelative,
-        parsedFrontmatter.metadata,
-        split.body,
-        hasFrontmatterError,
-      );
-
-      if (classification.kind === "finance") {
+      const classification = classifyDocument(relative, metadata, body);
+      if (
+        classification.kind === "finance" ||
+        classification.kind === "tombstone"
+      ) {
         excluded.push({
-          path: normalizedRelative,
-          reason: "finance",
+          path: relative,
+          reason: classification.kind,
           detail: classification.detail,
         });
         continue;
       }
 
-      if (classification.kind === "tombstone") {
-        excluded.push({
-          path: normalizedRelative,
-          reason: "tombstone",
-          detail: classification.detail,
-        });
-        continue;
-      }
+      // Standalone documents retain their original bytes and links as archival notes.
+      planCopy(relative, "note", bytes);
+      if (classification.kind === "template") continue;
 
-      if (classification.kind === "template") {
-        filesToCopy.push({
-          path: normalizedRelative,
-          kind: "note",
-          sha256: digest,
-          sizeBytes: rawBytes.length,
-          sourceAbsolutePath: fullPath,
-        });
-        copiedMarkdownTexts.push({ path: normalizedRelative, markdown });
-        continue;
-      }
-
-      const timestamps = {
-        birthtimeMs: info.birthtimeMs,
-        mtimeMs: info.mtimeMs,
-      };
-      const sb = getSecondBrainBlock(parsedFrontmatter.metadata);
-      const fallbackCreated =
-        timestamps.birthtimeMs > 0
-          ? timestamps.birthtimeMs
-          : timestamps.mtimeMs;
-      const docCreatedAt =
-        typeof sb.createdAt === "string" &&
-        Number.isSafeInteger(Date.parse(sb.createdAt))
-          ? Date.parse(sb.createdAt)
-          : Math.trunc(fallbackCreated);
-      const docUpdatedAt = Math.trunc(timestamps.mtimeMs);
-
-      let parentProjectLegacyId: string | null = null;
-
-      if (classification.kind === "project") {
-        const project = parseStandaloneProject(
-          normalizedRelative,
-          parsedFrontmatter.metadata,
-          split.body,
-          timestamps,
-          warnings,
-        );
-        if (!project) {
-          excluded.push({
-            path: normalizedRelative,
-            reason: "invalid-record",
-            detail: "Skipped invalid standalone project document",
-          });
-          continue;
-        }
-        const existing = seenLegacyIds.get(project.legacyId);
-        if (existing) {
-          warnings.push({
-            code: "duplicate-id",
-            path: normalizedRelative,
-            legacyId: project.legacyId,
-            message: `Duplicate legacy id ${project.legacyId} (already defined at ${existing.path}); skipping duplicate project`,
-          });
-          excluded.push({
-            path: normalizedRelative,
-            reason: "duplicate-id",
-            detail: `Duplicate legacy id ${project.legacyId} (first seen at ${existing.path})`,
-          });
-          continue;
-        }
-        seenLegacyIds.set(project.legacyId, {
-          path: normalizedRelative,
-          kind: "project",
-        });
+      const timestamps = documentTimestamps(metadata, info);
+      const project =
+        classification.kind === "project"
+          ? parseStandaloneProject(
+              relative,
+              metadata,
+              body,
+              timestamps,
+              warnings,
+            )
+          : null;
+      const standaloneTask =
+        classification.kind === "task"
+          ? parseStandaloneTask(relative, metadata, body, timestamps, warnings)
+          : null;
+      if (project) {
+        keepRecord(project, `duplicate:${relative}`);
         projects.push(project);
-        movedDocuments.push({ path: normalizedRelative, kind: "project" });
-        parentProjectLegacyId = project.legacyId;
-      } else if (classification.kind === "task") {
-        const task = parseStandaloneTask(
-          normalizedRelative,
-          parsedFrontmatter.metadata,
-          split.body,
-          timestamps,
-          warnings,
-        );
-        if (!task) {
-          excluded.push({
-            path: normalizedRelative,
-            reason: "invalid-record",
-            detail: "Skipped invalid standalone task document",
-          });
-          continue;
-        }
-        const existing = seenLegacyIds.get(task.legacyId);
-        if (existing) {
-          warnings.push({
-            code: "duplicate-id",
-            path: normalizedRelative,
-            legacyId: task.legacyId,
-            message: `Duplicate legacy id ${task.legacyId} (already defined at ${existing.path}); skipping duplicate task`,
-          });
-          excluded.push({
-            path: normalizedRelative,
-            reason: "duplicate-id",
-            detail: `Duplicate legacy id ${task.legacyId} (first seen at ${existing.path})`,
-          });
-          continue;
-        }
-        seenLegacyIds.set(task.legacyId, {
-          path: normalizedRelative,
-          kind: "task",
-        });
-        tasks.push(task);
-        movedDocuments.push({ path: normalizedRelative, kind: "task" });
-      } else {
-        filesToCopy.push({
-          path: normalizedRelative,
-          kind: "note",
-          sha256: digest,
-          sizeBytes: rawBytes.length,
-          sourceAbsolutePath: fullPath,
-        });
-        copiedMarkdownTexts.push({ path: normalizedRelative, markdown });
+      }
+      if (standaloneTask) {
+        keepRecord(standaloneTask, `duplicate:${relative}`);
+        tasks.push(standaloneTask);
       }
 
-      // Parse inline checkboxes outside code fences for non-template, non-finance docs.
-      const inlineResult = parseInlineTasks({
-        relativePath: normalizedRelative,
-        body: split.body,
-        bodyLineOffset: split.bodyLineOffset,
-        parentProjectLegacyId,
-        createdAt: docCreatedAt,
-        updatedAt: docUpdatedAt,
+      const inline = parseInlineTasks({
+        relativePath: relative,
+        body,
+        bodyLineOffset,
+        parentProjectLegacyId: project?.legacyId ?? null,
+        ...timestamps,
         warnings,
       });
-
-      if (inlineResult.tombstoneCount > 0) {
+      if (inline.tombstoneCount) {
         excluded.push({
-          path: normalizedRelative,
+          path: relative,
           reason: "tombstone",
-          detail: `Skipped ${inlineResult.tombstoneCount} tombstoned inline task(s)`,
+          detail: `Skipped ${inline.tombstoneCount} tombstoned inline task(s)`,
         });
       }
-
-      for (const inlineTask of inlineResult.tasks) {
-        const existing = seenLegacyIds.get(inlineTask.legacyId);
-        if (existing) {
-          const firstLocation = existing.line
-            ? `${existing.path}:${existing.line}`
-            : existing.path;
-          warnings.push({
-            code: "duplicate-id",
-            path: normalizedRelative,
-            line: inlineTask.sourceLine,
-            legacyId: inlineTask.legacyId,
-            message: `Duplicate legacy id ${inlineTask.legacyId} (already defined at ${firstLocation}); skipping duplicate inline task`,
-          });
-          excluded.push({
-            path: inlineTask.sourceLine
-              ? `${normalizedRelative}:${inlineTask.sourceLine}`
-              : normalizedRelative,
-            reason: "duplicate-id",
-            detail: `Duplicate legacy id ${inlineTask.legacyId} (first seen at ${firstLocation})`,
-          });
-          continue;
-        }
-        seenLegacyIds.set(inlineTask.legacyId, {
-          path: normalizedRelative,
-          line: inlineTask.sourceLine,
-          kind: "task",
-        });
-        tasks.push(inlineTask);
+      for (const task of inline.tasks) {
+        keepRecord(
+          task,
+          `duplicate-task:${relative}:${task.sourceLine - bodyLineOffset - 1}`,
+        );
+        tasks.push(task);
       }
     }
   }
 
   await walk("");
-
-  // Second pass: resolve task -> project references against imported projects.
-  const projectLegacyIds = new Set(projects.map((project) => project.legacyId));
+  const projectIds = new Set(projects.map((project) => project.legacyId));
   for (const task of tasks) {
-    if (!task.projectLegacyId) continue;
-    if (projectLegacyIds.has(task.projectLegacyId)) {
-      task.resolvedProjectLegacyId = task.projectLegacyId;
-    } else {
-      warnings.push({
-        code: "missing-project",
-        path: task.sourcePath,
-        line: task.sourceLine,
-        legacyId: task.legacyId,
-        target: task.projectLegacyId,
-        message: `Task "${task.title}" references missing project ${task.projectLegacyId}; imported without project`,
-      });
-      task.resolvedProjectLegacyId = null;
-    }
+    if (!task.projectLegacyId || projectIds.has(task.projectLegacyId)) continue;
+    warnings.push({
+      code: "missing-project",
+      path: task.sourcePath,
+      line: task.sourceLine,
+      legacyId: task.legacyId,
+      target: task.projectLegacyId,
+      message: `Task "${task.title}" references missing project ${task.projectLegacyId}; imported without project`,
+    });
+    task.projectLegacyId = null;
   }
 
-  // Report links inside copied notes that point to moved project/task documents.
-  if (movedDocuments.length > 0) {
-    const movedByNoExt = new Map<string, MovedDocumentInfo>();
-    const movedByBasename = new Map<string, MovedDocumentInfo[]>();
-    for (const moved of movedDocuments) {
-      const noExt = moved.path.replace(/\.md$/i, "").toLowerCase();
-      movedByNoExt.set(noExt, moved);
-      const base = path.posix
-        .basename(moved.path)
-        .replace(/\.md$/i, "")
-        .toLowerCase();
-      const list = movedByBasename.get(base) ?? [];
-      list.push(moved);
-      movedByBasename.set(base, list);
-    }
-    for (const copied of copiedMarkdownTexts) {
-      warnings.push(
-        ...findLinksToMovedDocuments(
-          copied.path,
-          copied.markdown,
-          movedByNoExt,
-          movedByBasename,
-        ),
-      );
-    }
-  }
-
-  filesToCopy.sort((a, b) => compareCodePoints(a.path, b.path));
-  projects.sort((a, b) => compareCodePoints(a.legacyId, b.legacyId));
-  tasks.sort((a, b) => compareCodePoints(a.legacyId, b.legacyId));
-
-  const snapshotDigest = computeSnapshotDigest(filesToCopy, projects, tasks);
-
-  return {
-    sourceRoot,
-    snapshotDigest,
-    filesToCopy,
-    projects,
-    tasks,
-    excluded,
-    warnings,
-  };
+  filesToCopy.sort((a, b) => compare(a.path, b.path));
+  projects.sort((a, b) => compare(a.legacyId, b.legacyId));
+  tasks.sort((a, b) => compare(a.legacyId, b.legacyId));
+  plan.snapshotDigest = sha256Hex(
+    JSON.stringify(filesToCopy.map((file) => [file.path, file.sha256])),
+  );
+  return plan;
 }

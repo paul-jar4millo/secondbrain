@@ -13,8 +13,7 @@ export type ImportWarningCode =
   | "unsupported-recurrence"
   | "invalid-field"
   | "invalid-date"
-  | "invalid-title"
-  | "link-to-moved-document";
+  | "invalid-title";
 
 export type ExclusionReason =
   | "finance"
@@ -23,9 +22,7 @@ export type ExclusionReason =
   | "symlink"
   | "secret"
   | "unsafe-path"
-  | "tombstone"
-  | "duplicate-id"
-  | "invalid-record";
+  | "tombstone";
 
 export interface ImportWarning {
   code: ImportWarningCode;
@@ -46,8 +43,6 @@ export interface PlannedFileCopy {
   path: string;
   kind: "note" | "attachment";
   sha256: string;
-  sizeBytes: number;
-  sourceAbsolutePath: string;
 }
 
 export interface PlannedProject {
@@ -74,10 +69,8 @@ export interface PlannedTask {
   recurrence: TaskRecurrence | null;
   recurrenceDay: number | null;
   projectLegacyId: string | null;
-  resolvedProjectLegacyId: string | null;
   createdAt: number;
   updatedAt: number;
-  closedAt: number | null;
 }
 
 export interface VaultImportPlan {
@@ -88,27 +81,6 @@ export interface VaultImportPlan {
   tasks: PlannedTask[];
   excluded: ExcludedEntry[];
   warnings: ImportWarning[];
-}
-
-export type ImportManifestPhase =
-  | "started"
-  | "notes-copied"
-  | "notes-committed"
-  | "db-imported"
-  | "completed";
-
-export interface VaultImportManifest {
-  version: 1;
-  snapshotDigest: string;
-  phase: ImportManifestPhase;
-  startedAt: string;
-  updatedAt: string;
-  notesDir: string;
-  databasePath: string;
-  notesCommitOid: string | null;
-  copiedFiles: { path: string; sha256: string }[];
-  projectLegacyIds: string[];
-  taskLegacyIds: string[];
 }
 
 export interface VaultImportApplySummary {
@@ -164,23 +136,12 @@ export interface VaultImportReport {
   apply?: VaultImportApplySummary;
 }
 
-export class ImportUsageError extends Error {
-  constructor(message: string, options?: ErrorOptions) {
+export class ImportError extends Error {
+  constructor(
+    readonly exitCode: 2 | 3,
+    message: string,
+    options?: ErrorOptions,
+  ) {
     super(message, options);
-    this.name = "ImportUsageError";
-  }
-}
-
-export class ImportConfigError extends Error {
-  constructor(message: string, options?: ErrorOptions) {
-    super(message, options);
-    this.name = "ImportConfigError";
-  }
-}
-
-export class ImportExecutionError extends Error {
-  constructor(message: string, options?: ErrorOptions) {
-    super(message, options);
-    this.name = "ImportExecutionError";
   }
 }

@@ -55,7 +55,7 @@ export function buildVaultImportReport(
         sourceLine,
         title,
         status,
-        resolvedProjectLegacyId,
+        projectLegacyId,
       }) => ({
         legacyId,
         sourcePath,
@@ -63,7 +63,7 @@ export function buildVaultImportReport(
         ...(sourceLine !== undefined && { sourceLine }),
         title,
         status,
-        projectLegacyId: resolvedProjectLegacyId,
+        projectLegacyId,
       }),
     ),
     excludedFinance,

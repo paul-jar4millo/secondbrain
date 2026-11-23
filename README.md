@@ -77,31 +77,43 @@ sb task list --status pending
 ```
 
 `--json` writes the tool result to stdout. Errors go to stderr. Exit codes
-are `0` for success, `1` for a tool error, `2` for invalid usage, and `3` for
-connection or authorization errors. Note writes read stdin by default. To
-create a note, omit `--hash` or use `--hash null`. For project and task
-updates, pass the current `revision` to `--revision`. Use the owner token
-for `sb notes sync resume`, which prints the service status after the retry.
+are `0` for success, `1` for a command or tool error, `2` for invalid usage,
+and `3` for configuration, connection, or authorization errors. Note writes
+read stdin by default. To create a note, omit `--hash` or use `--hash null`.
+For project and task updates, pass the current `revision` to `--revision`.
+Use the owner token for `sb notes sync resume`, which prints the service
+status after the retry.
+
 ### Offline legacy vault import
 
-With the server stopped, inspect a read-only copy of a legacy vault first
-(dry-run is the default):
+With the server stopped, inspect a frozen, read-only copy of the legacy vault.
+Run the dry-run and apply on the same system so both use the same filesystem
+path rules. Dry-run is the default.
 
 ```sh
 sb import vault --source /path/to/legacy-vault-copy
 ```
 
 Review the report (notes to copy, projects/tasks to create, excluded finance
-sources, skipped entries, and warnings). When ready to cut over to a clean
-notes Git checkout and SQLite data directory, run with `--apply`:
+sources, skipped entries, and warnings). Prepare an empty notes Git checkout
+with `git init -b main` and a fresh SQLite data directory outside it, then run
+with `--apply`.
 
 ```sh
 SB_DATA_DIR=/path/to/data SB_NOTES_DIR=/path/to/notes \
   sb import vault --source /path/to/legacy-vault-copy --apply
 ```
 
-`--apply` copies notes byte-for-byte in a single Git commit authored by
-`import`, imports projects and tasks into SQLite using `legacy_id` for
-idempotency, and writes a manifest (`vault-import-manifest.json` in
-`SB_IMPORT_STATE_DIR`, defaulting to `SB_DATA_DIR`) so an interrupted run can
-be resumed safely. Finance sources are excluded and reported for a later PR.
+`--apply` copies notes and attachments byte-for-byte in a single Git commit
+authored by `import`. Standalone project and task documents also remain at
+their original paths as archival notes, preserving frontmatter and links.
+SQLite holds the active records. The report lists documents that could only
+be archived, finance inputs, and attachments excluded from the finance folder.
+Imported done and cancelled tasks retain their status with an unknown closure
+date.
+
+Import uses the copied files' timestamps when legacy metadata has no valid
+timestamp. The snapshot digest uses only the paths and bytes of imported
+files. An interrupted run can resume against the same notes checkout and
+database using `vault-import-manifest.json` in `SB_IMPORT_STATE_DIR`, which
+defaults to `SB_DATA_DIR`.
