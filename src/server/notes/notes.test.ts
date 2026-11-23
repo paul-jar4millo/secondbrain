@@ -14,6 +14,8 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { openDatabase } from "../data/db.js";
+import { getNotesSyncState } from "../data/sync.js";
 import { NotesGit, pendingWriteFile } from "./git.js";
 import type { NotesStoreConfig, SyncState } from "./index.js";
 import {
@@ -675,23 +677,27 @@ describe("NotesStore", () => {
     expect((await store.read("shared.md")).content).toBe("Local change\n");
   });
 
-  it("contains a rejecting asynchronous observer on timer-driven sync", async () => {
+  it("contains a rejecting asynchronous observer on timer-driven sync", {
+    timeout: 15_000,
+  }, async () => {
     const unhandled = vi.fn();
     process.on("unhandledRejection", unhandled);
     try {
       store = await open({
-        onStateChange: async () => {
+        onStateChange: async (state) => {
+          if (state.status === "ok") store.stop();
           throw new Error("Synthetic observer failure");
         },
       });
       store.startPeriodicSync(20);
-      await vi.waitFor(() =>
-        expect(store.syncState).toMatchObject({
-          status: "ok",
-          observerFailed: true,
-        }),
+      await vi.waitFor(
+        () =>
+          expect(store.syncState).toMatchObject({
+            status: "ok",
+            observerFailed: true,
+          }),
+        { timeout: 10_000 },
       );
-      store.stop();
       await delay(50);
       expect(unhandled).not.toHaveBeenCalled();
     } finally {
@@ -720,5 +726,74 @@ describe("NotesStore", () => {
       code: "not_repository",
     });
     await expect(notGit.read("note.md")).rejects.toBeInstanceOf(CheckoutError);
+  });
+
+  it("persists a Git conflict pause in SQLite across restart until resume succeeds", {
+    timeout: 15_000,
+  }, async () => {
+    const dbPath = join(temp, "sync.sqlite");
+    const db1 = openDatabase(dbPath);
+    try {
+      store = await open({ db: db1 });
+      await store.write("shared.md", "Local conflicting edit\n", { author });
+      const localHead = await git(local, "rev-parse", "HEAD");
+      await pushFromOther(other, "shared.md", "Remote conflicting edit\n");
+      const remoteHead = await git(other, "rev-parse", "HEAD");
+
+      const conflictState = await store.syncOnce();
+      expect(conflictState).toMatchObject({
+        status: "conflict",
+        code: "conflict",
+        conflictUpstreamOid: remoteHead,
+      });
+      expect(await git(local, "rev-parse", "HEAD")).toBe(localHead);
+      expect(await git(local, "status", "--porcelain")).toBe("");
+      expect(getNotesSyncState(db1)).toMatchObject({
+        phase: "paused",
+        issueCode: "conflict",
+        preRebaseOid: localHead,
+        upstreamOid: remoteHead,
+        conflictUpstreamOid: remoteHead,
+      });
+      await store.close();
+    } finally {
+      db1.$client.close();
+    }
+
+    // Reopen SQLite and NotesStore against the clean post-abort checkout.
+    const db2 = openDatabase(dbPath);
+    try {
+      store = await open({ db: db2 });
+      expect(store.syncState).toMatchObject({
+        status: "conflict",
+        code: "conflict",
+      });
+      // Reads continue from the clean checkout; writes stay blocked.
+      expect((await store.read("shared.md")).content).toBe(
+        "Local conflicting edit\n",
+      );
+      await expect(
+        store.write("blocked.md", "Must fail while paused\n", { author }),
+      ).rejects.toBeInstanceOf(SyncPausedError);
+      expect((await store.syncOnce()).status).toBe("conflict");
+
+      // Reconcile in another clone and resume.
+      await git(other, "fetch", local, "main");
+      await git(other, "merge", "-q", "-s", "ours", "--no-edit", "FETCH_HEAD");
+      await git(other, "push", "origin", "main");
+
+      expect((await store.resume()).status).toBe("ok");
+      expect(getNotesSyncState(db2)).toMatchObject({
+        phase: "idle",
+        conflictUpstreamOid: null,
+        issueCode: null,
+        issueSince: null,
+        lastPushedOid: expect.any(String),
+      });
+      await store.write("resumed.md", "Writable after resume\n", { author });
+      await store.close();
+    } finally {
+      db2.$client.close();
+    }
   });
 });

@@ -532,4 +532,43 @@ describe("StatusRegistry", () => {
       registry.report("notes-sync", { state: "down", code: "a\nb" }),
     ).toThrow(RangeError);
   });
+
+  it("supports paused state above degraded and alerts on pause and recovery", async () => {
+    vi.useFakeTimers({ now: new Date("2026-11-23T00:00:00.000Z") });
+    const channel = createChannel();
+    const registry = new StatusRegistry({
+      alerters: [channel.alerter],
+      cooldownMs: 60_000,
+    });
+
+    await registry.report("queue", { state: "degraded" }, { notify: false });
+    expect(registry.overall()).toBe("degraded");
+
+    await registry.report("notes", {
+      state: "degraded",
+      code: "fetch_failed",
+    });
+    // Escalating from degraded to paused bypasses cooldown.
+    await registry.report("notes", {
+      state: "paused",
+      code: "conflict",
+    });
+    expect(registry.overall()).toBe("paused");
+    expect(severities(channel.events)).toEqual([
+      "notes:degraded",
+      "notes:paused",
+    ]);
+
+    // Down still outranks paused.
+    await registry.report("sqlite", { state: "down", code: "unreadable" });
+    expect(registry.overall()).toBe("down");
+
+    await registry.report("sqlite", { state: "ok" });
+    expect(registry.overall()).toBe("paused");
+
+    await registry.report("notes", { state: "ok" });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(registry.overall()).toBe("degraded");
+    expect(severities(channel.events).at(-1)).toBe("notes:resolved");
+  });
 });

@@ -1,4 +1,6 @@
+import { readFileSync } from "node:fs";
 import { z } from "zod";
+import type { GitIdentity, GitRemote } from "./notes/index.js";
 
 export const LOG_LEVELS = [
   "fatal",
@@ -12,12 +14,27 @@ export const LOG_LEVELS = [
 
 export type LogLevel = (typeof LOG_LEVELS)[number];
 
+export const DEFAULT_NOTES_BRANCH = "main";
+export const DEFAULT_NOTES_SYNC_INTERVAL_MS = 60_000;
+export const DEFAULT_GIT_COMMITTER: GitIdentity = {
+  name: "SecondBrain",
+  email: "secondbrain@local",
+};
+
+export interface NotesConfig {
+  dir: string;
+  committer: GitIdentity;
+  remote?: GitRemote;
+  syncIntervalMs: number;
+}
+
 export interface ServerConfig {
   host: string;
   port: number;
   dataDir: string;
   ntfyUrl?: string;
   discordWebhookUrl?: string;
+  notes?: NotesConfig;
   logLevel: LogLevel;
 }
 
@@ -72,6 +89,23 @@ const portSchema = z.preprocess(
     .optional(),
 );
 
+const syncIntervalSchema = z.preprocess(
+  emptyToUndefined,
+  z
+    .string()
+    .trim()
+    .regex(/^\d+$/, "must be an integer between 1 and 2147483647")
+    .transform((value) => Number.parseInt(value, 10))
+    .pipe(
+      z
+        .number()
+        .int()
+        .min(1, "must be an integer between 1 and 2147483647")
+        .max(2_147_483_647, "must be an integer between 1 and 2147483647"),
+    )
+    .optional(),
+);
+
 const logLevelSchema = z.preprocess(
   emptyToUndefined,
   z
@@ -81,33 +115,146 @@ const logLevelSchema = z.preprocess(
     .optional(),
 );
 
+const gitIdentitySchema = z.strictObject({
+  name: z.string().trim().min(1, "must be a non-empty string"),
+  email: z.string().trim().min(1, "must be a non-empty string"),
+});
+
 const envSchema = z.object({
   SB_HOST: optionalTrimmedString,
   SB_PORT: portSchema,
   SB_DATA_DIR: optionalTrimmedString,
   SB_NTFY_URL: httpUrlSchema,
   SB_DISCORD_WEBHOOK_URL: httpUrlSchema,
+  SB_NOTES_DIR: optionalTrimmedString,
+  SB_NOTES_REMOTE: optionalTrimmedString,
+  SB_NOTES_BRANCH: optionalTrimmedString,
+  SB_NOTES_SYNC_INTERVAL_MS: syncIntervalSchema,
   SB_LOG_LEVEL: logLevelSchema,
 });
 
+function resolveEnvOrFile(
+  env: NodeJS.ProcessEnv,
+  varName: string,
+  fileVarName: string,
+  errors: string[],
+): { value: string | undefined; sourceName: string } {
+  const rawValue = env[varName]?.trim();
+  const rawFile = env[fileVarName]?.trim();
+  const hasValue = rawValue !== undefined && rawValue !== "";
+  const hasFile = rawFile !== undefined && rawFile !== "";
+
+  if (hasValue && hasFile) {
+    errors.push(`  - ${varName}: cannot be set alongside ${fileVarName}`);
+    return { value: undefined, sourceName: varName };
+  }
+  if (hasFile) {
+    let contents: string;
+    try {
+      contents = readFileSync(rawFile, "utf8").trim();
+    } catch {
+      errors.push(`  - ${fileVarName}: file could not be read`);
+      return { value: undefined, sourceName: fileVarName };
+    }
+    if (contents === "") {
+      errors.push(`  - ${fileVarName}: file is empty`);
+      return { value: undefined, sourceName: fileVarName };
+    }
+    return { value: contents, sourceName: fileVarName };
+  }
+  return { value: hasValue ? rawValue : undefined, sourceName: varName };
+}
+
+function loadGitIdentityFile(
+  env: NodeJS.ProcessEnv,
+  errors: string[],
+): GitIdentity | undefined {
+  const rawFile = env.SB_GIT_IDENTITY_FILE?.trim();
+  if (!rawFile) return undefined;
+  let rawJson: string;
+  try {
+    rawJson = readFileSync(rawFile, "utf8");
+  } catch {
+    errors.push("  - SB_GIT_IDENTITY_FILE: file could not be read");
+    return undefined;
+  }
+  let parsedJson: unknown;
+  try {
+    parsedJson = JSON.parse(rawJson);
+  } catch {
+    errors.push("  - SB_GIT_IDENTITY_FILE: must contain valid JSON");
+    return undefined;
+  }
+  const result = gitIdentitySchema.safeParse(parsedJson);
+  if (!result.success) {
+    errors.push(
+      "  - SB_GIT_IDENTITY_FILE: must be a JSON object with non-empty name and email",
+    );
+    return undefined;
+  }
+  return result.data;
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
+  const preErrors: string[] = [];
+
+  const dataDir = resolveEnvOrFile(
+    env,
+    "SB_DATA_DIR",
+    "SB_DATA_DIR_FILE",
+    preErrors,
+  );
+  const ntfyUrl = resolveEnvOrFile(
+    env,
+    "SB_NTFY_URL",
+    "SB_NTFY_URL_FILE",
+    preErrors,
+  );
+  const discordWebhookUrl = resolveEnvOrFile(
+    env,
+    "SB_DISCORD_WEBHOOK_URL",
+    "SB_DISCORD_WEBHOOK_URL_FILE",
+    preErrors,
+  );
+  const notesDir = resolveEnvOrFile(
+    env,
+    "SB_NOTES_DIR",
+    "SB_NOTES_DIR_FILE",
+    preErrors,
+  );
+  const gitIdentity = loadGitIdentityFile(env, preErrors);
+
+  const sourceNames: Record<string, string> = {
+    SB_DATA_DIR: dataDir.sourceName,
+    SB_NTFY_URL: ntfyUrl.sourceName,
+    SB_DISCORD_WEBHOOK_URL: discordWebhookUrl.sourceName,
+    SB_NOTES_DIR: notesDir.sourceName,
+  };
+
   const result = envSchema.safeParse({
     SB_HOST: env.SB_HOST,
     SB_PORT: env.SB_PORT,
-    SB_DATA_DIR: env.SB_DATA_DIR,
-    SB_NTFY_URL: env.SB_NTFY_URL,
-    SB_DISCORD_WEBHOOK_URL: env.SB_DISCORD_WEBHOOK_URL,
+    SB_DATA_DIR: dataDir.value,
+    SB_NTFY_URL: ntfyUrl.value,
+    SB_DISCORD_WEBHOOK_URL: discordWebhookUrl.value,
+    SB_NOTES_DIR: notesDir.value,
+    SB_NOTES_REMOTE: env.SB_NOTES_REMOTE,
+    SB_NOTES_BRANCH: env.SB_NOTES_BRANCH,
+    SB_NOTES_SYNC_INTERVAL_MS: env.SB_NOTES_SYNC_INTERVAL_MS,
     SB_LOG_LEVEL: env.SB_LOG_LEVEL,
   });
 
+  const allErrors = [...preErrors];
   if (!result.success) {
-    const details = result.error.issues
-      .map((issue) => {
-        const key = issue.path.join(".") || "config";
-        return `  - ${key}: ${issue.message}`;
-      })
-      .join("\n");
-    throw new ConfigError(`Invalid configuration:\n${details}`);
+    for (const issue of result.error.issues) {
+      const rawKey = issue.path.join(".") || "config";
+      const key = sourceNames[rawKey] ?? rawKey;
+      allErrors.push(`  - ${key}: ${issue.message}`);
+    }
+  }
+
+  if (allErrors.length > 0 || !result.success) {
+    throw new ConfigError(`Invalid configuration:\n${allErrors.join("\n")}`);
   }
 
   const parsed = result.data;
@@ -123,6 +270,21 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   }
   if (parsed.SB_DISCORD_WEBHOOK_URL !== undefined) {
     config.discordWebhookUrl = parsed.SB_DISCORD_WEBHOOK_URL;
+  }
+  if (parsed.SB_NOTES_DIR !== undefined) {
+    const notes: NotesConfig = {
+      dir: parsed.SB_NOTES_DIR,
+      committer: gitIdentity ?? { ...DEFAULT_GIT_COMMITTER },
+      syncIntervalMs:
+        parsed.SB_NOTES_SYNC_INTERVAL_MS ?? DEFAULT_NOTES_SYNC_INTERVAL_MS,
+    };
+    if (parsed.SB_NOTES_REMOTE !== undefined) {
+      notes.remote = {
+        name: parsed.SB_NOTES_REMOTE,
+        branch: parsed.SB_NOTES_BRANCH ?? DEFAULT_NOTES_BRANCH,
+      };
+    }
+    config.notes = notes;
   }
 
   return config;
