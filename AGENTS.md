@@ -17,6 +17,7 @@ These rules apply to every contributor, human or agent. If the checkout has a
   for example `feat/notes-git-sync` or `fix/queue-limit`.
 - A pull request does one thing, says what and why in a few lines, and
   states how it was tested.
+- For each substantive finding during PR work, post a PR comment describing the finding and its impact. Mark it resolved with the fix and verification, or open with the remaining work.
 - Merge with squash; the pull request title becomes the commit, so it must be
   a valid Conventional Commit.
 - Delete the branch after merging.
