@@ -1,0 +1,52 @@
+FROM node:24-slim
+
+ARG AGENT_UID=10001
+ARG AGENT_GID=10001
+ARG CLAUDE_AGENT_ACP_VERSION=0.109.1
+ARG CODEX_ACP_VERSION=2.9.0
+ARG CODEX_VERSION=0.171.0
+
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends \
+    bubblewrap \
+    ca-certificates \
+    curl \
+    git \
+    socat \
+  && rm -rf /var/lib/apt/lists/*
+
+# Install ACP-capable agent CLIs pinned to exact versions.
+# @agentclientprotocol/claude-agent-acp replaces deprecated @zed-industries/claude-code-acp.
+# @agentclientprotocol/codex-acp replaces deprecated @zed-industries/codex-acp.
+RUN npm install -g --no-audit --no-fund \
+    "@agentclientprotocol/claude-agent-acp@${CLAUDE_AGENT_ACP_VERSION}" \
+    "@agentclientprotocol/codex-acp@${CODEX_ACP_VERSION}" \
+    "@openai/codex@${CODEX_VERSION}" \
+  && npm cache clean --force
+
+# Dedicated non-root user with fixed UID/GID (avoids colliding with the base image's node user).
+# Pre-create login subdirectories inside /home/agent/.agent-logins so a single dedicated volume
+# holds both Claude and Codex CLI logins while keeping the rest of the root filesystem read-only.
+RUN groupadd --gid "${AGENT_GID}" agent \
+  && useradd --uid "${AGENT_UID}" --gid "${AGENT_GID}" --create-home --home-dir /home/agent --shell /bin/bash agent \
+  && mkdir -p /workspace \
+    /home/agent/.agent-logins/claude \
+    /home/agent/.agent-logins/codex \
+    /home/agent/.agent-logins/config \
+    /home/agent/.cache \
+  && ln -s /home/agent/.agent-logins/claude /home/agent/.claude \
+  && ln -s /home/agent/.agent-logins/codex /home/agent/.codex \
+  && chown -R "${AGENT_UID}:${AGENT_GID}" /workspace /home/agent
+
+ENV HOME=/home/agent \
+    CLAUDE_CONFIG_DIR=/home/agent/.agent-logins/claude \
+    CODEX_HOME=/home/agent/.agent-logins/codex \
+    XDG_CONFIG_HOME=/home/agent/.agent-logins/config \
+    XDG_CACHE_HOME=/home/agent/.cache \
+    npm_config_cache=/home/agent/.cache/npm
+
+WORKDIR /workspace
+USER agent
+
+# Placeholder entrypoint until the ACP worker supervisor is added in PR 9.
+CMD ["sleep", "infinity"]

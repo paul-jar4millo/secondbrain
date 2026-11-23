@@ -43,6 +43,15 @@ jobs:
       - name: Build
         run: pnpm build
 
+  agents-image:
+    name: Build agents sandbox image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build Dockerfile.agents
+        run: docker build --file Dockerfile.agents --tag secondbrain-mcp-agents:ci .
+
   commit-messages:
     name: Conventional Commits
     if: github.event_name == 'pull_request'

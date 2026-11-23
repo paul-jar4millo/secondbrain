@@ -1,0 +1,78 @@
+services:
+  agents:
+    build:
+      context: .
+      dockerfile: Dockerfile.agents
+    image: secondbrain-mcp-agents:local
+    init: true
+    read_only: true
+    cpus: ${SB_AGENT_CPU_LIMIT:-2.0}
+    mem_limit: ${SB_AGENT_MEMORY_LIMIT:-2g}
+    pids_limit: 256
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      HTTP_PROXY: http://egress-proxy:3128
+      HTTPS_PROXY: http://egress-proxy:3128
+      http_proxy: http://egress-proxy:3128
+      https_proxy: http://egress-proxy:3128
+      NO_PROXY: localhost,127.0.0.1
+      no_proxy: localhost,127.0.0.1
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=512m
+      - /home/agent/.cache:rw,nosuid,nodev,uid=10001,gid=10001,mode=0700,size=256m
+    volumes:
+      - agent-workspace:/workspace
+      - ${SB_AGENT_LOGIN_DIR:-agent-logins}:/home/agent/.agent-logins
+    networks:
+      - agents-internal
+    depends_on:
+      egress-proxy:
+        condition: service_healthy
+    restart: unless-stopped
+
+  egress-proxy:
+    image: ubuntu/squid:6.6-24.04_edge
+    entrypoint: ["/usr/sbin/squid"]
+    command: ["-f", "/etc/squid/squid.conf", "-NYC", "-d", "1"]
+    user: "proxy"
+    init: true
+    read_only: true
+    cpus: 0.5
+    mem_limit: 256m
+    pids_limit: 128
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,mode=1777,size=64m
+      - /run:rw,noexec,nosuid,nodev,mode=1777,size=16m
+      - /var/spool/squid:rw,noexec,nosuid,nodev,mode=1777,size=16m
+      - /var/log/squid:rw,noexec,nosuid,nodev,mode=1777,size=16m
+    volumes:
+      - ./deploy/agents/squid.conf:/etc/squid/squid.conf:ro
+      - ${SB_AGENT_EGRESS_ALLOWLIST_FILE:-./deploy/agents/allowlist.txt}:/etc/squid/allowlist.txt:ro
+    networks:
+      - agents-internal
+      - agents-egress
+    healthcheck:
+      test:
+        ["CMD", "/usr/sbin/squid", "-k", "check", "-f", "/etc/squid/squid.conf"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+
+networks:
+  agents-internal:
+    internal: true
+  agents-egress:
+    driver: bridge
+
+volumes:
+  agent-workspace:
+  agent-logins:

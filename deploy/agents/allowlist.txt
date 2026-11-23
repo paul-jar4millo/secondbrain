@@ -1,0 +1,26 @@
+# Outbound HTTPS hostnames allowed for the agents container.
+# Squid dstdomain syntax:
+#   example.com   matches only example.com
+#   .example.com  matches example.com and all of its subdomains
+#
+# Reload Squid after edits:
+#   docker compose -f compose.agents.yml exec egress-proxy squid -k reconfigure
+
+# Anthropic (Claude Code / Claude Agent SDK)
+api.anthropic.com
+claude.ai
+platform.claude.com
+
+# OpenAI (Codex CLI / ChatGPT auth)
+api.openai.com
+auth.openai.com
+chatgpt.com
+
+# npm registry
+registry.npmjs.org
+
+# GitHub
+github.com
+api.github.com
+raw.githubusercontent.com
+objects.githubusercontent.com
