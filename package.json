@@ -8,16 +8,31 @@
   },
   "packageManager": "pnpm@10.34.9",
   "scripts": {
-    "build": "tsc",
+    "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "lint": "biome check",
     "format": "biome format --write",
     "test": "vitest run"
   },
+  "dependencies": {
+    "better-sqlite3": "13.2.0",
+    "drizzle-orm": "0.45.4",
+    "zod": "4.6.7"
+  },
   "devDependencies": {
     "@biomejs/biome": "2.6.8",
+    "@types/better-sqlite3": "9.6.0",
     "@types/node": "24.19.2",
+    "drizzle-kit": "0.31.11",
     "typescript": "7.0.2",
     "vitest": "5.1.1"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ],
+    "ignoredBuiltDependencies": [
+      "better-sqlite3"
+    ]
   }
 }
