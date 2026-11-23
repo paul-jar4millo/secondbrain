@@ -1,12 +1,16 @@
 /** Stores Markdown notes in a Git working copy and synchronizes its branch. */
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rm, stat, unlink, writeFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 import {
-  errorMessage,
+  CheckoutError,
+  type CheckoutProblem,
+  defaultGitTimeoutMs,
   type GitIdentity,
   type GitRemote,
+  GitTimeoutError,
   NotesGit,
+  type SyncOutcome,
 } from "./git.js";
 import {
   isMissing,
@@ -15,7 +19,8 @@ import {
   noteFilename,
 } from "./paths.js";
 
-export type { GitIdentity, GitRemote } from "./git.js";
+export type { CheckoutProblem, GitIdentity, GitRemote } from "./git.js";
+export { CheckoutError, GitTimeoutError } from "./git.js";
 export { InvalidNotePathError } from "./paths.js";
 
 export interface Note {
@@ -40,6 +45,21 @@ export interface DeleteOptions {
   expectedRevision: string;
 }
 
+export type SyncCode =
+  | CheckoutProblem
+  | "conflict"
+  | "fetch_failed"
+  | "rebase_failed"
+  | "push_failed"
+  | "timeout"
+  | "sync_failed";
+
+/**
+ * The sync state given to observers. `lastError` is a fixed summary chosen by
+ * `code`: it never carries Git output, remote URLs or note paths, so it can
+ * go to `/status` and alerts. Conflicting paths are only available through
+ * `NotesStore.conflictingPaths`.
+ */
 export interface SyncState {
   readonly status:
     | "disabled"
@@ -47,17 +67,26 @@ export interface SyncState {
     | "syncing"
     | "ok"
     | "conflict"
+    | "blocked"
     | "error";
   readonly lastSuccessAt: string | null;
+  readonly code: SyncCode | null;
   readonly lastError: string | null;
-  readonly conflictingPaths?: readonly string[];
+  /** Set when the state change callback threw or rejected for this state. */
+  readonly observerFailed?: true;
 }
 
 export interface NotesStoreConfig {
   root: string;
   committer: GitIdentity;
   remote?: GitRemote;
-  onStateChange?: (state: SyncState) => void;
+  /** Deadline for each Git command, network ones included. */
+  gitTimeoutMs?: number;
+  /**
+   * Called on every state change. It is not awaited, so it must not wait on
+   * the store; a throw or rejection only sets `observerFailed`.
+   */
+  onStateChange?: (state: SyncState) => unknown;
 }
 
 export class RevisionConflictError extends Error {
@@ -71,12 +100,28 @@ export class RevisionConflictError extends Error {
   }
 }
 
+const summaries: Record<Exclude<SyncCode, CheckoutProblem>, string> = {
+  conflict: "Notes sync stopped on a rebase conflict; resolve it, then resume",
+  fetch_failed: "Could not fetch the notes remote",
+  rebase_failed: "Could not rebase the local notes onto the remote",
+  push_failed: "Could not push the notes; the next sync fetches and retries",
+  timeout: "A Git command timed out; the next sync retries",
+  sync_failed: "Notes sync failed",
+};
+
 function revisionOf(content: Buffer): string {
   return createHash("sha256").update(content).digest("hex");
 }
 
 function noteFrom(path: string, bytes: Buffer): Note {
   return { path, content: bytes.toString("utf8"), revision: revisionOf(bytes) };
+}
+
+function failure(error: unknown): { code: SyncCode; lastError: string } {
+  if (error instanceof CheckoutError)
+    return { code: error.code, lastError: error.message };
+  const code = error instanceof GitTimeoutError ? "timeout" : "sync_failed";
+  return { code, lastError: summaries[code] };
 }
 
 export class NotesStore {
@@ -86,28 +131,49 @@ export class NotesStore {
   readonly #onStateChange: NotesStoreConfig["onStateChange"];
   #tail: Promise<void> = Promise.resolve();
   #state: SyncState;
+  #conflictingPaths: readonly string[] = [];
   #syncing: Promise<SyncState> | undefined;
   #timer: NodeJS.Timeout | undefined;
 
+  /** Creates a store and checks its working copy before returning it. */
+  static async open(config: NotesStoreConfig): Promise<NotesStore> {
+    const store = new NotesStore(config);
+    await store.check();
+    return store;
+  }
+
   constructor(config: NotesStoreConfig) {
     this.#root = resolve(config.root);
-    this.#git = new NotesGit(this.#root, { ...config.committer });
     this.#remote = config.remote && { ...config.remote };
+    this.#git = new NotesGit(
+      this.#root,
+      { ...config.committer },
+      this.#remote?.branch,
+      config.gitTimeoutMs ?? defaultGitTimeoutMs,
+    );
     this.#onStateChange = config.onStateChange;
-    this.#state = {
-      status: this.#remote ? "idle" : "disabled",
-      lastSuccessAt: null,
-      lastError: null,
-    };
+    this.#state = this.#restingState(null);
+  }
+
+  /** Checks the working copy and reports a problem as the `blocked` state. */
+  check(): Promise<SyncState> {
+    return this.#withLock(async () => {
+      await this.#ready().catch(() => undefined);
+      return this.#state;
+    });
   }
 
   list(prefix = ""): Promise<string[]> {
-    return this.#withLock(() => listNotes(this.#root, prefix));
+    return this.#withLock(async () => {
+      await this.#git.assertNoOperation();
+      return listNotes(this.#root, prefix);
+    });
   }
 
   read(input: string): Promise<Note> {
     return this.#withLock(async () => {
       const path = normalizeNotePath(input);
+      await this.#git.assertNoOperation();
       return noteFrom(
         path,
         await readFile(await noteFilename(this.#root, path)),
@@ -141,15 +207,14 @@ export class NotesStore {
       if (!Number.isInteger(limit) || limit < 0)
         throw new RangeError("Invalid search limit");
       if (!query || limit === 0) return [];
+      await this.#git.assertNoOperation();
 
       const literal = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const pattern = new RegExp(literal, "iu");
       const matches: NoteMatch[] = [];
+      // listNotes returns the on-disk spelling of plain files only.
       for (const path of await listNotes(this.#root, "")) {
-        const content = await readFile(
-          await noteFilename(this.#root, path),
-          "utf8",
-        );
+        const content = await readFile(join(this.#root, path), "utf8");
         const match = pattern.exec(content);
         if (!match) continue;
         const excerpt = content.slice(
@@ -167,6 +232,11 @@ export class NotesStore {
     return this.#state;
   }
 
+  /** Paths of the last rebase conflict, for the authorized conflict tool. */
+  get conflictingPaths(): readonly string[] {
+    return this.#conflictingPaths;
+  }
+
   syncOnce(): Promise<SyncState> {
     const remote = this.#remote;
     if (!remote || this.#state.status === "conflict")
@@ -174,31 +244,21 @@ export class NotesStore {
     if (this.#syncing) return this.#syncing;
 
     this.#syncing = this.#withLock(async () => {
+      const lastSuccessAt = this.#state.lastSuccessAt;
       try {
+        await this.#ready();
         this.#setState({
           status: "syncing",
-          lastSuccessAt: this.#state.lastSuccessAt,
+          lastSuccessAt,
+          code: null,
           lastError: null,
         });
-        const conflict = await this.#git.sync(remote);
-        if (conflict) {
-          return this.#setState({
-            status: "conflict",
-            lastSuccessAt: this.#state.lastSuccessAt,
-            lastError: conflict.message,
-            conflictingPaths: conflict.paths,
-          });
-        }
-        return this.#setState({
-          status: "ok",
-          lastSuccessAt: new Date().toISOString(),
-          lastError: null,
-        });
+        return this.#setState(this.#outcomeState(await this.#git.sync(remote)));
       } catch (error) {
         return this.#setState({
-          status: "error",
-          lastSuccessAt: this.#state.lastSuccessAt,
-          lastError: errorMessage(error),
+          status: error instanceof CheckoutError ? "blocked" : "error",
+          lastSuccessAt,
+          ...failure(error),
         });
       }
     }).finally(() => {
@@ -228,26 +288,79 @@ export class NotesStore {
 
   resume(): void {
     if (this.#state.status === "conflict") {
-      this.#setState({
-        status: "idle",
-        lastSuccessAt: this.#state.lastSuccessAt,
-        lastError: null,
-      });
+      this.#conflictingPaths = [];
+      this.#setState(this.#restingState(this.#state.lastSuccessAt));
     }
+  }
+
+  #outcomeState(outcome: SyncOutcome): SyncState {
+    const lastSuccessAt = this.#state.lastSuccessAt;
+    if (outcome.kind === "ok") {
+      return {
+        status: "ok",
+        lastSuccessAt: new Date().toISOString(),
+        code: null,
+        lastError: null,
+      };
+    }
+    if (outcome.kind === "conflict") {
+      this.#conflictingPaths = outcome.paths;
+      return {
+        status: "conflict",
+        lastSuccessAt,
+        code: "conflict",
+        lastError: summaries.conflict,
+      };
+    }
+    const code =
+      outcome.cause instanceof GitTimeoutError
+        ? "timeout"
+        : (`${outcome.step}_failed` as const);
+    return { status: "error", lastSuccessAt, code, lastError: summaries[code] };
+  }
+
+  #restingState(lastSuccessAt: string | null): SyncState {
+    return {
+      status: this.#remote ? "idle" : "disabled",
+      lastSuccessAt,
+      code: null,
+      lastError: null,
+    };
+  }
+
+  /** Checks the working copy, moving into or out of the `blocked` state. */
+  async #ready(): Promise<void> {
+    try {
+      await this.#git.ready();
+    } catch (error) {
+      if (error instanceof CheckoutError) this.#block(error);
+      throw error;
+    }
+    if (this.#state.status === "blocked") {
+      this.#setState(this.#restingState(this.#state.lastSuccessAt));
+    }
+  }
+
+  #block(error: CheckoutError): void {
+    this.#setState({
+      status: "blocked",
+      lastSuccessAt: this.#state.lastSuccessAt,
+      code: error.code,
+      lastError: error.message,
+    });
   }
 
   #setState(state: SyncState): SyncState {
     this.#state = state;
+    const markFailed = () => {
+      if (this.#state === state)
+        this.#state = { ...state, observerFailed: true };
+    };
     try {
-      this.#onStateChange?.(state);
-    } catch (error) {
-      const observerError = `Sync state callback failed: ${errorMessage(error)}`;
-      this.#state = {
-        ...state,
-        lastError: state.lastError
-          ? `${state.lastError}\n${observerError}`
-          : observerError,
-      };
+      const result = this.#onStateChange?.(state);
+      if (result instanceof Promise) result.catch(markFailed);
+    } catch {
+      markFailed();
     }
     return this.#state;
   }
@@ -268,6 +381,9 @@ export class NotesStore {
     message: string,
   ): Promise<void> {
     const filename = await noteFilename(this.#root, path);
+    // A clean checkout on the configured branch means the file on disk is
+    // the committed note, so its revision is the base the write replaces.
+    await this.#ready();
     const previous = await readFile(filename).catch((error: unknown) => {
       if (isMissing(error) && next !== null) return null;
       if (isMissing(error))
@@ -286,64 +402,35 @@ export class NotesStore {
       throw new RevisionConflictError(path, options.expectedRevision, revision);
     }
 
-    await this.#git.ready();
-    if (
-      await this.#git.run(["diff", "--cached", "--name-only", "-z", "--", path])
-    ) {
-      throw new Error(
-        `Commit or unstage the staged changes to ${path} before updating the note`,
-      );
-    }
-    const indexed = Boolean(
-      await this.#git.run(["ls-files", "-z", "--", path]),
-    );
-    const previousMode =
-      next === null ? (await stat(filename)).mode : undefined;
-    let addedToIndex = false;
-
+    const head = await this.#git.head();
+    await this.#git.beginWrite(path, head);
     try {
       if (next === null) {
         await unlink(filename);
       } else {
         await mkdir(dirname(filename), { recursive: true });
         await writeFile(filename, next);
-        if (!indexed) {
-          await this.#git.run(["add", "--intent-to-add", "--", path]);
-          addedToIndex = true;
-        }
       }
-      const paths = next === null && !indexed ? [] : [path];
+      await this.#git.run(["add", "--", path]);
       await this.#git.run(
-        [
-          "commit",
-          "--only",
-          "--allow-empty",
-          "--no-gpg-sign",
-          "-m",
-          message,
-          "--",
-          ...paths,
-        ],
+        ["commit", "--allow-empty", "--no-gpg-sign", "-m", message],
         options.author,
       );
     } catch (error) {
-      const rollback = await Promise.allSettled([
-        previous === null
-          ? rm(filename, { force: true })
-          : writeFile(filename, previous, { mode: previousMode }),
-        addedToIndex
-          ? this.#git.run(["update-index", "--force-remove", "--", path])
-          : Promise.resolve(),
-      ]);
-      const failures = rollback.flatMap((result) =>
-        result.status === "rejected" ? [result.reason] : [],
-      );
-      if (failures.length)
+      // Git can move HEAD and still fail afterwards. Recovery keeps a landed
+      // commit and restores the note from HEAD otherwise.
+      try {
+        await this.#git.recover();
+      } catch (recoveryError) {
+        if (recoveryError instanceof CheckoutError) this.#block(recoveryError);
         throw new AggregateError(
-          [error, ...failures],
-          `Could not restore ${path} after commit failure`,
+          [error, recoveryError],
+          `Could not restore ${path} after a failed write`,
         );
-      throw error;
+      }
+      if ((await this.#git.head()) === head) throw error;
+      return;
     }
+    await this.#git.endWrite();
   }
 }

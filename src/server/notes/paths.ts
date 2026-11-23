@@ -1,4 +1,4 @@
-/** Resolves Markdown paths within the working copy and skips filesystem links. */
+/** Resolves Markdown paths within the working copy, rejecting links and case aliases. */
 import { lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -52,6 +52,17 @@ export function normalizeNotePath(input: string): string {
   return path;
 }
 
+/**
+ * Returns the filename for a note after checking every existing component:
+ * directories and the note must not be links, and each name must match the
+ * on-disk spelling exactly. A name that differs from an existing entry only
+ * by case is rejected on every platform, so Git and the filesystem always
+ * agree on which file a path means, on case-insensitive Windows as on Linux.
+ *
+ * The checks run before the file is opened, so they assume the service owns
+ * its working copy exclusively: nothing else may swap a directory for a link
+ * in it while the service runs.
+ */
 export async function noteFilename(
   root: string,
   path: string,
@@ -59,12 +70,20 @@ export async function noteFilename(
   const segments = path.split("/");
   let current = root;
   for (const [index, segment] of segments.entries()) {
-    current = join(current, segment);
-    const info = await lstat(current).catch((error: unknown) => {
+    const names = await readdir(current).catch((error: unknown) => {
       if (!isMissing(error)) throw error;
     });
-    if (!info) break;
+    if (!names) break;
+    if (!names.includes(segment)) {
+      const folded = segment.toLowerCase();
+      if (names.some((name) => name.toLowerCase() === folded)) {
+        throw new InvalidNotePathError(path);
+      }
+      break;
+    }
 
+    current = join(current, segment);
+    const info = await lstat(current);
     const isLeaf = index === segments.length - 1;
     if (isLeaf ? !info.isFile() || info.nlink > 1 : !info.isDirectory()) {
       throw new InvalidNotePathError(path);

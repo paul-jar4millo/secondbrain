@@ -1,14 +1,23 @@
 /** Exercises the notes API against temporary Git repositories. */
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { SyncState } from "./index.js";
+import { NotesGit, pendingWriteFile } from "./git.js";
+import type { NotesStoreConfig, SyncState } from "./index.js";
 import {
+  CheckoutError,
   InvalidNotePathError,
   NotesStore,
   RevisionConflictError,
@@ -24,12 +33,36 @@ async function git(cwd: string, ...args: string[]): Promise<string> {
   return stdout.trim();
 }
 
+async function pushFromOther(
+  other: string,
+  file: string,
+  content: string,
+  message = "Edit from another clone",
+): Promise<void> {
+  await writeFile(join(other, file), content);
+  await git(other, "add", file);
+  await git(other, "commit", "-m", message);
+  await git(other, "push", "origin", "main");
+}
+
 describe("NotesStore", () => {
   let temp: string;
   let local: string;
   let other: string;
   let store: NotesStore;
   let states: SyncState[];
+
+  function open(config: Partial<NotesStoreConfig> = {}): Promise<NotesStore> {
+    return NotesStore.open({
+      root: local,
+      committer,
+      remote: { name: "origin", branch: "main" },
+      onStateChange: (state) => {
+        states.push(state);
+      },
+      ...config,
+    });
+  }
 
   beforeEach(async () => {
     temp = await mkdtemp(join(tmpdir(), "secondbrain-notes-"));
@@ -42,30 +75,27 @@ describe("NotesStore", () => {
     await git(other, "config", "user.name", manualEditor.name);
     await git(other, "config", "user.email", manualEditor.email);
     await git(other, "config", "commit.gpgsign", "false");
-    await writeFile(join(other, "shared.md"), "Common ancestor\n");
-    await git(other, "add", "shared.md");
-    await git(other, "commit", "-m", "Seed the notes");
-    await git(other, "push", "origin", "main");
+    await pushFromOther(other, "shared.md", "Common ancestor\n", "Seed");
     await git(temp, "clone", "--config", "core.autocrlf=false", remote, local);
-    store = new NotesStore({
-      root: local,
-      committer,
-      remote: { name: "origin", branch: "main" },
-      onStateChange: (state) => states.push(state),
-    });
+    store = await open();
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     store?.stop();
     if (store?.syncState.status === "syncing") await store.syncOnce();
-    if (temp) await rm(temp, { recursive: true, force: true });
+    if (temp)
+      await rm(temp, {
+        recursive: true,
+        force: true,
+        maxRetries: 20,
+        retryDelay: 250,
+      });
   });
 
   it("commits each write and deletion with distinct author and committer identities", async () => {
     const content = "A synthetic note\r\n";
     const revision = createHash("sha256").update(content).digest("hex");
-    await writeFile(join(local, "unrelated.md"), "Staged separately\n");
-    await git(local, "add", "unrelated.md");
 
     const note = await store.write("projects\\example.md", content, {
       author,
@@ -101,9 +131,7 @@ describe("NotesStore", () => {
     await expect(store.read(note.path)).rejects.toMatchObject({
       code: "ENOENT",
     });
-    expect(await git(local, "diff", "--cached", "--name-only")).toBe(
-      "unrelated.md",
-    );
+    expect(await git(local, "status", "--porcelain")).toBe("");
   });
 
   it("serializes revision checks and rejects stale writes and deletes", async () => {
@@ -127,18 +155,162 @@ describe("NotesStore", () => {
     );
   });
 
-  it("restores the file and index if Git cannot commit", async () => {
+  it("restores edited, created and deleted notes if Git cannot commit", async () => {
     const original = await store.read("shared.md");
+    const failing = { author: { ...author, name: "" } };
     await expect(
-      store.write(original.path, "Failed edit\n", {
-        author: { ...author, name: "" },
+      store.write(original.path, "Failed edit\n", failing),
+    ).rejects.toThrow();
+    await expect(
+      store.write("new/created.md", "Failed creation\n", failing),
+    ).rejects.toThrow();
+    await expect(
+      store.delete(original.path, {
+        ...failing,
+        expectedRevision: original.revision,
       }),
     ).rejects.toThrow();
+
     expect(await store.read(original.path)).toEqual(original);
+    expect(await store.list()).toEqual(["shared.md"]);
     expect(await git(local, "status", "--porcelain")).toBe("");
+    expect(await git(local, "rev-list", "--count", "origin/main..HEAD")).toBe(
+      "0",
+    );
+    expect(store.syncState.status).toBe("idle");
   });
 
-  it("rejects unsafe paths and excludes links from listing", async () => {
+  it("keeps a commit that landed before Git reported a failure", async () => {
+    const run = NotesGit.prototype.run;
+    vi.spyOn(NotesGit.prototype, "run").mockImplementation(async function (
+      this: NotesGit,
+      args,
+      commitAuthor,
+    ) {
+      const output = await run.call(this, args, commitAuthor);
+      if (args[0] === "commit") {
+        // Simulates Git failing to finalize the index after moving HEAD.
+        await git(local, "reset", "-q", "HEAD~1");
+        await git(local, "reset", "-q", "--soft", "HEAD@{1}");
+        throw new Error("Synthetic index failure");
+      }
+      return output;
+    });
+
+    const note = await store.write("shared.md", "Landed edit\n", { author });
+    vi.restoreAllMocks();
+    expect(await git(local, "log", "-1", "--format=%ae|%s")).toBe(
+      "agent@example.test|Update note shared.md",
+    );
+    expect(await git(local, "status", "--porcelain")).toBe("");
+    expect(await store.read("shared.md")).toEqual(note);
+  });
+
+  it("recovers a write interrupted by a restart on either side of the commit", async () => {
+    const gitDir = join(local, ".git");
+    const head = await git(local, "rev-parse", "HEAD");
+
+    // Crash after writing the file, before committing it.
+    await writeFile(join(local, "shared.md"), "Half-written edit\n");
+    await writeFile(join(local, "orphan.md"), "Half-created note\n");
+    await writeFile(
+      join(gitDir, pendingWriteFile),
+      JSON.stringify({ path: "shared.md", head }),
+    );
+    store = await open();
+    expect(store.syncState.status).toBe("blocked");
+    await rm(join(local, "orphan.md"));
+    expect((await store.check()).status).toBe("idle");
+    expect((await store.read("shared.md")).content).toBe("Common ancestor\n");
+
+    // Crash after committing, before clearing the marker.
+    await writeFile(join(local, "shared.md"), "Committed edit\n");
+    await git(local, "add", "shared.md");
+    await git(
+      local,
+      "-c",
+      "user.name=A",
+      "-c",
+      "user.email=a@example.test",
+      "commit",
+      "-qm",
+      "Committed",
+    );
+    await git(local, "reset", "-q", "HEAD~1");
+    await git(local, "reset", "-q", "--soft", "HEAD@{1}");
+    await writeFile(
+      join(gitDir, pendingWriteFile),
+      JSON.stringify({ path: "shared.md", head }),
+    );
+    store = await open();
+    expect(store.syncState.status).toBe("idle");
+    expect(await git(local, "status", "--porcelain")).toBe("");
+    expect((await store.read("shared.md")).content).toBe("Committed edit\n");
+    await expect(
+      readFile(join(gitDir, pendingWriteFile)),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("blocks writes and sync on a dirty, detached or wrong-branch checkout and reports it", {
+    timeout: 15_000,
+  }, async () => {
+    const head = await git(local, "rev-parse", "HEAD");
+    const setups: [string, () => Promise<void>, () => Promise<void>][] = [
+      [
+        "dirty",
+        () => writeFile(join(local, "shared.md"), "Unstaged manual edit\n"),
+        () => git(local, "checkout", "--", "shared.md").then(() => undefined),
+      ],
+      [
+        "dirty",
+        async () => {
+          await writeFile(join(local, "staged.md"), "Staged manual note\n");
+          await git(local, "add", "staged.md");
+        },
+        async () => {
+          await git(local, "rm", "-q", "--cached", "staged.md");
+          await rm(join(local, "staged.md"));
+        },
+      ],
+      [
+        "dirty",
+        () => writeFile(join(local, "untracked.md"), "Untracked note\n"),
+        () => rm(join(local, "untracked.md")),
+      ],
+      [
+        "wrong_branch",
+        () =>
+          git(local, "checkout", "-q", "-b", "maintenance").then(
+            () => undefined,
+          ),
+        () => git(local, "checkout", "-q", "main").then(() => undefined),
+      ],
+      [
+        "detached_head",
+        () => git(local, "checkout", "-q", "--detach").then(() => undefined),
+        () => git(local, "checkout", "-q", "main").then(() => undefined),
+      ],
+    ];
+
+    for (const [code, setup, undo] of setups) {
+      await setup();
+      store = await open();
+      expect(store.syncState).toMatchObject({ status: "blocked", code });
+      await expect(
+        store.write("agent.md", "Agent note\n", { author }),
+      ).rejects.toMatchObject({ name: "CheckoutError", code });
+      expect(await store.syncOnce()).toMatchObject({ status: "blocked", code });
+      expect(await git(local, "rev-parse", "HEAD")).toBe(head);
+      await undo();
+      expect((await store.check()).status).toBe("idle");
+    }
+    expect(await git(temp, "--git-dir=remote.git", "rev-parse", "main")).toBe(
+      head,
+    );
+  });
+
+  it("rejects unsafe paths, links and case aliases on every platform", async () => {
+    await store.write("Topics/Exact.md", "Exact spelling\n", { author });
     const outside = join(temp, "outside");
     await mkdir(outside);
     await writeFile(join(outside, "private.md"), "Outside the notes clone\n");
@@ -152,18 +324,38 @@ describe("NotesStore", () => {
       ".GiT/private.md",
       "not-markdown.txt",
       "linked/private.md",
+      "SHARED.md",
+      "topics/new.md",
+      "Topics/exact.md",
     ]) {
       await expect(
         store.write(path, "Rejected\n", { author }),
       ).rejects.toBeInstanceOf(InvalidNotePathError);
     }
-    await expect(store.read("linked/private.md")).rejects.toBeInstanceOf(
-      InvalidNotePathError,
-    );
+    for (const path of ["linked/private.md", "Shared.md", "topics/Exact.md"]) {
+      await expect(store.read(path)).rejects.toBeInstanceOf(
+        InvalidNotePathError,
+      );
+    }
     await expect(store.list("../outside")).rejects.toBeInstanceOf(
       InvalidNotePathError,
     );
-    expect(await store.list()).toEqual(["shared.md"]);
+    await rm(join(local, "linked"));
+    expect(await store.list()).toEqual(["Topics/Exact.md", "shared.md"]);
+    expect(await git(local, "ls-files")).toBe("Topics/Exact.md\nshared.md");
+  });
+
+  it("rejects a file symlink", async (context) => {
+    const outside = join(temp, "outside.md");
+    await writeFile(outside, "Outside the notes clone\n");
+    try {
+      await symlink(outside, join(local, "link.md"), "file");
+    } catch {
+      context.skip(); // Windows without the symlink privilege.
+    }
+    await expect(store.read("link.md")).rejects.toBeInstanceOf(
+      InvalidNotePathError,
+    );
   });
 
   it("lists Markdown by prefix and searches its content as a literal substring", async () => {
@@ -173,7 +365,6 @@ describe("NotesStore", () => {
     await store.write("topics/beta.md", "Another [SYNTHETIC] example.\n", {
       author,
     });
-    await writeFile(join(local, "topics", "ignored.txt"), "[synthetic]");
 
     expect(await store.list("topics\\")).toEqual([
       "topics/alpha.md",
@@ -191,14 +382,12 @@ describe("NotesStore", () => {
 
   it("rebases over a remote edit and pushes local commits", async () => {
     await store.write("local.md", "Local edit\n", { author });
-    await writeFile(join(other, "remote.md"), "Remote edit\n");
-    await git(other, "add", "remote.md");
-    await git(other, "commit", "-m", "Add a remote note");
-    await git(other, "push", "origin", "main");
+    await pushFromOther(other, "remote.md", "Remote edit\n");
 
     expect(await store.syncOnce()).toMatchObject({
       status: "ok",
       lastSuccessAt: expect.any(String),
+      code: null,
       lastError: null,
     });
     expect(states.map(({ status }) => status)).toEqual(["syncing", "ok"]);
@@ -210,21 +399,98 @@ describe("NotesStore", () => {
     );
   });
 
-  it("reports a Git error and retains the last successful sync time", async () => {
-    const successful = await store.syncOnce();
-    expect(successful.status).toBe("ok");
-    const original = await store.read("shared.md");
-    await writeFile(join(local, original.path), "Uncommitted manual edit\n");
+  it("keeps the agent's commit when upstream already has the same edit", async () => {
+    await store.write("shared.md", "Same edit\n", { author });
+    await pushFromOther(other, "shared.md", "Same edit\n");
+
+    expect((await store.syncOnce()).status).toBe("ok");
+    await git(other, "pull", "--ff-only");
+    expect((await git(other, "log", "--format=%ae|%s")).split("\n")).toEqual([
+      "agent@example.test|Update note shared.md",
+      "editor@example.test|Edit from another clone",
+      "editor@example.test|Seed",
+    ]);
+  });
+
+  it("retries a push rejected by a concurrent remote advance", async () => {
+    await store.write("local.md", "Local edit\n", { author });
+    await writeFile(join(other, "remote.md"), "Remote edit\n");
+    await git(other, "add", "remote.md");
+    await git(other, "commit", "-m", "Concurrent edit");
+    // Advances the remote between our fetch and our push, once.
+    await writeFile(
+      join(local, ".git", "hooks", "pre-push"),
+      [
+        "#!/bin/sh",
+        "unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE",
+        `git -C "${other.replaceAll("\\", "/")}" push -q origin main`,
+        'rm -f "$0"',
+        "",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
 
     expect(await store.syncOnce()).toMatchObject({
       status: "error",
-      lastSuccessAt: successful.lastSuccessAt,
-      lastError: expect.any(String),
+      code: "push_failed",
     });
-    expect(states.at(-1)).toEqual(store.syncState);
+    expect(await store.syncOnce()).toMatchObject({ status: "ok" });
+    await git(other, "pull", "--ff-only");
+    expect(await git(other, "show", "HEAD:local.md")).toBe("Local edit");
+    expect(await git(other, "show", "HEAD:remote.md")).toBe("Remote edit");
+  });
 
-    await writeFile(join(local, original.path), original.content);
-    expect((await store.syncOnce()).status).toBe("ok");
+  it("times out a stalled transport and releases the lock", {
+    timeout: 15_000,
+  }, async () => {
+    await git(local, "remote", "add", "stalled", "ssh://stalled.invalid/x.git");
+    await git(
+      local,
+      "config",
+      "core.sshCommand",
+      'node -e "setTimeout(() => {}, 4000)"',
+    );
+    store = await open({
+      remote: { name: "stalled", branch: "main" },
+      gitTimeoutMs: 1_000,
+    });
+
+    expect(await store.syncOnce()).toMatchObject({
+      status: "error",
+      code: "timeout",
+    });
+    await store.write("after.md", "Still writable\n", { author });
+    expect(await git(local, "log", "-1", "--format=%s")).toBe(
+      "Update note after.md",
+    );
+  });
+
+  it("keeps credentials, Git output and conflicting paths out of the sync state", async () => {
+    const secret = "synthetic-token-5c3a";
+    await git(
+      local,
+      "remote",
+      "add",
+      "leaky",
+      `http://agent:${secret}@127.0.0.1:9/notes.git`,
+    );
+    store = await open({ remote: { name: "leaky", branch: "main" } });
+    expect(await store.syncOnce()).toMatchObject({
+      status: "error",
+      code: "fetch_failed",
+      lastError: "Could not fetch the notes remote",
+    });
+
+    store = await open();
+    await store.write("private-diagnosis.md", "Private content\n", { author });
+    await pushFromOther(other, "private-diagnosis.md", "Conflicting content\n");
+    expect(await store.syncOnce()).toMatchObject({ code: "conflict" });
+    expect(store.conflictingPaths).toEqual(["private-diagnosis.md"]);
+
+    const reported = JSON.stringify(states);
+    for (const leak of [secret, "127.0.0.1", "private-diagnosis", "content"]) {
+      expect(reported).not.toContain(leak);
+    }
   });
 
   it("aborts a real rebase conflict and pauses periodic sync until resumed", {
@@ -234,13 +500,7 @@ describe("NotesStore", () => {
       author,
     });
     const localHead = await git(local, "rev-parse", "HEAD");
-    await writeFile(
-      join(other, "shared.md"),
-      "Remote change on the same line\n",
-    );
-    await git(other, "add", "shared.md");
-    await git(other, "commit", "-m", "Make a conflicting edit");
-    await git(other, "push", "origin", "main");
+    await pushFromOther(other, "shared.md", "Remote change on the same line\n");
 
     store.startPeriodicSync(40);
     await vi.waitFor(() => expect(store.syncState.status).toBe("conflict"), {
@@ -248,9 +508,9 @@ describe("NotesStore", () => {
     });
     expect(store.syncState).toMatchObject({
       lastSuccessAt: null,
-      lastError: expect.stringContaining("shared.md"),
-      conflictingPaths: ["shared.md"],
+      code: "conflict",
     });
+    expect(store.conflictingPaths).toEqual(["shared.md"]);
     expect(await git(local, "rev-parse", "HEAD")).toBe(localHead);
     expect(await git(local, "status", "--porcelain")).toBe("");
     expect((await store.read("shared.md")).content).toBe(
@@ -261,6 +521,7 @@ describe("NotesStore", () => {
 
     await git(local, "reset", "--hard", "origin/main");
     store.resume();
+    expect(store.conflictingPaths).toEqual([]);
     await vi.waitFor(() => expect(store.syncState.status).toBe("ok"), {
       timeout: 5_000,
     });
@@ -270,14 +531,112 @@ describe("NotesStore", () => {
     );
   });
 
+  it("aborts the rebase even when conflict inspection fails", async () => {
+    await store.write("shared.md", "Local change\n", { author });
+    const localHead = await git(local, "rev-parse", "HEAD");
+    await pushFromOther(other, "shared.md", "Remote change\n");
+    const run = NotesGit.prototype.run;
+    vi.spyOn(NotesGit.prototype, "run").mockImplementation(function (
+      this: NotesGit,
+      args,
+      commitAuthor,
+    ) {
+      if (args.includes("--diff-filter=U"))
+        return Promise.reject(new Error("Synthetic inspection failure"));
+      return run.call(this, args, commitAuthor);
+    });
+
+    expect(await store.syncOnce()).toMatchObject({
+      status: "error",
+      code: "sync_failed",
+    });
+    expect(await git(local, "rev-parse", "HEAD")).toBe(localHead);
+    expect(await git(local, "status", "--porcelain")).toBe("");
+  });
+
+  it("blocks every note operation when the rebase cannot be aborted", async () => {
+    await store.write("shared.md", "Local change\n", { author });
+    await pushFromOther(other, "shared.md", "Remote change\n");
+    const run = NotesGit.prototype.run;
+    vi.spyOn(NotesGit.prototype, "run").mockImplementation(function (
+      this: NotesGit,
+      args,
+      commitAuthor,
+    ) {
+      if (args.includes("--abort"))
+        return Promise.reject(new Error("Synthetic abort failure"));
+      return run.call(this, args, commitAuthor);
+    });
+
+    expect(await store.syncOnce()).toMatchObject({
+      status: "blocked",
+      code: "recovery_failed",
+    });
+    vi.restoreAllMocks();
+    for (const operation of [
+      store.read("shared.md"),
+      store.list(),
+      store.search("change", 10),
+      store.write("other.md", "Blocked\n", { author }),
+    ]) {
+      await expect(operation).rejects.toMatchObject({
+        code: "operation_in_progress",
+      });
+    }
+    expect(await store.syncOnce()).toMatchObject({
+      status: "blocked",
+      code: "operation_in_progress",
+    });
+
+    await git(local, "rebase", "--abort");
+    expect((await store.check()).status).toBe("idle");
+    expect((await store.read("shared.md")).content).toBe("Local change\n");
+  });
+
+  it("contains a rejecting asynchronous observer on timer-driven sync", async () => {
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    try {
+      store = await open({
+        onStateChange: async () => {
+          throw new Error("Synthetic observer failure");
+        },
+      });
+      store.startPeriodicSync(20);
+      await vi.waitFor(() =>
+        expect(store.syncState).toMatchObject({
+          status: "ok",
+          observerFailed: true,
+        }),
+      );
+      store.stop();
+      await delay(50);
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off("unhandledRejection", unhandled);
+    }
+  });
+
   it("keeps sync disabled when no remote is configured", async () => {
-    const localOnly = new NotesStore({ root: local, committer });
+    const localOnly = await NotesStore.open({ root: local, committer });
     localOnly.startPeriodicSync(40);
     expect(await localOnly.syncOnce()).toEqual({
       status: "disabled",
       lastSuccessAt: null,
+      code: null,
       lastError: null,
     });
     localOnly.stop();
+  });
+
+  it("reports a checkout that is not a Git working copy", async () => {
+    const plain = join(temp, "plain");
+    await mkdir(plain);
+    const notGit = await NotesStore.open({ root: plain, committer });
+    expect(notGit.syncState).toMatchObject({
+      status: "blocked",
+      code: "not_repository",
+    });
+    await expect(notGit.read("note.md")).rejects.toBeInstanceOf(CheckoutError);
   });
 });

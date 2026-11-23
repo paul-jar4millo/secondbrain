@@ -1,11 +1,17 @@
-/** Runs Git commands for the notes working copy and aborts failed rebases. */
+/** Runs Git commands for the notes working copy, checks it and recovers writes. */
 import { execFile } from "node:child_process";
-import { lstat } from "node:fs/promises";
+import { lstat, readFile, rm, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { isMissing } from "./paths.js";
 
 const exec = promisify(execFile);
+
+/** Fallback when no timeout is configured; a stalled transport frees the lock after this. */
+export const defaultGitTimeoutMs = 60_000;
+
+/** Marks a write between touching the file and committing it, for crash recovery. */
+export const pendingWriteFile = "secondbrain-pending-write.json";
 
 export interface GitIdentity {
   name: string;
@@ -17,24 +23,64 @@ export interface GitRemote {
   branch: string;
 }
 
-export function errorMessage(error: unknown): string {
-  if (error instanceof Error) {
-    if (
-      "stderr" in error &&
-      typeof error.stderr === "string" &&
-      error.stderr.trim()
-    ) {
-      return error.stderr.trim();
-    }
-    return error.message;
+/**
+ * Codes for problems with the working copy. Their messages are fixed and
+ * never contain paths, URLs or Git output, so they are safe to show anywhere.
+ */
+export type CheckoutProblem =
+  | "not_repository"
+  | "no_commits"
+  | "detached_head"
+  | "wrong_branch"
+  | "dirty"
+  | "operation_in_progress"
+  | "recovery_failed";
+
+const checkoutMessages: Record<CheckoutProblem, string> = {
+  not_repository: "The notes root is not the root of a Git working copy",
+  no_commits: "The notes repository needs an initial commit",
+  detached_head:
+    "The notes working copy has a detached HEAD; check out the notes branch",
+  wrong_branch:
+    "The notes working copy is on a different branch than the configured one",
+  dirty:
+    "The notes working copy has uncommitted or untracked changes; commit or discard them",
+  operation_in_progress:
+    "A Git operation (rebase, merge, cherry-pick or revert) is in progress in the notes working copy; finish or abort it",
+  recovery_failed:
+    "Could not restore the notes working copy after a failed Git operation; fix it by hand",
+};
+
+export class CheckoutError extends Error {
+  constructor(
+    readonly code: CheckoutProblem,
+    options?: ErrorOptions,
+  ) {
+    super(checkoutMessages[code], options);
+    this.name = "CheckoutError";
   }
-  return String(error);
 }
 
+export class GitTimeoutError extends Error {
+  constructor(options?: ErrorOptions) {
+    super("A Git command timed out", options);
+    this.name = "GitTimeoutError";
+  }
+}
+
+export type SyncOutcome =
+  | { kind: "ok" }
+  | { kind: "conflict"; paths: string[] }
+  | { kind: "error"; step: "fetch" | "rebase" | "push"; cause: unknown };
+
 export class NotesGit {
+  #gitDir: string | undefined;
+
   constructor(
     private readonly root: string,
     private readonly committer: GitIdentity,
+    private readonly branch: string | undefined,
+    private readonly timeoutMs: number,
   ) {}
 
   async run(args: string[], author?: GitIdentity): Promise<string> {
@@ -48,85 +94,197 @@ export class NotesGit {
         GIT_AUTHOR_EMAIL: author.email,
       }),
     };
-    const { stdout } = await exec("git", ["--literal-pathspecs", ...args], {
-      cwd: this.root,
-      env,
-    });
-    return stdout;
+    try {
+      const { stdout } = await exec("git", ["--literal-pathspecs", ...args], {
+        cwd: this.root,
+        env,
+        timeout: this.timeoutMs,
+        killSignal: "SIGKILL",
+        maxBuffer: 64 * 1024 * 1024,
+      });
+      return stdout;
+    } catch (error) {
+      if (error instanceof Error && "killed" in error && error.killed) {
+        throw new GitTimeoutError({ cause: error });
+      }
+      throw error;
+    }
   }
 
-  async ready(): Promise<string> {
-    if (
-      (
-        await this.run(["rev-parse", "--is-inside-work-tree", "--show-prefix"])
-      ).trimEnd() !== "true"
-    ) {
-      throw new Error("The notes root must be the root of a Git working copy");
-    }
+  async head(): Promise<string> {
+    return (await this.run(["rev-parse", "--verify", "HEAD"])).trimEnd();
+  }
 
-    const gitDir = (
-      await this.run(["rev-parse", "--absolute-git-dir"])
-    ).trimEnd();
-    const operations = [
+  /** Throws a CheckoutError while an in-progress Git operation would expose unresolved files. */
+  async assertNoOperation(): Promise<void> {
+    if (!this.#gitDir) {
+      const prefix = await this.run([
+        "rev-parse",
+        "--is-inside-work-tree",
+        "--show-prefix",
+      ]).catch((error: unknown) => {
+        throw new CheckoutError("not_repository", { cause: error });
+      });
+      if (prefix.trimEnd() !== "true")
+        throw new CheckoutError("not_repository");
+      this.#gitDir = (
+        await this.run(["rev-parse", "--absolute-git-dir"])
+      ).trimEnd();
+    }
+    for (const operation of [
       "rebase-merge",
       "rebase-apply",
       "MERGE_HEAD",
       "CHERRY_PICK_HEAD",
       "REVERT_HEAD",
       "sequencer",
-    ];
-    for (const operation of operations) {
-      if (await this.exists(join(gitDir, operation))) {
-        throw new Error(
-          `Finish the in-progress Git operation before using the notes working copy (${operation})`,
-        );
+    ]) {
+      if (await this.#exists(join(this.#gitDir, operation))) {
+        throw new CheckoutError("operation_in_progress");
       }
     }
-    return gitDir;
   }
 
-  async sync(
-    remote: GitRemote,
-  ): Promise<{ paths: string[]; message: string } | null> {
-    const gitDir = await this.ready();
+  /**
+   * Checks that the working copy can be written and synchronized: no Git
+   * operation in progress, on the configured branch, and with no changes
+   * outside Git. Finishes or undoes a write a crash interrupted first.
+   */
+  async ready(): Promise<void> {
+    await this.assertNoOperation();
+    await this.recover();
+    const ref = await this.run(["symbolic-ref", "-q", "HEAD"]).catch(
+      (error: unknown) => {
+        throw new CheckoutError("detached_head", { cause: error });
+      },
+    );
+    if (
+      this.branch !== undefined &&
+      ref.trimEnd() !== `refs/heads/${this.branch}`
+    ) {
+      throw new CheckoutError("wrong_branch");
+    }
+    await this.head().catch((error: unknown) => {
+      throw new CheckoutError("no_commits", { cause: error });
+    });
+    if (
+      await this.run(["status", "--porcelain", "-z", "--untracked-files=all"])
+    ) {
+      throw new CheckoutError("dirty");
+    }
+  }
+
+  /** Records that `path` is about to change while HEAD is `head`. */
+  async beginWrite(path: string, head: string): Promise<void> {
+    await writeFile(this.#pendingFile(), JSON.stringify({ path, head }));
+  }
+
+  async endWrite(): Promise<void> {
+    await unlink(this.#pendingFile());
+  }
+
+  /**
+   * Brings a pending write to a consistent state. If HEAD still points at the
+   * recorded commit the write never landed, so the note is restored from
+   * HEAD. If HEAD moved, the commit landed and only the index is refreshed.
+   */
+  async recover(): Promise<void> {
+    const pending = await readFile(this.#pendingFile(), "utf8").catch(
+      (error: unknown) => {
+        if (isMissing(error)) return null;
+        throw error;
+      },
+    );
+    if (pending === null) return;
+    try {
+      const { path, head } = JSON.parse(pending) as {
+        path: string;
+        head: string;
+      };
+      if ((await this.head()) !== head) {
+        await this.run(["reset", "-q", "--", path]);
+      } else if (await this.run(["ls-tree", "-z", "HEAD", "--", path])) {
+        await this.run(["checkout", "HEAD", "--", path]);
+      } else {
+        await this.run([
+          "rm",
+          "-q",
+          "--cached",
+          "--ignore-unmatch",
+          "--",
+          path,
+        ]);
+        await rm(join(this.root, path), { force: true });
+      }
+      await this.endWrite();
+    } catch (error) {
+      throw new CheckoutError("recovery_failed", { cause: error });
+    }
+  }
+
+  async sync(remote: GitRemote): Promise<SyncOutcome> {
     const branch = `refs/heads/${remote.branch}`;
     await this.run(["check-ref-format", branch]);
-    await this.run(["fetch", "--no-tags", "--", remote.name, branch]);
     try {
+      await this.run(["fetch", "--no-tags", "--", remote.name, branch]);
+    } catch (cause) {
+      return { kind: "error", step: "fetch", cause };
+    }
+    try {
+      // Replaying every local commit, even when upstream already has the same
+      // change, keeps one commit per agent write and so its authorship.
       await this.run([
         "rebase",
         "--no-autostash",
         "--no-update-refs",
         "--no-gpg-sign",
+        "--reapply-cherry-picks",
+        "--empty=keep",
         "FETCH_HEAD",
       ]);
-    } catch (error) {
-      const paths = (
-        await this.run(["diff", "--name-only", "--diff-filter=U", "-z"])
-      )
-        .split("\0")
-        .filter(Boolean);
-      let message = paths.length
-        ? `Git rebase conflict in: ${paths.join(", ")}`
-        : errorMessage(error);
-      if (
-        (await this.exists(join(gitDir, "rebase-merge"))) ||
-        (await this.exists(join(gitDir, "rebase-apply")))
-      ) {
-        try {
-          await this.run(["rebase", "--abort"]);
-        } catch (abortError) {
-          message += `\nGit rebase abort failed: ${errorMessage(abortError)}`;
-        }
+    } catch (cause) {
+      let paths: string[] = [];
+      try {
+        paths = (
+          await this.run(["diff", "--name-only", "--diff-filter=U", "-z"])
+        )
+          .split("\0")
+          .filter(Boolean);
+      } finally {
+        await this.#abortRebase();
       }
-      if (paths.length) return { paths, message };
-      throw new Error(message, { cause: error });
+      return paths.length
+        ? { kind: "conflict", paths }
+        : { kind: "error", step: "rebase", cause };
     }
-    await this.run(["push", "--", remote.name, `HEAD:${branch}`]);
-    return null;
+    try {
+      await this.run(["push", "--", remote.name, `HEAD:${branch}`]);
+    } catch (cause) {
+      return { kind: "error", step: "push", cause };
+    }
+    return { kind: "ok" };
   }
 
-  private async exists(path: string): Promise<boolean> {
+  async #abortRebase(): Promise<void> {
+    const gitDir = this.#gitDir as string;
+    if (
+      !(await this.#exists(join(gitDir, "rebase-merge"))) &&
+      !(await this.#exists(join(gitDir, "rebase-apply")))
+    ) {
+      return;
+    }
+    try {
+      await this.run(["rebase", "--abort"]);
+    } catch (error) {
+      throw new CheckoutError("recovery_failed", { cause: error });
+    }
+  }
+
+  #pendingFile(): string {
+    return join(this.#gitDir as string, pendingWriteFile);
+  }
+
+  async #exists(path: string): Promise<boolean> {
     return lstat(path).then(
       () => true,
       (error: unknown) => {
