@@ -122,3 +122,26 @@ connection or authorization errors. Note writes read stdin by default. To
 create a note, omit `--hash` or use `--hash null`. For project and task
 updates, pass the current `revision` to `--revision`. Use the owner token
 for `sb notes sync resume`, which prints the service status after the retry.
+### Offline legacy vault import
+
+With the server stopped, inspect a read-only copy of a legacy vault first
+(dry-run is the default):
+
+```sh
+sb import vault --source /path/to/legacy-vault-copy
+```
+
+Review the report (notes to copy, projects/tasks to create, excluded finance
+sources, skipped entries, and warnings). When ready to cut over to a clean
+notes Git checkout and SQLite data directory, run with `--apply`:
+
+```sh
+SB_DATA_DIR=/path/to/data SB_NOTES_DIR=/path/to/notes \
+  sb import vault --source /path/to/legacy-vault-copy --apply
+```
+
+`--apply` copies notes byte-for-byte in a single Git commit authored by
+`import`, imports projects and tasks into SQLite using `legacy_id` for
+idempotency, and writes a manifest (`vault-import-manifest.json` in
+`SB_IMPORT_STATE_DIR`, defaulting to `SB_DATA_DIR`) so an interrupted run can
+be resumed safely. Finance sources are excluded and reported for a later PR.
