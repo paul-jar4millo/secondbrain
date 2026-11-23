@@ -43,7 +43,8 @@ The credential file is a JSON array. Generate a distinct high-entropy token
 for each role, for example with `openssl rand -hex 32`. Each entry supplies
 either `token` or its 64-character SHA-256 hex digest as `tokenSha256`.
 Client configuration always uses the original token. The `owner` role must
-include all eight scopes. For other roles, grant the scopes their work needs.
+include all eight scopes. `notes:sync` is reserved for the `owner` credential.
+For other roles, grant the scopes their work needs.
 The server uses `gitAuthor` for note commits and rereads the file on restart.
 
 ```json
@@ -53,7 +54,7 @@ The server uses `gitAuthor` for note commits and rereads the file on restart.
     "token": "<replace-with-your-generated-token>",
     "scopes": [
       "notes:read", "notes:write", "tasks:read", "tasks:write",
-      "projects:read", "projects:write", "status:read", "sync:admin"
+      "projects:read", "projects:write", "status:read", "notes:sync"
     ],
     "gitAuthor": { "name": "Owner", "email": "owner@example.invalid" }
   }
@@ -64,6 +65,10 @@ The Streamable HTTP endpoint is `/mcp`. The server filters tool discovery and
 calls by scope. `GET /status` requires `status:read` and `GET /healthz` is open.
 Requests carrying an `Origin` header must match an entry in the comma-separated
 `SB_MCP_ALLOWED_ORIGINS` setting. Desktop clients typically omit that header.
+Both `/mcp` and `/status` check the HTTP `Host` header. Set `SB_ALLOWED_HOSTS`
+to the comma-separated hostnames or IPs clients use, such as the service's
+tailnet hostname. A hostname without a port allows any port for that host.
+The default list is `localhost,127.0.0.1,[::1]`.
 
 ### Claude Code
 
@@ -86,10 +91,10 @@ url = "https://secondbrain.example.invalid/mcp"
 bearer_token_env_var = "SB_MCP_TOKEN"
 ```
 
-For note edits and deletions, pass the `hash` from `notes_read` as
-`expectedRevision`. Pass `null` to `notes_write` when creating a note. If a Git
-sync conflict pauses writes, reconcile the commits in the notes checkout and
-call `notes_sync_resume` with a credential that has `sync:admin`. A checkout
-problem, such as uncommitted changes, another branch or an unfinished rebase,
-shows as a degraded `notes-sync` component with its `code` in `/status` and
-`status_get`. Fix it in the checkout; the next write or sync clears it.
+For note edits, pass the `hash` from `notes_read` as `expectedHash`. Pass `null`
+to `notes_write` when creating a note. A byte-identical write returns
+`commitOid: null`. If a Git sync conflict pauses writes, reconcile the commits
+and call `notes_sync_resume` with the owner credential. The tool returns the
+same status snapshot as `status_get`. Writes stay paused until the retry
+succeeds. Checkout problems such as uncommitted changes, another branch or an
+unfinished rebase appear under `notes-sync` in `/status` and `status_get`.

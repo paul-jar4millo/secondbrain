@@ -112,6 +112,7 @@ export class StatusRegistry {
   private readonly retryBaseMs: number;
   private readonly retryMaxMs: number;
   private sendSeq = 0;
+  private closing?: Promise<void>;
 
   constructor(options: StatusRegistryOptions = {}) {
     this.alerters = [...(options.alerters ?? [])];
@@ -132,6 +133,7 @@ export class StatusRegistry {
     input: ComponentReportInput,
     options: ReportOptions = {},
   ): Promise<void> {
+    if (this.closing) return Promise.resolve();
     if (!identifier.test(name) || (input.code && !identifier.test(input.code)))
       throw new RangeError("Component names and codes must be short slugs");
     const previous = this.components.get(name);
@@ -195,9 +197,16 @@ export class StatusRegistry {
     return { overall: this.overall(), components };
   }
 
-  /** Cancels pending retries, for shutdown. */
-  close(): void {
-    for (const name of this.incidents.keys()) this.endIncident(name);
+  /** Cancels future retries and drains deliveries already queued. */
+  close(): Promise<void> {
+    if (this.closing) return this.closing;
+    const deliveries: Promise<void>[] = [];
+    for (const incident of this.incidents.values()) {
+      for (const track of incident.channels.values()) clearTimeout(track.timer);
+      deliveries.push(incident.queue);
+    }
+    this.closing = Promise.allSettled(deliveries).then(() => undefined);
+    return this.closing;
   }
 
   private storeComponent(
@@ -308,6 +317,7 @@ export class StatusRegistry {
     track: ChannelTrack,
     delayMs: number,
   ): void {
+    if (this.closing) return;
     clearTimeout(track.timer);
     track.timer = setTimeout(() => {
       track.timer = undefined;

@@ -16,14 +16,14 @@ import {
 
 const committer = { name: "Second Brain", email: "secondbrain@localhost" };
 const notesComponent = "notes-sync";
+const defaultShutdownTimeoutMs = 30_000;
 
 /**
- * Mirrors the notes sync state in the registry. `code` and `lastError` are
- * fixed summaries without paths or Git output, so they are safe in alerts and
- * `/status`; conflicting paths stay in the store.
+ * Mirrors the notes sync state in the registry and logs safe diagnostics.
  */
 function reportNotes(
   registry: StatusRegistry,
+  logger: FastifyBaseLogger,
   state: SyncState,
 ): Promise<void> | undefined {
   const details = { lastSuccessAt: state.lastSuccessAt };
@@ -36,13 +36,25 @@ function reportNotes(
       });
     case "conflict":
     case "blocked":
-    case "error":
+    case "error": {
+      const previous = registry.getComponent(notesComponent);
+      if (
+        previous?.code !== state.code ||
+        previous?.message !== state.lastError
+      ) {
+        // The store supplies fixed summaries without paths, URLs or stderr.
+        logger.error(
+          { code: state.code, detail: state.lastError },
+          "Notes sync failed",
+        );
+      }
       return registry.report(notesComponent, {
         state: "degraded",
         ...(state.code !== null && { code: state.code }),
         ...(state.lastError !== null && { message: state.lastError }),
         details,
       });
+    }
     case "ok":
       return registry.report(notesComponent, { state: "ok", details });
     case "idle":
@@ -60,8 +72,33 @@ function reportNotes(
 
 export interface BuildServerOptions {
   logger?: FastifyBaseLogger;
+  shutdownTimeoutMs?: number;
   /** Status registry settings; alert channels default to the configured ones. */
   status?: Omit<StatusRegistryOptions, "logger">;
+}
+
+async function drainStores(
+  notes: NotesStore,
+  registry: StatusRegistry,
+  logger: FastifyBaseLogger,
+  timeoutMs: number,
+): Promise<void> {
+  const drained = notes.stop().then(() => registry.close());
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const timedOut = await Promise.race([
+      drained.then(() => false),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(true), timeoutMs);
+      }),
+    ]);
+    if (timedOut) {
+      void registry.close();
+      logger.warn({ timeoutMs }, "Timed out draining notes sync and alerts");
+    }
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function buildServer(
@@ -93,15 +130,18 @@ export async function buildServer(
     remote: config.notesRemote
       ? { name: config.notesRemote, branch: config.notesBranch ?? "main" }
       : undefined,
-    onStateChange: (state) => reportNotes(registry, state),
+    onStateChange: (state) => {
+      if (state.code !== "not_repository")
+        return reportNotes(registry, logger, state);
+    },
   });
   if (notes.syncState.code === "not_repository") {
-    registry.close();
+    void registry.close();
     throw new ConfigError(
       "SB_NOTES_DIR must point to the root of a Git working copy",
     );
   }
-  await reportNotes(registry, notes.syncState);
+  await reportNotes(registry, logger, notes.syncState);
 
   await mkdir(config.dataDir, { recursive: true });
   const db = openDatabase(join(config.dataDir, "secondbrain.sqlite"));
@@ -119,13 +159,20 @@ export async function buildServer(
       void notes.syncOnce();
     });
     app.addHook("onClose", async () => {
-      notes.stop();
-      registry.close();
-      db.$client.close();
+      try {
+        await drainStores(
+          notes,
+          registry,
+          logger,
+          options.shutdownTimeoutMs ?? defaultShutdownTimeoutMs,
+        );
+      } finally {
+        db.$client.close();
+      }
     });
     return app;
   } catch (error) {
-    registry.close();
+    void registry.close();
     db.$client.close();
     throw error;
   }

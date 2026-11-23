@@ -17,6 +17,7 @@ export interface ServerConfig {
   port: number;
   dataDir: string;
   credentialsFile?: string;
+  allowedHosts?: string[];
   mcpAllowedOrigins?: string[];
   notesDir?: string;
   notesRemote?: string;
@@ -119,11 +120,42 @@ const allowedOriginsSchema = z.preprocess(
     .optional(),
 );
 
+/** Extracts the hostname from a DNS name, IPv4 or bracketed IPv6 authority. */
+export function hostName(authority: string): string | undefined {
+  const name = /^([a-z0-9.-]+|\[[a-f0-9:.]+\])(?::[0-9]{1,5})?$/i.exec(
+    authority,
+  )?.[1];
+  return name && URL.canParse(`http://${authority}`)
+    ? name.toLowerCase()
+    : undefined;
+}
+
+const allowedHostsSchema = z.preprocess(
+  emptyToUndefined,
+  z
+    .string()
+    .transform((value) =>
+      value.split(",").map((entry) => entry.trim().toLowerCase()),
+    )
+    .pipe(
+      z.array(
+        z
+          .string()
+          .refine(
+            (entry) => hostName(entry) !== undefined,
+            "must be a hostname or IP address with an optional port",
+          ),
+      ),
+    )
+    .optional(),
+);
+
 const envSchema = z.object({
   SB_HOST: optionalTrimmedString,
   SB_PORT: portSchema,
   SB_DATA_DIR: optionalTrimmedString,
   SB_CREDENTIALS_FILE: optionalTrimmedString,
+  SB_ALLOWED_HOSTS: allowedHostsSchema,
   SB_MCP_ALLOWED_ORIGINS: allowedOriginsSchema,
   SB_NOTES_DIR: optionalTrimmedString,
   SB_NOTES_REMOTE: optionalTrimmedString,
@@ -156,6 +188,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     ...(parsed.SB_CREDENTIALS_FILE && {
       credentialsFile: parsed.SB_CREDENTIALS_FILE,
     }),
+    ...(parsed.SB_ALLOWED_HOSTS && { allowedHosts: parsed.SB_ALLOWED_HOSTS }),
     ...(parsed.SB_MCP_ALLOWED_ORIGINS && {
       mcpAllowedOrigins: parsed.SB_MCP_ALLOWED_ORIGINS,
     }),

@@ -55,8 +55,8 @@ export type SyncCode =
   | "sync_failed";
 
 /**
- * The sync state given to observers. `lastError` is a fixed summary chosen by
- * `code`: it never carries Git output, remote URLs or note paths, so it can
+ * The sync state given to observers. `lastError` uses fixed summaries and
+ * never carries Git output, remote URLs or note paths, so it can
  * go to `/status` and alerts. Conflicting paths are only available through
  * `NotesStore.conflictingPaths`.
  */
@@ -104,8 +104,8 @@ const summaries: Record<Exclude<SyncCode, CheckoutProblem>, string> = {
   conflict: "Notes sync stopped on a rebase conflict; resolve it, then resume",
   fetch_failed: "Could not fetch the notes remote",
   rebase_failed: "Could not rebase the local notes onto the remote",
-  push_failed: "Could not push the notes; the next sync fetches and retries",
-  timeout: "A Git command timed out; the next sync retries",
+  push_failed: "Could not push the notes",
+  timeout: "A Git command timed out",
   sync_failed: "Notes sync failed",
 };
 
@@ -191,17 +191,20 @@ export class NotesStore {
   }
 
   write(input: string, content: string, options: WriteOptions): Promise<Note> {
-    return this.#withLock(() => this.#write(input, content, options));
+    return this.#withLock(async () => {
+      const { note } = await this.#write(input, content, options);
+      return note;
+    });
   }
 
   writeWithCommit(
     input: string,
     content: string,
     options: WriteOptions,
-  ): Promise<Note & { commitOid: string }> {
+  ): Promise<Note & { commitOid: string | null }> {
     return this.#withLock(async () => {
-      const note = await this.#write(input, content, options);
-      const commitOid = (await this.#git.run(["rev-parse", "HEAD"])).trimEnd();
+      const { note, changed } = await this.#write(input, content, options);
+      const commitOid = changed ? await this.#git.head() : null;
       return { ...note, commitOid };
     });
   }
@@ -210,16 +213,16 @@ export class NotesStore {
     input: string,
     content: string,
     options: WriteOptions,
-  ): Promise<Note> {
+  ): Promise<{ note: Note; changed: boolean }> {
     const path = normalizeNotePath(input);
     const bytes = Buffer.from(content, "utf8");
-    await this.#mutate(
+    const changed = await this.#mutate(
       path,
       bytes,
       options,
       options.message ?? `Update note ${path}`,
     );
-    return noteFrom(path, bytes);
+    return { note: noteFrom(path, bytes), changed };
   }
 
   delete(input: string, options: DeleteOptions): Promise<void> {
@@ -270,25 +273,9 @@ export class NotesStore {
       return Promise.resolve(this.#state);
     if (this.#syncing) return this.#syncing;
 
-    this.#syncing = this.#withLock(async () => {
-      const lastSuccessAt = this.#state.lastSuccessAt;
-      try {
-        await this.#ready();
-        this.#setState({
-          status: "syncing",
-          lastSuccessAt,
-          code: null,
-          lastError: null,
-        });
-        return this.#setState(this.#outcomeState(await this.#git.sync(remote)));
-      } catch (error) {
-        return this.#setState({
-          status: error instanceof CheckoutError ? "blocked" : "error",
-          lastSuccessAt,
-          ...failure(error),
-        });
-      }
-    }).finally(() => {
+    this.#syncing = this.#withLock(() =>
+      this.#syncIfAllowed(remote, false),
+    ).finally(() => {
       this.#syncing = undefined;
     });
     return this.#syncing;
@@ -303,21 +290,61 @@ export class NotesStore {
     ) {
       throw new RangeError("Invalid sync interval");
     }
-    this.stop();
+    clearInterval(this.#timer);
     this.#timer = setInterval(() => void this.syncOnce(), intervalMs);
     this.#timer.unref();
   }
 
-  stop(): void {
+  /** Stops scheduling sync and waits for work already queued on the store. */
+  stop(): Promise<void> {
     clearInterval(this.#timer);
     this.#timer = undefined;
+    return this.#tail;
   }
 
-  resume(): void {
-    if (this.#state.status === "conflict") {
-      this.#conflictingPaths = [];
-      this.#setState(this.#restingState(this.#state.lastSuccessAt));
+  resume(): Promise<SyncState> {
+    const remote = this.#remote;
+    if (!remote || this.#state.status !== "conflict")
+      return Promise.resolve(this.#state);
+    return this.#withLock(() => this.#syncIfAllowed(remote, true));
+  }
+
+  /** Runs under the store lock, retaining a conflict pause through the retry. */
+  async #syncIfAllowed(remote: GitRemote, resume: boolean): Promise<SyncState> {
+    const previous = this.#state;
+    const paused = previous.status === "conflict";
+    if (paused !== resume) return previous;
+
+    const { lastSuccessAt } = previous;
+    let next: SyncState;
+    try {
+      await this.#git.ready();
+      if (!paused) {
+        this.#setState({
+          status: "syncing",
+          lastSuccessAt,
+          code: null,
+          lastError: null,
+        });
+      }
+      next = this.#outcomeState(await this.#git.sync(remote));
+    } catch (error) {
+      next = {
+        status: error instanceof CheckoutError ? "blocked" : "error",
+        lastSuccessAt,
+        ...failure(error),
+      };
     }
+    if (paused && (next.status === "blocked" || next.status === "error")) {
+      return this.#setState({
+        status: "conflict",
+        lastSuccessAt,
+        code: "conflict",
+        lastError: `Notes sync is paused after a conflict. Retry failed: ${next.lastError}`,
+      });
+    }
+    if (next.status === "ok") this.#conflictingPaths = [];
+    return this.#setState(next);
   }
 
   #outcomeState(outcome: SyncOutcome): SyncState {
@@ -369,6 +396,7 @@ export class NotesStore {
   }
 
   #block(error: CheckoutError): void {
+    if (this.#state.status === "conflict") return;
     this.#setState({
       status: "blocked",
       lastSuccessAt: this.#state.lastSuccessAt,
@@ -406,7 +434,7 @@ export class NotesStore {
     next: Buffer | null,
     options: WriteOptions,
     message: string,
-  ): Promise<void> {
+  ): Promise<boolean> {
     if (this.#state.status === "conflict") throw new SyncPausedError();
     const filename = await noteFilename(this.#root, path);
     // A clean checkout on the configured branch means the file on disk is
@@ -429,6 +457,7 @@ export class NotesStore {
     ) {
       throw new RevisionConflictError(path, options.expectedRevision, revision);
     }
+    if (next !== null && previous?.equals(next)) return false;
 
     const head = await this.#git.head();
     await this.#git.beginWrite(path, head);
@@ -457,8 +486,9 @@ export class NotesStore {
         );
       }
       if ((await this.#git.head()) === head) throw error;
-      return;
+      return true;
     }
     await this.#git.endWrite();
+    return true;
   }
 }

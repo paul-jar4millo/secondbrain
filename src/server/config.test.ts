@@ -60,6 +60,24 @@ describe("loadConfig", () => {
     }
   });
 
+  it("parses allowed Host authorities and rejects URLs, wildcards and invalid ports", () => {
+    expect(
+      loadConfig({ SB_ALLOWED_HOSTS: " Notes.Example.Invalid:8443, [::1] " })
+        .allowedHosts,
+    ).toEqual(["notes.example.invalid:8443", "[::1]"]);
+    for (const value of [
+      "https://example.invalid",
+      "*.example.invalid",
+      "localhost:70000",
+      "user@example.invalid",
+      "localhost,",
+    ]) {
+      expect(() => loadConfig({ SB_ALLOWED_HOSTS: value })).toThrow(
+        /SB_ALLOWED_HOSTS/,
+      );
+    }
+  });
+
   it("rejects invalid alert URLs and non-http protocols", () => {
     expect(() => loadConfig({ SB_NTFY_URL: "not-a-url" })).toThrow(ConfigError);
     expect(() =>

@@ -1,3 +1,4 @@
+import { ErrorCode } from "@modelcontextprotocol/sdk/types.js";
 import Fastify, {
   type FastifyBaseLogger,
   type FastifyReply,
@@ -12,9 +13,9 @@ import pino from "pino";
 import { z } from "zod";
 import { VERSION } from "../index.js";
 import { createTools, type ToolDependencies } from "../mcp/tools.js";
-import { handleMcp } from "../mcp/transport.js";
+import { handleMcp, jsonRpcError } from "../mcp/transport.js";
 import type { Credential, Credentials, Scope } from "./auth/credentials.js";
-import type { ServerConfig } from "./config.js";
+import { hostName, type ServerConfig } from "./config.js";
 import type { StatusRegistry } from "./status.js";
 
 export const healthResponseSchema = z.object({
@@ -60,11 +61,28 @@ export function buildApp(options: BuildAppOptions) {
   app.setSerializerCompiler(serializerCompiler);
   app.decorateRequest("credential", null);
   const allowedOrigins = new Set(config.mcpAllowedOrigins);
+  const allowedHosts = new Set(
+    (config.allowedHosts ?? ["localhost", "127.0.0.1", "[::1]"]).map((entry) =>
+      entry.toLowerCase(),
+    ),
+  );
 
   function authorize(scope?: Scope) {
     return async (request: FastifyRequest, reply: FastifyReply) => {
-      const { authorization, origin } = request.headers;
+      const { authorization, host, origin } = request.headers;
       reply.header("cache-control", "no-store");
+      const authority = host?.toLowerCase();
+      const hostname = authority && hostName(authority);
+      if (
+        !authority ||
+        !hostname ||
+        (!allowedHosts.has(hostname) && !allowedHosts.has(authority)) ||
+        (request.raw.headersDistinct?.host?.length ?? 0) > 1
+      ) {
+        return reply
+          .code(403)
+          .send({ code: "FORBIDDEN", message: "Untrusted Host" });
+      }
       if (origin !== undefined && !allowedOrigins.has(origin)) {
         return reply
           .code(403)
@@ -123,15 +141,57 @@ export function buildApp(options: BuildAppOptions) {
   if (options.mcp) {
     const tools = createTools({ ...options.mcp, getStatus });
     const onRequest = authorize();
-    app.post("/mcp", { onRequest }, async (request, reply) => {
-      const credential = request.getDecorator<Credential>("credential");
-      const response = await handleMcp(request, credential, tools, version);
-      reply.code(response.status);
-      response.headers.forEach((value, name) => {
-        reply.header(name, value);
-      });
-      return reply.send(response.body ? await response.text() : undefined);
-    });
+    app.post(
+      "/mcp",
+      {
+        onRequest: [
+          onRequest,
+          async (request, reply) => {
+            const mediaType = request.headers["content-type"]
+              ?.split(";", 1)[0]
+              ?.trim()
+              .toLowerCase();
+            if (mediaType !== "application/json") {
+              return reply
+                .code(415)
+                .send(
+                  jsonRpcError(
+                    ErrorCode.ParseError,
+                    "Content-Type must be application/json",
+                  ),
+                );
+            }
+          },
+        ],
+        errorHandler(error, _request, reply) {
+          if (
+            error.code === "FST_ERR_CTP_INVALID_JSON_BODY" ||
+            error.code === "FST_ERR_CTP_EMPTY_JSON_BODY"
+          ) {
+            return reply
+              .code(400)
+              .send(jsonRpcError(ErrorCode.ParseError, "Invalid JSON body"));
+          }
+          throw error;
+        },
+      },
+      async (request, reply) => {
+        const credential = request.getDecorator<Credential>("credential");
+        const response = await handleMcp(
+          request,
+          reply.raw,
+          credential,
+          tools,
+          version,
+        );
+        if (!response || reply.raw.destroyed) return reply.hijack();
+        reply.code(response.status);
+        response.headers.forEach((value, name) => {
+          reply.header(name, value);
+        });
+        return reply.send(response.body ? await response.text() : undefined);
+      },
+    );
     app.route({
       method: ["GET", "DELETE"],
       url: "/mcp",

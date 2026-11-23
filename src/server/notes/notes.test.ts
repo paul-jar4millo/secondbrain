@@ -2,6 +2,7 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  cp,
   mkdir,
   mkdtemp,
   readFile,
@@ -13,7 +14,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { NotesGit, pendingWriteFile } from "./git.js";
 import type { NotesStoreConfig, SyncState } from "./index.js";
 import {
@@ -21,6 +31,7 @@ import {
   InvalidNotePathError,
   NotesStore,
   RevisionConflictError,
+  SyncPausedError,
 } from "./index.js";
 
 const author = { name: "Synthetic Agent", email: "agent@example.test" };
@@ -46,6 +57,7 @@ async function pushFromOther(
 }
 
 describe("NotesStore", () => {
+  let template: string;
   let temp: string;
   let local: string;
   let other: string;
@@ -64,26 +76,62 @@ describe("NotesStore", () => {
     });
   }
 
+  beforeAll(async () => {
+    template = await mkdtemp(join(tmpdir(), "secondbrain-notes-template-"));
+    const seed = join(template, "other");
+    await git(
+      template,
+      "init",
+      "--bare",
+      "--initial-branch=main",
+      "remote.git",
+    );
+    await git(
+      template,
+      "clone",
+      "--config",
+      "core.autocrlf=false",
+      "remote.git",
+      "other",
+    );
+    await git(seed, "remote", "set-url", "origin", "../remote.git");
+    await git(seed, "config", "user.name", manualEditor.name);
+    await git(seed, "config", "user.email", manualEditor.email);
+    await git(seed, "config", "commit.gpgsign", "false");
+    await pushFromOther(seed, "shared.md", "Common ancestor\n", "Seed");
+    await git(
+      template,
+      "clone",
+      "--config",
+      "core.autocrlf=false",
+      "remote.git",
+      "local",
+    );
+    await git(
+      join(template, "local"),
+      "remote",
+      "set-url",
+      "origin",
+      "../remote.git",
+    );
+  }, 20_000);
+
+  afterAll(async () => {
+    await rm(template, { recursive: true, force: true, maxRetries: 20 });
+  });
+
   beforeEach(async () => {
     temp = await mkdtemp(join(tmpdir(), "secondbrain-notes-"));
-    const remote = join(temp, "remote.git");
+    await cp(template, temp, { recursive: true });
     local = join(temp, "local");
     other = join(temp, "other");
     states = [];
-    await git(temp, "init", "--bare", "--initial-branch=main", remote);
-    await git(temp, "clone", "--config", "core.autocrlf=false", remote, other);
-    await git(other, "config", "user.name", manualEditor.name);
-    await git(other, "config", "user.email", manualEditor.email);
-    await git(other, "config", "commit.gpgsign", "false");
-    await pushFromOther(other, "shared.md", "Common ancestor\n", "Seed");
-    await git(temp, "clone", "--config", "core.autocrlf=false", remote, local);
     store = await open();
   });
 
   afterEach(async () => {
     vi.restoreAllMocks();
-    store?.stop();
-    if (store?.syncState.status === "syncing") await store.syncOnce();
+    await store?.stop();
     if (temp)
       await rm(temp, {
         recursive: true,
@@ -117,13 +165,15 @@ describe("NotesStore", () => {
       ),
     ).toBe(note.path);
 
-    await store.write(note.path, content, {
-      author,
-      expectedRevision: revision,
-    });
+    expect(
+      await store.writeWithCommit(note.path, content, {
+        author,
+        expectedRevision: revision,
+      }),
+    ).toEqual({ ...note, commitOid: null });
     await store.delete(note.path, { author, expectedRevision: revision });
     expect(await git(local, "rev-list", "--count", "origin/main..HEAD")).toBe(
-      "3",
+      "2",
     );
     expect(await git(local, "log", "-1", "--format=%ae|%ce")).toBe(
       "agent@example.test|service@example.test",
@@ -504,8 +554,9 @@ describe("NotesStore", () => {
 
     store.startPeriodicSync(40);
     await vi.waitFor(() => expect(store.syncState.status).toBe("conflict"), {
-      timeout: 5_000,
+      timeout: 10_000,
     });
+    await store.stop();
     expect(store.syncState).toMatchObject({
       lastSuccessAt: null,
       code: "conflict",
@@ -516,16 +567,51 @@ describe("NotesStore", () => {
     expect((await store.read("shared.md")).content).toBe(
       "Local change on the same line\n",
     );
-    await delay(120);
+    const sync = vi.spyOn(NotesGit.prototype, "sync");
+    vi.useFakeTimers();
+    try {
+      store.startPeriodicSync(40);
+      await vi.advanceTimersByTimeAsync(120);
+      expect(sync).not.toHaveBeenCalled();
+    } finally {
+      await store.stop();
+      vi.useRealTimers();
+    }
     expect(states.map(({ status }) => status)).toEqual(["syncing", "conflict"]);
 
-    await git(local, "reset", "--hard", "origin/main");
-    store.resume();
-    expect(store.conflictingPaths).toEqual([]);
-    await vi.waitFor(() => expect(store.syncState.status).toBe("ok"), {
-      timeout: 5_000,
+    await writeFile(join(local, "untracked.md"), "Owner edit\n");
+    await expect(store.resume()).resolves.toMatchObject({
+      status: "conflict",
+      code: "conflict",
     });
-    store.stop();
+    expect(store.conflictingPaths).toEqual(["shared.md"]);
+    expect((await store.check()).status).toBe("conflict");
+    await rm(join(local, "untracked.md"));
+
+    sync.mockResolvedValueOnce({
+      kind: "error",
+      step: "fetch",
+      cause: new Error("Private URL"),
+    });
+    const write = expect(
+      store.write("queued.md", "Must stay paused", { author }),
+    ).rejects.toBeInstanceOf(SyncPausedError);
+    const failedResume = store.resume();
+    await write;
+    await expect(failedResume).resolves.toMatchObject({
+      status: "conflict",
+      code: "conflict",
+      lastError: expect.stringContaining("Could not fetch"),
+    });
+    expect(store.conflictingPaths).toEqual(["shared.md"]);
+    expect((await store.syncOnce()).status).toBe("conflict");
+    expect(sync).toHaveBeenCalledTimes(1);
+
+    await git(local, "reset", "--hard", "origin/main");
+    await expect(store.resume()).resolves.toMatchObject({ status: "ok" });
+    expect(store.conflictingPaths).toEqual([]);
+    expect(await store.resume()).toBe(store.syncState);
+    expect(sync).toHaveBeenCalledTimes(2);
     expect((await store.read("shared.md")).content).toBe(
       "Remote change on the same line\n",
     );
@@ -603,19 +689,21 @@ describe("NotesStore", () => {
         },
       });
       store.startPeriodicSync(20);
-      await vi.waitFor(() =>
-        expect(store.syncState).toMatchObject({
-          status: "ok",
-          observerFailed: true,
-        }),
+      await vi.waitFor(
+        () =>
+          expect(store.syncState).toMatchObject({
+            status: "ok",
+            observerFailed: true,
+          }),
+        { timeout: 10_000 },
       );
-      store.stop();
-      await delay(50);
+      await store.stop();
+      await delay(0);
       expect(unhandled).not.toHaveBeenCalled();
     } finally {
       process.off("unhandledRejection", unhandled);
     }
-  });
+  }, 15_000);
 
   it("keeps sync disabled when no remote is configured", async () => {
     const localOnly = await NotesStore.open({ root: local, committer });

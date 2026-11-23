@@ -1,14 +1,28 @@
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setImmediate } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import pino from "pino";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import type { AlertEvent, Alerter } from "../../src/server/alerts.js";
 import { loadCredentials, scopes } from "../../src/server/auth/credentials.js";
 import { loadConfig } from "../../src/server/config.js";
+import { NotesGit } from "../../src/server/notes/git.js";
+import { NotesStore } from "../../src/server/notes/index.js";
 import {
   type BuildServerOptions,
   buildServer,
@@ -26,6 +40,7 @@ const mcpHeaders = {
   "content-type": "application/json",
 };
 
+let template: string;
 let root: string;
 let notes: string;
 let credentialsFile: string;
@@ -57,12 +72,23 @@ async function commitNote(dir: string, content: string) {
   );
 }
 
+beforeAll(async () => {
+  template = await mkdtemp(join(tmpdir(), "secondbrain-mcp-template-"));
+  const repo = join(template, "notes");
+  git(template, "init", "-b", "main", repo);
+  git(repo, "config", "core.autocrlf", "false");
+  await commitNote(repo, "Original fixture\n");
+});
+
+afterAll(async () => {
+  await rm(template, { recursive: true, force: true });
+});
+
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "secondbrain-mcp-"));
   notes = join(root, "notes");
   credentialsFile = join(root, "credentials.json");
-  git(root, "init", "-b", "main", notes);
-  await commitNote(notes, "Original fixture\n");
+  await cp(join(template, "notes"), notes, { recursive: true });
   await writeFile(
     credentialsFile,
     JSON.stringify([
@@ -81,6 +107,7 @@ afterEach(async () => {
   await Promise.all(clients.splice(0).map((client) => client.close()));
   await app?.close();
   app = undefined;
+  vi.restoreAllMocks();
   await rm(root, { recursive: true, force: true });
 });
 
@@ -151,7 +178,6 @@ it("negotiates the protocol and enforces composable scopes on discovery and call
     "notes_read",
     "notes_search",
     "notes_write",
-    "notes_delete",
     "projects_list",
     "projects_get",
     "projects_create",
@@ -237,13 +263,169 @@ it("rejects short or duplicate credentials without surfacing the token", async (
   );
 });
 
-it("reads, searches, paginates, writes and deletes notes with revision checks", async () => {
+it("validates the request Host on authenticated routes even without Origin", async () => {
+  const server = await start({
+    SB_ALLOWED_HOSTS: "127.0.0.1, Notes.Example.Invalid:8443",
+  });
+  for (const url of ["/mcp", "/status"]) {
+    for (const host of [
+      "untrusted.example.invalid",
+      "notes.example.invalid:8000",
+    ]) {
+      expect(
+        (await server.inject({ url, headers: { ...bearer(ownerToken), host } }))
+          .statusCode,
+      ).toBe(403);
+    }
+    expect(
+      (
+        await server.inject({
+          url,
+          headers: {
+            ...bearer(ownerToken),
+            host: "NOTES.EXAMPLE.INVALID:8443",
+          },
+        })
+      ).statusCode,
+    ).toBe(url === "/mcp" ? 405 : 200);
+  }
+  expect(
+    (
+      await server.inject({
+        url: "/healthz",
+        headers: { host: "untrusted.example.invalid" },
+      })
+    ).statusCode,
+  ).toBe(200);
+  await connect();
+});
+
+it.each([
+  ["application/json", "{synthetic-invalid-json", 400],
+  ["application/json", "", 400],
+  ["text/plain", "synthetic-invalid-json", 415],
+  ["application/octet-stream", "synthetic-invalid-json", 415],
+])(
+  "returns a JSON-RPC parse error for %s with body %j",
+  async (type, payload, status) => {
+    const server = await start();
+    const response = await server.inject({
+      method: "POST",
+      url: "/mcp",
+      headers: { ...mcpHeaders, ...bearer(ownerToken), "content-type": type },
+      payload,
+    });
+    expect(response.statusCode).toBe(status);
+    expect(response.json()).toEqual({
+      jsonrpc: "2.0",
+      id: null,
+      error: { code: -32700, message: expect.any(String) },
+    });
+    expect(response.body).not.toContain("synthetic-invalid-json");
+  },
+);
+
+it.each([
+  [
+    "a cancellation notification",
+    {
+      jsonrpc: "2.0",
+      method: "notifications/cancelled",
+      params: { requestId: 1 },
+    },
+  ],
+  ["a duplicate request ID", { jsonrpc: "2.0", id: 1, method: "tools/list" }],
+])(
+  "rejects a JSON-RPC batch with %s without executing its requests",
+  async (_name, second) => {
+    const server = await start();
+    const response = await server.inject({
+      method: "POST",
+      url: "/mcp",
+      headers: { ...mcpHeaders, ...bearer(ownerToken) },
+      payload: [
+        {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: {
+            name: "projects_create",
+            arguments: { title: "Batch fixture" },
+          },
+        },
+        second,
+      ],
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toEqual({
+      jsonrpc: "2.0",
+      id: null,
+      error: { code: -32600, message: expect.any(String) },
+    });
+    expect(await call(await connect(), "projects_list")).toMatchObject({
+      items: [],
+    });
+  },
+);
+
+it("closes the MCP transport when a client disconnects during a tool call", async () => {
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  vi.spyOn(NotesStore.prototype, "list").mockImplementation(async () => {
+    started.resolve();
+    await release.promise;
+    return [];
+  });
+  const close = vi.spyOn(Server.prototype, "close");
+  await start();
+  const request = httpRequest(new URL("/mcp", url), {
+    method: "POST",
+    headers: { ...mcpHeaders, ...bearer(ownerToken) },
+  });
+  request.on("error", () => {});
+  request.end(
+    JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "notes_list", arguments: {} },
+    }),
+  );
+  try {
+    await started.promise;
+    request.destroy();
+    await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+  } finally {
+    request.destroy();
+    release.resolve();
+  }
+});
+
+it("refuses to start when a non-owner credential holds notes:sync", async () => {
+  await writeFile(
+    credentialsFile,
+    JSON.stringify([
+      { roleId: "owner", token: ownerToken, scopes, gitAuthor },
+      {
+        roleId: "writer",
+        token: readerToken,
+        scopes: ["notes:write", "notes:sync"],
+        gitAuthor,
+      },
+    ]),
+  );
+  await expect(start()).rejects.toThrow(
+    /notes:sync is reserved for the owner credential/,
+  );
+});
+
+it("reads, searches, paginates and writes notes with hash checks", async () => {
   await start();
   const client = await connect();
   const created = await call(client, "notes_write", {
     path: "topics/alpha.md",
     markdown: "Synthetic Needle\n",
-    expectedRevision: null,
+    expectedHash: null,
   });
   expect(created).toEqual({
     path: "topics/alpha.md",
@@ -290,41 +472,54 @@ it("reads, searches, paginates, writes and deletes notes with revision checks", 
     await call(client, "notes_search", { query: "needle", limit: 1 }),
   ).toEqual({
     items: [{ path: "topics/alpha.md", excerpt: "Synthetic Needle\n" }],
+    truncated: false,
   });
+  expect(await call(client, "notes_search", { query: "e", limit: 1 })).toEqual({
+    items: [{ path: "shared.md", excerpt: "Original fixture\n" }],
+    truncated: true,
+  });
+  expect(
+    await call(client, "notes_search", { query: "x".repeat(200) }),
+  ).toEqual({ items: [], truncated: false });
+  await expectToolError(
+    client,
+    "notes_search",
+    { query: `needle${" ".repeat(195)}` },
+    "VALIDATION_ERROR",
+  );
   await expectToolError(
     client,
     "notes_write",
     {
       path: "topics/alpha.md",
       markdown: "Stale",
-      expectedRevision: null,
+      expectedHash: null,
     },
     "CONFLICT",
   );
   const updated = await call(client, "notes_write", {
     path: "topics/alpha.md",
     markdown: "Updated",
-    expectedRevision: created?.hash,
+    expectedHash: created.hash,
   });
+  expect(
+    await call(client, "notes_write", {
+      path: "topics/alpha.md",
+      markdown: "Updated",
+      expectedHash: updated.hash,
+    }),
+  ).toEqual({ ...updated, commitOid: null });
+  expect(git(notes, "rev-parse", "HEAD")).toBe(updated.commitOid);
   await expectToolError(
     client,
     "notes_delete",
-    {
-      path: "topics/alpha.md",
-      expectedRevision: created?.hash,
-    },
-    "CONFLICT",
+    { path: "topics/alpha.md" },
+    "NOT_FOUND",
   );
-  expect(
-    await call(client, "notes_delete", {
-      path: "topics/alpha.md",
-      expectedRevision: updated?.hash,
-    }),
-  ).toEqual({ deleted: true });
   await expectToolError(
     client,
     "notes_read",
-    { path: "topics/alpha.md" },
+    { path: "missing.md" },
     "NOT_FOUND",
   );
 });
@@ -442,16 +637,20 @@ it("reports a real rebase conflict in both status views and on alert channels, a
     {
       path: "new.md",
       markdown: "Paused edit",
-      expectedRevision: null,
+      expectedHash: null,
     },
     "SYNC_PAUSED",
   );
-  await expectToolError(client, "notes_sync_resume", {}, "SYNC_PAUSED");
+  expect(await call(client, "notes_sync_resume")).toMatchObject({
+    overall: "degraded",
+    components: { "notes-sync": notesConflict },
+  });
   expect(events).toHaveLength(1);
 
   git(notes, "reset", "--hard", "FETCH_HEAD");
   expect(await call(client, "notes_sync_resume")).toMatchObject({
-    status: "ok",
+    overall: "ok",
+    components: { "notes-sync": { state: "ok" } },
   });
   expect(await call(client, "status_get")).toMatchObject({
     overall: "ok",
@@ -477,14 +676,14 @@ it("reports a blocked checkout without failing startup and recovers once it is f
   await expectToolError(
     client,
     "notes_write",
-    { path: "new.md", markdown: "Blocked", expectedRevision: null },
+    { path: "new.md", markdown: "Blocked", expectedHash: null },
     "UNAVAILABLE",
   );
   await rm(join(notes, "untracked.md"));
   await call(client, "notes_write", {
     path: "new.md",
     markdown: "Unblocked",
-    expectedRevision: null,
+    expectedHash: null,
   });
   const status = await server.inject({
     url: "/status",
@@ -493,6 +692,169 @@ it("reports a blocked checkout without failing startup and recovers once it is f
   expect(status.json()).toMatchObject({
     components: { "notes-sync": { state: "disabled" } },
   });
+});
+
+it("returns current status without fetching when sync is unpaused", async () => {
+  const sync = vi
+    .spyOn(NotesGit.prototype, "sync")
+    .mockResolvedValue({ kind: "ok" });
+  await start({ SB_NOTES_REMOTE: "origin" });
+  const client = await connect();
+  await expect
+    .poll(() => call(client, "status_get"), { timeout: 10_000 })
+    .toMatchObject({
+      components: {
+        "notes-sync": {
+          state: "ok",
+          details: { lastSuccessAt: expect.any(String) },
+        },
+      },
+    });
+  const before = await call(client, "status_get");
+  expect(await call(client, "notes_sync_resume")).toEqual({
+    ...before,
+    uptime: expect.any(Number),
+  });
+  expect(sync).toHaveBeenCalledTimes(1);
+});
+
+function captureLogs() {
+  const entries: Record<string, unknown>[] = [];
+  const logger = pino(
+    {},
+    { write: (line: string) => entries.push(JSON.parse(line)) },
+  );
+  return { logger, entries };
+}
+
+it("logs safe diagnostic fields for unexpected tool and Git sync failures", async () => {
+  const privateDiagnostic =
+    "https://user:synthetic-secret@example.invalid/private.md";
+  const { logger, entries } = captureLogs();
+  vi.spyOn(NotesGit.prototype, "sync").mockResolvedValue({
+    kind: "error",
+    step: "fetch",
+    cause: new Error(privateDiagnostic),
+  });
+  vi.spyOn(NotesStore.prototype, "list").mockRejectedValue(
+    new AggregateError([new Error(privateDiagnostic)], privateDiagnostic),
+  );
+  await start({ SB_NOTES_REMOTE: "origin" }, { logger });
+  const client = await connect();
+  await expectToolError(client, "notes_list", {}, "UNAVAILABLE");
+  await vi.waitFor(() =>
+    expect(entries).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          msg: "Tool execution failed",
+          tool: "notes_list",
+          errorType: "AggregateError",
+        }),
+        expect.objectContaining({
+          msg: "Notes sync failed",
+          code: "fetch_failed",
+          detail: "Could not fetch the notes remote",
+        }),
+      ]),
+    ),
+  );
+  expect(JSON.stringify(entries)).not.toContain("synthetic-secret");
+  expect(JSON.stringify(entries)).not.toContain(ownerToken);
+});
+
+it("waits for in-flight sync and its resulting alert before closing", async () => {
+  const syncStarted = Promise.withResolvers<void>();
+  const releaseSync = Promise.withResolvers<void>();
+  const alertStarted = Promise.withResolvers<void>();
+  const releaseAlert = Promise.withResolvers<void>();
+  vi.spyOn(NotesGit.prototype, "sync").mockImplementation(async () => {
+    syncStarted.resolve();
+    await releaseSync.promise;
+    return { kind: "conflict", paths: ["shared.md"] };
+  });
+  const server = await start(
+    { SB_NOTES_REMOTE: "origin" },
+    {
+      status: {
+        alerters: [
+          {
+            name: "fake",
+            send: async () => {
+              alertStarted.resolve();
+              await releaseAlert.promise;
+            },
+          },
+        ],
+      },
+    },
+  );
+  await syncStarted.promise;
+  const enteredClose = Promise.withResolvers<void>();
+  const stop = NotesStore.prototype.stop;
+  vi.spyOn(NotesStore.prototype, "stop").mockImplementation(function (
+    this: NotesStore,
+  ) {
+    enteredClose.resolve();
+    return stop.call(this);
+  });
+  let closed = false;
+  const closing = server.close().then(() => {
+    closed = true;
+  });
+  try {
+    await enteredClose.promise;
+    await setImmediate();
+    expect(closed).toBe(false);
+    releaseSync.resolve();
+    await alertStarted.promise;
+    await setImmediate();
+    expect(closed).toBe(false);
+  } finally {
+    releaseSync.resolve();
+    releaseAlert.resolve();
+    await closing;
+    app = undefined;
+  }
+});
+
+it("bounds shutdown when an alert provider never settles", async () => {
+  const { logger, entries } = captureLogs();
+  const alertStarted = Promise.withResolvers<void>();
+  const releaseAlert = Promise.withResolvers<void>();
+  vi.spyOn(NotesGit.prototype, "sync").mockResolvedValue({
+    kind: "conflict",
+    paths: ["shared.md"],
+  });
+  const server = await start(
+    { SB_NOTES_REMOTE: "origin" },
+    {
+      logger,
+      shutdownTimeoutMs: 50,
+      status: {
+        alerters: [
+          {
+            name: "fake",
+            send: async () => {
+              alertStarted.resolve();
+              await releaseAlert.promise;
+            },
+          },
+        ],
+      },
+    },
+  );
+  try {
+    await alertStarted.promise;
+    await server.close();
+    app = undefined;
+    expect(entries).toContainEqual(
+      expect.objectContaining({
+        msg: "Timed out draining notes sync and alerts",
+      }),
+    );
+  } finally {
+    releaseAlert.resolve();
+  }
 });
 
 it("refuses to start when the notes directory is not a Git working copy", async () => {

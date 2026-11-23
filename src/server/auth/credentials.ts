@@ -12,7 +12,7 @@ export const scopes = [
   "projects:read",
   "projects:write",
   "status:read",
-  "sync:admin",
+  "notes:sync",
 ] as const;
 
 export type Scope = (typeof scopes)[number];
@@ -102,6 +102,11 @@ export function parseCredentials(input: unknown) {
       throw new ConfigError("Invalid SB_CREDENTIALS_FILE: duplicate role ID");
     }
     const allowedScopes = new Set(allowed);
+    if (roleId !== "owner" && allowedScopes.has("notes:sync")) {
+      throw new ConfigError(
+        "Invalid SB_CREDENTIALS_FILE: notes:sync is reserved for the owner credential",
+      );
+    }
     if (roleId === "owner" && allowedScopes.size !== scopes.length) {
       throw new ConfigError(
         "Invalid SB_CREDENTIALS_FILE: owner credential requires all scopes",

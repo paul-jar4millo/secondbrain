@@ -23,7 +23,7 @@ import {
   updateTask,
   updateTaskSchema,
 } from "../server/data/tasks.js";
-import { type NotesStore, SyncPausedError } from "../server/notes/index.js";
+import type { NotesStore } from "../server/notes/index.js";
 import type { StatusSnapshot } from "../server/status.js";
 
 export interface ToolDependencies {
@@ -123,12 +123,16 @@ export function createTools({ db, notes, getStatus }: ToolDependencies) {
         "notes:read",
         "Search note contents for a literal query",
         z.strictObject({
-          query: z.string().trim().min(1).max(500),
+          query: z.string().max(200).trim().min(1),
           limit: pagingShape.limit,
         }),
-        async ({ query, limit }) => ({
-          items: await notes.search(query, limit),
-        }),
+        async ({ query, limit }) => {
+          const matches = await notes.search(query, limit + 1);
+          return {
+            items: matches.slice(0, limit),
+            truncated: matches.length > limit,
+          };
+        },
       ),
       notes_write: tool(
         "notes:write",
@@ -136,27 +140,18 @@ export function createTools({ db, notes, getStatus }: ToolDependencies) {
         z.strictObject({
           path: notePath,
           markdown: z.string(),
-          expectedRevision: noteRevision.nullable(),
+          expectedHash: noteRevision.nullable(),
         }),
-        async ({ path, markdown, expectedRevision }, { gitAuthor }) => {
+        async ({ path, markdown, expectedHash }, { gitAuthor }) => {
           const note = await notes.writeWithCommit(path, markdown, {
             author: gitAuthor,
-            expectedRevision,
+            expectedRevision: expectedHash,
           });
           return {
             path: note.path,
             hash: note.revision,
             commitOid: note.commitOid,
           };
-        },
-      ),
-      notes_delete: tool(
-        "notes:write",
-        "Delete a note using its current hash",
-        z.strictObject({ path: notePath, expectedRevision: noteRevision }),
-        async ({ path, expectedRevision }, { gitAuthor }) => {
-          await notes.delete(path, { author: gitAuthor, expectedRevision });
-          return { deleted: true };
         },
       ),
       projects_list: tool(
@@ -211,16 +206,12 @@ export function createTools({ db, notes, getStatus }: ToolDependencies) {
         () => ({ ...getStatus() }),
       ),
       notes_sync_resume: tool(
-        "sync:admin",
-        "Resume notes sync and try syncing now",
+        "notes:sync",
+        "Retry notes sync after a conflict and return service status",
         noArguments,
         async () => {
-          notes.resume();
-          const { status, lastSuccessAt } = await notes.syncOnce();
-          if (status === "conflict") throw new SyncPausedError();
-          if (status === "error" || status === "blocked")
-            throw new Error("Notes sync failed");
-          return { status, lastSuccessAt };
+          await notes.resume();
+          return { ...getStatus() };
         },
       ),
     }),

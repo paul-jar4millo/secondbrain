@@ -57,6 +57,7 @@ async function main(): Promise<void> {
     });
     logger.info({ address, dataDir: config.dataDir }, "Server listening");
   } catch (error) {
+    shuttingDown = true;
     logger.error({ err: error }, "Failed to start server");
     await app.close();
     process.exitCode = 1;
