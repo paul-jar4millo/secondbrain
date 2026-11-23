@@ -11,11 +11,11 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { main } from "../../src/cli/main.js";
 import { scopes } from "../../src/server/auth/credentials.js";
 import { loadConfig } from "../../src/server/config.js";
-import { buildServer } from "../../src/server/runtime.js";
+import { createServerRuntime } from "../../src/server/runtime.js";
 
 let root: string;
 let notes: string;
-let server: Awaited<ReturnType<typeof buildServer>>;
+let runtime: Awaited<ReturnType<typeof createServerRuntime>>;
 let env: NodeJS.ProcessEnv;
 
 function git(cwd: string, ...args: string[]): string {
@@ -65,22 +65,28 @@ beforeAll(async () => {
   );
   await writeFile(tokenFile, `${ownerToken}\r\n`, { mode: 0o600 });
   await writeFile(join(root, "reader.token"), readerToken, { mode: 0o600 });
-  server = await buildServer(
-    loadConfig({
-      SB_CREDENTIALS_FILE: credentialsFile,
+  runtime = await createServerRuntime({
+    config: loadConfig({
+      SB_MCP_CREDENTIALS_FILE: credentialsFile,
       SB_DATA_DIR: join(root, "data"),
       SB_NOTES_DIR: notes,
       SB_NOTES_REMOTE: "origin",
       SB_LOG_LEVEL: "silent",
     }),
-  );
-  const address = await server.listen({ host: "127.0.0.1", port: 0 });
+  });
+  const address = await runtime.app.listen({ host: "127.0.0.1", port: 0 });
   env = { SB_MCP_URL: `${address}/mcp`, SB_MCP_TOKEN_FILE: tokenFile };
 }, 20_000);
 
 afterAll(async () => {
-  await server?.close();
-  if (root) await rm(root, { recursive: true, force: true });
+  await runtime?.close();
+  if (root)
+    await rm(root, {
+      recursive: true,
+      force: true,
+      maxRetries: 8,
+      retryDelay: 250,
+    });
 });
 
 async function run(
