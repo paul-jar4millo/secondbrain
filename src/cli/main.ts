@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-import { readFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { open, readFile } from "node:fs/promises";
 import type { Readable } from "node:stream";
-import { text } from "node:stream/consumers";
+import { buffer, text } from "node:stream/consumers";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import {
   StreamableHTTPClientTransport,
@@ -25,7 +26,58 @@ interface CliIO {
   stderr: { write: (chunk: string) => unknown };
 }
 
-async function createTransport(env: NodeJS.ProcessEnv) {
+const minTokenLength = 32;
+const maxTokenLength = 512;
+// Leave room for a trailing CRLF after an ASCII token.
+const maxTokenFileBytes = maxTokenLength + 2;
+
+function tokenFileReadError(): never {
+  throw new Error("Could not read SB_MCP_TOKEN_FILE.");
+}
+
+async function readToken(filePath: string, stderr: CliIO["stderr"]) {
+  const file = await open(
+    filePath,
+    constants.O_RDONLY | constants.O_NONBLOCK,
+  ).catch(tokenFileReadError);
+  try {
+    const info = await file.stat().catch(tokenFileReadError);
+    if (!info.isFile())
+      throw new Error("SB_MCP_TOKEN_FILE must be a regular file.");
+    if (info.size > maxTokenFileBytes)
+      throw new Error("SB_MCP_TOKEN_FILE is too large.");
+
+    const contents = await buffer(
+      file.createReadStream({
+        start: 0,
+        end: maxTokenFileBytes,
+        autoClose: false,
+      }),
+    ).catch(tokenFileReadError);
+    if (contents.length > maxTokenFileBytes)
+      throw new Error("SB_MCP_TOKEN_FILE is too large.");
+    const token = contents.toString("utf8").trim();
+    if (
+      token.length < minTokenLength ||
+      token.length > maxTokenLength ||
+      !/^[A-Za-z0-9._~+/-]+=*$/.test(token)
+    ) {
+      throw new Error(
+        "SB_MCP_TOKEN_FILE must contain a 32–512 character Bearer token.",
+      );
+    }
+    if (process.platform !== "win32" && (info.mode & 0o077) !== 0) {
+      stderr.write(
+        "Warning: SB_MCP_TOKEN_FILE grants permissions to group or other users. Use chmod 600 to restrict access.\n",
+      );
+    }
+    return token;
+  } finally {
+    await file.close().catch(tokenFileReadError);
+  }
+}
+
+async function createTransport({ env, stderr }: CliIO) {
   const url = URL.parse(env.SB_MCP_URL?.trim() ?? "");
   if (
     !url ||
@@ -36,21 +88,13 @@ async function createTransport(env: NodeJS.ProcessEnv) {
   ) {
     throw new Error("Set SB_MCP_URL to the full HTTP(S) MCP endpoint URL.");
   }
-  const tokenFile = env.SB_MCP_TOKEN_FILE;
+  const tokenFile = env.SB_MCP_TOKEN_FILE?.trim();
   if (!tokenFile) {
     throw new Error(
       "Set SB_MCP_TOKEN_FILE to a file containing the Bearer token.",
     );
   }
-  let token: string;
-  try {
-    token = (await readFile(tokenFile, "utf8")).trim();
-  } catch {
-    throw new Error("Could not read SB_MCP_TOKEN_FILE.");
-  }
-  if (!/^[A-Za-z0-9._~+/-]+=*$/.test(token)) {
-    throw new Error("SB_MCP_TOKEN_FILE must contain a Bearer token.");
-  }
+  const token = await readToken(tokenFile, stderr);
   return new StreamableHTTPClientTransport(url, {
     requestInit: {
       redirect: "error",
@@ -78,12 +122,6 @@ export async function main(
     return 0;
   }
   const { tool, args, json, file } = invocation;
-  let transport: StreamableHTTPClientTransport;
-  try {
-    transport = await createTransport(io.env);
-  } catch (error) {
-    return fail(3, (error as Error).message);
-  }
   if (tool === "notes_write") {
     try {
       args.markdown =
@@ -97,6 +135,12 @@ export async function main(
         `Could not read note Markdown from ${source}. See sb notes write --help.`,
       );
     }
+  }
+  let transport: StreamableHTTPClientTransport;
+  try {
+    transport = await createTransport(io);
+  } catch (error) {
+    return fail(3, (error as Error).message);
   }
   const client = new Client({ name: "sb", version: VERSION });
   let connected = false;
@@ -141,7 +185,7 @@ export async function main(
       "Could not connect to or complete the request with the MCP server. Check SB_MCP_URL.",
     );
   } finally {
-    await client.close();
+    await client.close().catch(() => {});
   }
 }
 

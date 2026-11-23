@@ -1,19 +1,23 @@
-function terminalText(value: string) {
-  return value.replace(/[\p{Cc}\p{Bidi_Control}]/gu, (character) =>
-    character === "\n"
-      ? character
-      : `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`,
-  );
+const terminalControls = /[\p{Cc}\p{Bidi_Control}]/gu;
+
+function escapeControl(character: string) {
+  return `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`;
 }
 
 export function terminalMessage(value: string) {
-  return terminalText(value.replaceAll("\r\n", "\n"));
+  return value
+    .replaceAll("\r\n", "\n")
+    .replace(terminalControls, (character) =>
+      character === "\n" || character === "\t"
+        ? character
+        : escapeControl(character),
+    );
 }
 
 function cell(value: unknown) {
   if (value === null || value === undefined) return "-";
   const text = typeof value === "string" ? value : JSON.stringify(value);
-  return terminalText(text.replaceAll("\n", "\\n"));
+  return text.replace(/\r?\n/g, "\\n").replace(terminalControls, escapeControl);
 }
 
 function table(headers: string[], rows: unknown[][]) {
