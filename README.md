@@ -43,7 +43,7 @@ The credential file is a JSON array. Generate a distinct high-entropy token
 for each role, for example with `openssl rand -hex 32`. Each entry supplies
 either `token` or its 64-character SHA-256 hex digest as `tokenSha256`.
 Client configuration always uses the original token. The `owner` role must
-include all eight scopes. `notes:sync` is reserved for the `owner` credential.
+include all ten scopes. `notes:sync` is reserved for the `owner` credential.
 For other roles, grant the scopes their work needs.
 The server uses `gitAuthor` for note commits and rereads the file on restart.
 
@@ -54,7 +54,8 @@ The server uses `gitAuthor` for note commits and rereads the file on restart.
     "token": "<replace-with-your-generated-token>",
     "scopes": [
       "notes:read", "notes:write", "tasks:read", "tasks:write",
-      "projects:read", "projects:write", "status:read", "notes:sync"
+      "projects:read", "projects:write", "status:read", "notes:sync",
+      "finance:read", "finance:write"
     ],
     "gitAuthor": { "name": "Owner", "email": "owner@example.invalid" }
   }
@@ -98,6 +99,12 @@ and call `notes_sync_resume` with the owner credential. The tool returns the
 same status snapshot as `status_get`. Writes stay paused until the retry
 succeeds. Checkout problems such as uncommitted changes, another branch or an
 unfinished rebase appear under `notes-sync` in `/status` and `status_get`.
+
+The finance tools need `finance:read` or `finance:write`. Amounts are
+decimal strings of integer minor units, for example `"1250"` for 12.50 EUR.
+Every finance write takes a `key`: retrying with the same key and request
+returns the saved result, and reusing a key for a different request fails with
+`CONFLICT`. Correct a movement with a `reversal`; posted movements never change.
 
 ### sb CLI
 

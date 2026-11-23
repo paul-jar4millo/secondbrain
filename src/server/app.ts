@@ -12,6 +12,7 @@ import {
 import pino from "pino";
 import { z } from "zod";
 import { VERSION } from "../index.js";
+import { createFinanceTools } from "../mcp/finance.js";
 import { createTools, type ToolDependencies } from "../mcp/tools.js";
 import { handleMcp, jsonRpcError } from "../mcp/transport.js";
 import type { Credential, Credentials, Scope } from "./auth/credentials.js";
@@ -139,7 +140,10 @@ export function buildApp(options: BuildAppOptions) {
   );
 
   if (options.mcp) {
-    const tools = createTools({ ...options.mcp, getStatus });
+    const tools = new Map([
+      ...createTools({ ...options.mcp, getStatus }),
+      ...createFinanceTools(options.mcp.db),
+    ]);
     const onRequest = authorize();
     app.post(
       "/mcp",
