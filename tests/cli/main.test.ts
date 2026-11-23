@@ -1,12 +1,13 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { main } from "../../src/cli/main.js";
 import { scopes } from "../../src/server/auth/credentials.js";
 import { loadConfig } from "../../src/server/config.js";
@@ -62,8 +63,8 @@ beforeAll(async () => {
       },
     ]),
   );
-  await writeFile(tokenFile, `${ownerToken}\r\n`);
-  await writeFile(join(root, "reader.token"), readerToken);
+  await writeFile(tokenFile, `${ownerToken}\r\n`, { mode: 0o600 });
+  await writeFile(join(root, "reader.token"), readerToken, { mode: 0o600 });
   server = await buildServer(
     loadConfig({
       SB_CREDENTIALS_FILE: credentialsFile,
@@ -125,7 +126,9 @@ it("prints status and owner sync results from the live server", async () => {
     overall: "ok",
     components: { sqlite: { state: "ok" } },
   });
-  expect((await run(["notes", "sync", "resume"])).stdout).toMatch(/sqlite\s+ok/);
+  expect((await run(["notes", "sync", "resume"])).stdout).toMatch(
+    /sqlite\s+ok/,
+  );
 });
 
 it("lists, reads, searches and writes notes using content hashes", async () => {
@@ -189,7 +192,9 @@ it("lists, reads, searches and writes notes using content hashes", async () => {
     code: 1,
     stderr: expect.stringContaining("CONFLICT"),
   });
-  expect(await json(["notes", "write", path, "--hash", updated.hash], "From file\n")).toEqual({
+  expect(
+    await json(["notes", "write", path, "--hash", updated.hash], "From file\n"),
+  ).toEqual({
     path,
     hash: updated.hash,
     commitOid: null,
@@ -320,7 +325,11 @@ it("lists, gets, creates and updates projects and tasks", async () => {
 });
 
 it("prints help and rejects invalid usage before connecting", async () => {
-  for (const args of [["--help"], ["notes", "write", "--help"]]) {
+  for (const args of [
+    ["--help"],
+    ["notes", "--help"],
+    ["notes", "write", "--help"],
+  ]) {
     expect(await run(args, { config: {} })).toMatchObject({
       code: 0,
       stdout: expect.stringContaining("sb notes write"),
@@ -332,6 +341,9 @@ it("prints help and rejects invalid usage before connecting", async () => {
     ["task", "run", "1"],
     ["notes", "delete", "fixture.md"],
     ["notes", "write", "fixture.md", "--file"],
+    ["notes", "write", "fixture.md", "--file", ""],
+    ["notes", "write", "fixture.md", "--file", "   "],
+    ["notes", "write", "fixture.md", "--revision", "null"],
     ["notes", "list", "--limit", "101"],
     ["project", "create", "--title", ""],
     ["task", "get", "1.0"],
@@ -339,6 +351,12 @@ it("prints help and rejects invalid usage before connecting", async () => {
     ["task", "update", "1", "--revision", "1"],
     ["task", "create", "--title", "Task", "--due-on", "2027-02-30"],
     ["status", "--file", "unused"],
+    ["status", "--no-help", "--help"],
+    ["notes", "list", "--no-json"],
+    ["status", "--no-priority"],
+    ["status", "extra", "--help"],
+    ["status", "--file", "unused", "--help"],
+    ["notes", "--file", "unused", "--help"],
   ]) {
     expect(await run(args, { config: {} }), args.join(" ")).toMatchObject({
       code: 2,
@@ -347,23 +365,62 @@ it("prints help and rejects invalid usage before connecting", async () => {
     });
   }
   expect(
-    await run([
-      "notes",
-      "write",
-      "fixture.md",
-      "--file",
-      join(root, "absent.md"),
-    ]),
+    await run(
+      ["notes", "write", "fixture.md", "--file", join(root, "absent.md")],
+      { config: {} },
+    ),
   ).toMatchObject({
     code: 2,
     stderr: expect.stringContaining("--file"),
   });
 });
 
+it("identifies invalid operands and flags by their CLI names", async () => {
+  const cases: [string[], string][] = [
+    [["notes", "write", "fixture.md", "--hash", "invalid"], "--hash"],
+    [["project", "update", "1", "--title", "Updated"], "--revision"],
+    [["task", "list", "--project-id", "invalid"], "--project-id"],
+    [["task", "create", "--title", "Task", "--due-on", "invalid"], "--due-on"],
+    [["task", "get", "invalid"], "<id>"],
+  ];
+  for (const [args, label] of cases) {
+    const result = await run(args, { config: {} });
+    expect(result).toMatchObject({
+      code: 2,
+      stderr: expect.stringContaining(label),
+    });
+    expect(result.stderr).not.toMatch(
+      /expectedHash|expectedRevision|projectId|dueOn/,
+    );
+  }
+});
+
+it("preserves Markdown tabs and escapes other control characters in terminal output", async () => {
+  const markdown = "First\r\n\tSecond\u001b\u202e\rThird\n";
+  const path = "terminal-output.md";
+  await json(["notes", "write", path, "--hash", "null"], markdown);
+  expect((await run(["notes", "read", path])).stdout).toContain(
+    "First\n\tSecond\\u001b\\u202e\\u000dThird\n",
+  );
+  expect((await json(["notes", "read", path])).markdown).toBe(markdown);
+
+  const project = await json([
+    "project",
+    "create",
+    "--title",
+    "Formatting",
+    "--body",
+    markdown,
+  ]);
+  expect((await run(["project", "get", String(project.id)])).stdout).toContain(
+    "First\\n\\u0009Second\\u001b\\u202e\\u000dThird\\n",
+  );
+});
+
 it("reports configuration, connection and auth errors without printing credentials", async () => {
   const invalidToken = randomBytes(32).toString("base64url");
   const invalidFile = join(root, "invalid.token");
-  await writeFile(invalidFile, invalidToken);
+  await writeFile(invalidFile, invalidToken, { mode: 0o600 });
   const listener = createServer().listen(0, "127.0.0.1");
   await once(listener, "listening");
   const address = listener.address();
@@ -398,4 +455,78 @@ it("reports configuration, connection and auth errors without printing credentia
       config: { ...env, SB_MCP_TOKEN_FILE: join(root, "reader.token") },
     }),
   ).toMatchObject({ code: 3, stderr: expect.stringContaining("FORBIDDEN") });
+});
+
+it("rejects malformed, short, oversized and non-regular token files locally", async () => {
+  const tokenFile = join(root, "malformed.token");
+  const config = { ...env, SB_MCP_TOKEN_FILE: tokenFile };
+  for (const contents of [
+    "malformed token with spaces".repeat(2),
+    "short",
+    "x".repeat(513),
+    "x".repeat(515),
+  ]) {
+    await writeFile(tokenFile, contents, { mode: 0o600 });
+    const result = await run(["status"], { config });
+    expect(result).toMatchObject({
+      code: 3,
+      stdout: "",
+      stderr: expect.stringContaining("SB_MCP_TOKEN_FILE"),
+    });
+    expect(result.stderr).not.toContain(contents);
+    expect(result.stderr).not.toContain("HTTP 401");
+  }
+  expect(
+    await run(["status"], { config: { ...env, SB_MCP_TOKEN_FILE: root } }),
+  ).toMatchObject({
+    code: 3,
+    stderr: expect.stringContaining("regular file"),
+  });
+});
+
+it("trims the configured token file path", async () => {
+  expect(
+    await run(["status"], {
+      config: { ...env, SB_MCP_TOKEN_FILE: ` ${env.SB_MCP_TOKEN_FILE}\t` },
+    }),
+  ).toMatchObject({
+    code: 0,
+    stderr: "",
+  });
+});
+
+it.skipIf(process.platform === "win32")(
+  "warns when a token file is readable by other users",
+  async () => {
+    const source = env.SB_MCP_TOKEN_FILE ?? "";
+    const tokenFile = join(root, "group-readable.token");
+    await copyFile(source, tokenFile);
+    await chmod(tokenFile, 0o640);
+    expect(
+      await run(["status"], {
+        config: { ...env, SB_MCP_TOKEN_FILE: tokenFile },
+      }),
+    ).toMatchObject({
+      code: 0,
+      stderr: expect.stringContaining("group or other users"),
+    });
+  },
+);
+
+it("keeps the command result when closing the client fails", async () => {
+  const close = Client.prototype.close;
+  const closeSpy = vi
+    .spyOn(Client.prototype, "close")
+    .mockImplementation(async function (this: Client) {
+      await close.call(this);
+      throw new Error("Cleanup failed");
+    });
+  try {
+    expect(await run(["notes", "read", "does-not-exist.md"])).toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining("Note was not found"),
+    });
+  } finally {
+    closeSpy.mockRestore();
+  }
 });

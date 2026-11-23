@@ -45,6 +45,7 @@ function parseOptions(args: string[]) {
     options,
     allowPositionals: true,
     allowNegative: true,
+    tokens: true,
   });
 }
 
@@ -235,34 +236,70 @@ function help(entries: [string, Command][]) {
   ].join("\n");
 }
 
+const flagByField: Record<string, string> = {
+  expectedHash: "--hash",
+  expectedRevision: "--revision",
+  bodyMd: "--body",
+  projectId: "--project-id",
+  dueOn: "--due-on",
+  plannedOn: "--planned-on",
+  dueBefore: "--due-before",
+};
+
+function validationMessage(error: z.ZodError, operand: string | undefined) {
+  return error.issues
+    .map(({ path, message }) => {
+      const field = path.at(-1);
+      if (typeof field !== "string" || field === "patch") return message;
+      const label =
+        field === operand ? `<${field}>` : (flagByField[field] ?? `--${field}`);
+      return `Invalid ${label}. ${message}`;
+    })
+    .join("\n");
+}
+
 export function parseCommand(argv: string[]) {
-  const { values, positionals } = parseOptions(argv);
+  const { values, positionals, tokens } = parseOptions(argv);
   const entries = Object.entries(commands);
   const match = entries.find(([name]) =>
     name.split(" ").every((part, i) => part === positionals[i]),
   );
-  if (values.help) {
+  const allowed = new Set(["help", "json", ...(match?.[1].flags ?? [])]);
+  for (const token of tokens) {
+    if (token.kind !== "option") continue;
+    const negated = token.rawName.startsWith("--no-");
+    if (!allowed.has(token.name) || (negated && token.name !== "priority")) {
+      throw new Error(
+        `Unexpected option ${token.rawName}${match ? ` for ${match[0]}` : ""}.`,
+      );
+    }
+  }
+  if (!match && values.help) {
     const prefix = positionals.join(" ");
-    const listed = match
-      ? [match]
-      : entries.filter(([name]) => !prefix || name.startsWith(`${prefix} `));
+    const listed = entries.filter(
+      ([name]) => !prefix || name.startsWith(`${prefix} `),
+    );
     if (listed.length) return { help: help(listed) } as const;
   }
   if (!match) throw new Error("Missing or unknown command.");
   const [name, command] = match;
   const operands = positionals.slice(name.split(" ").length);
-  if (operands.length !== (command.operand ? 1 : 0)) {
+  const operandCount = command.operand ? 1 : 0;
+  if (
+    operands.length > operandCount ||
+    (!values.help && operands.length < operandCount)
+  ) {
     throw new Error(`Usage: ${synopsis(name, command).trim()}`);
   }
-  const allowed = new Set(["help", "json", ...(command.flags ?? [])]);
-  for (const key of Object.keys(values)) {
-    if (!allowed.has(key))
-      throw new Error(`Unexpected option --${key} for ${name}.`);
+  if (values.file !== undefined && !values.file.trim()) {
+    throw new Error("--file requires a nonblank path.");
   }
+  if (values.help) return { help: help([match]) } as const;
   const data = command.schema.safeParse(
     command.input?.(values, operands[0]) ?? {},
   );
-  if (!data.success) throw new Error(z.prettifyError(data.error));
+  if (!data.success)
+    throw new Error(validationMessage(data.error, command.operand));
   return {
     tool: command.tool,
     args: data.data,
