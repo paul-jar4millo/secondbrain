@@ -3,6 +3,7 @@ import { constants } from "node:fs";
 import { open, readFile } from "node:fs/promises";
 import type { Readable } from "node:stream";
 import { buffer, text } from "node:stream/consumers";
+import { setTimeout } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import {
   StreamableHTTPClientTransport,
@@ -13,13 +14,26 @@ import {
   ErrorCode,
   McpError,
 } from "@modelcontextprotocol/sdk/types.js";
+import { z } from "zod";
 import { VERSION } from "../index.js";
+import { idSchema } from "../server/data/shared.js";
 import { parseCommand } from "./commands.js";
 import { renderVaultImportReport, runVaultImport } from "./import/index.js";
 import { ImportError } from "./import/types.js";
 import { formatResult, terminalMessage } from "./output.js";
 
-type ExitCode = 0 | 1 | 2 | 3;
+type ExitCode = 0 | 1 | 2 | 3 | 4;
+type ToolArguments = Record<string, unknown>;
+type ToolResult = Record<string, unknown>;
+
+class ToolFailure extends Error {
+  constructor(
+    readonly exitCode: 1 | 3 | 4,
+    message: string,
+  ) {
+    super(message);
+  }
+}
 
 interface CliIO {
   env: NodeJS.ProcessEnv;
@@ -105,11 +119,86 @@ async function createTransport({ env, stderr }: CliIO) {
   });
 }
 
+async function callTool(client: Client, name: string, args: ToolArguments) {
+  const result = await client.callTool({
+    name,
+    arguments: args,
+  });
+  const data = result.structuredContent as CallToolResult["structuredContent"];
+  if (result.isError) {
+    const code = typeof data?.code === "string" ? data.code : "TOOL_ERROR";
+    const message =
+      typeof data?.message === "string" ? data.message : "The MCP tool failed.";
+    const exit = code === "FORBIDDEN" ? 3 : code === "BUSY" ? 4 : 1;
+    throw new ToolFailure(exit, `${code}: ${message}`);
+  }
+  if (!data)
+    throw new ToolFailure(1, "The MCP tool returned no structured result.");
+  return data;
+}
+
+const eventPage = z.object({
+  items: z.array(z.record(z.string(), z.unknown())),
+  nextCursor: z.string().min(1).nullable(),
+});
+const finalState = z.object({
+  status: z.enum(["succeeded", "failed", "interrupted"]),
+});
+const runPageSize = 50;
+const runPollIntervalMs = 250;
+
+async function writeRunEvents(
+  client: Client,
+  runId: number,
+  follow: boolean,
+  writeResult: (tool: string, data: ToolResult) => void,
+) {
+  const history: ToolResult[] = [];
+  let cursor: string | undefined;
+  for (;;) {
+    const page = eventPage.safeParse(
+      await callTool(client, "run_events", {
+        runId,
+        cursor,
+        limit: runPageSize,
+      }),
+    );
+    if (!page.success)
+      throw new ToolFailure(
+        1,
+        "The MCP tool returned an invalid run event page.",
+      );
+    const { items, nextCursor } = page.data;
+    if (follow) {
+      for (const event of items) writeResult("run_event", event);
+      if (nextCursor === null) {
+        const finalEvent = items.at(-1);
+        const status = finalState.safeParse(finalEvent?.payload);
+        if (finalEvent?.kind !== "state" || !status.success) {
+          throw new ToolFailure(
+            1,
+            "The run log ended without a final state event.",
+          );
+        }
+        return status.data.status === "succeeded" ? 0 : 1;
+      }
+      if (items.length < runPageSize) await setTimeout(runPollIntervalMs);
+    } else {
+      history.push(...items);
+      if (nextCursor === null || items.length < runPageSize) {
+        writeResult("run_events", { runId, items: history });
+        return 0;
+      }
+    }
+    cursor = nextCursor;
+  }
+}
+
 export async function main(
   argv: string[],
   io: CliIO = process,
 ): Promise<ExitCode> {
-  const fail = (code: 1 | 2 | 3, message: string) => {
+  const fail = (code: Exclude<ExitCode, 0>, message: string) => {
     io.stderr.write(`${terminalMessage(message)}\n`);
     return code;
   };
@@ -145,7 +234,11 @@ export async function main(
       );
     }
   }
-  const { tool, args, json, file } = invocation;
+  const { tool, args, json, file, follow } = invocation;
+  const writeResult = (name: string, data: ToolResult) => {
+    const output = json ? JSON.stringify(data) : formatResult(name, data);
+    io.stdout.write(output.endsWith("\n") ? output : `${output}\n`);
+  };
   if (tool === "notes_write") {
     try {
       args.markdown =
@@ -171,22 +264,24 @@ export async function main(
   try {
     await client.connect(transport);
     connected = true;
-    const result = await client.callTool({ name: tool, arguments: args });
-    const data =
-      result.structuredContent as CallToolResult["structuredContent"];
-    if (result.isError) {
-      const code = typeof data?.code === "string" ? data.code : "TOOL_ERROR";
-      const message =
-        typeof data?.message === "string"
-          ? data.message
-          : "The MCP tool failed.";
-      return fail(code === "FORBIDDEN" ? 3 : 1, `${code}: ${message}`);
+    const data = await callTool(client, tool, args);
+    if (tool === "delegate" || tool === "run_get") {
+      const run = idSchema.safeParse(data.id);
+      if (!run.success)
+        throw new ToolFailure(1, "The MCP tool returned an invalid run ID.");
+      if (tool === "delegate") {
+        writeResult(tool, data);
+        if (!follow) return 0;
+      } else if (follow) {
+        writeResult("run_log_header", { runId: run.data });
+      }
+      return await writeRunEvents(client, run.data, follow, writeResult);
     }
-    if (!data) return fail(1, "The MCP tool returned no structured result.");
-    const output = json ? JSON.stringify(data) : formatResult(tool, data);
-    io.stdout.write(output.endsWith("\n") ? output : `${output}\n`);
+    writeResult(tool, data);
     return 0;
   } catch (error) {
+    if (error instanceof ToolFailure)
+      return fail(error.exitCode, error.message);
     if (error instanceof StreamableHTTPError) {
       return fail(
         3,

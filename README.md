@@ -125,11 +125,52 @@ sb task list --status pending
 
 `--json` writes the tool result to stdout. Errors go to stderr. Exit codes
 are `0` for success, `1` for a command or tool error, `2` for invalid usage,
-and `3` for configuration, connection, or authorization errors. Note writes
-read stdin by default. To create a note, omit `--hash` or use `--hash null`.
+`3` for configuration, connection, or authorization errors, and `4` when the
+agent slot is busy. Note writes read stdin by default. To create a note,
+omit `--hash` or use `--hash null`.
 For project and task updates, pass the current `revision` to `--revision`.
 Use the owner token for `sb notes sync resume`, which prints the service
 status after the retry.
+
+#### Agent runs
+
+```sh
+sb task run 12 --role reader --start-key task-12-review --follow
+sb task log 7
+sb task log --follow
+```
+
+`task run` prints the run ID as soon as the server accepts the request. It
+generates a start key by default. Supply your own `--start-key` and reuse it
+with the same task and role when retrying a request. `task log` reads the latest
+run when you omit the ID. Both commands accept `--follow` to print events as
+they arrive, with exit code `0` for a successful run and `1` for a failed or
+interrupted run. With `--json --follow`, the first line identifies the run and
+each subsequent line contains one JSON event. With `--json` alone, `task log`
+returns one object with `runId` and `items`. Starting a run requires
+`delegate:run`, and reading or following a log requires `runs:read`.
+
+#### Finance
+
+```sh
+sb finance accounts --as-of 2026-11-23
+sb finance movements --account 1 --from 2026-11-01 --to 2026-11-23
+sb finance account create --name Checking --kind asset --currency MXN --idempotency-key checking
+sb finance account create --name Equity --kind equity --currency MXN --idempotency-key equity
+sb finance record --kind opening --debit-account-id 1 --credit-account-id 2 --currency MXN --amount 125.50 --effective-on 2026-11-23 --idempotency-key opening-checking
+sb finance record --kind reversal --reverses-id 1 --effective-on 2026-11-23 --idempotency-key reverse-opening
+sb finance account close 1 --idempotency-key close-checking
+```
+
+Date filters include their endpoints. Use `--limit` and `--cursor` to page
+through either list. Amounts and balances in the output are in integer minor
+units. `--amount` converts a decimal string using the currency's ISO 4217
+minor units and rejects excess decimal places. Use `--amount-minor 12550`
+to supply the integer directly or for currencies outside the conversion table.
+A reversal copies the amount and currency
+from the referenced movement. Reuse `--idempotency-key` when retrying the same
+write. Read and write commands require `finance:read` and `finance:write`,
+respectively.
 
 ### Offline legacy vault import
 
@@ -229,8 +270,6 @@ native sandbox and the container enforce what the agent can access directly.
   resources in the separate container. Requires a small worker protocol,
   socket permissions, and restart reconciliation on both sides. This is the
   deployment path and requires owner review before wiring it in.
-
-The CLI stack will add `sb task run` and `sb task log` against these MCP tools.
 
 ## Deploy
 

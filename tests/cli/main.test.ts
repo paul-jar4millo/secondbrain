@@ -6,6 +6,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
+import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { main } from "../../src/cli/main.js";
@@ -51,20 +52,37 @@ beforeAll(async () => {
   const gitAuthor = { name: "CLI Fixture", email: "cli@example.invalid" };
   const credentialsFile = join(root, "credentials.json");
   const tokenFile = join(root, "owner.token");
-  await writeFile(
-    credentialsFile,
-    JSON.stringify([
-      { roleId: "owner", token: ownerToken, scopes, gitAuthor },
+  await writeFile(tokenFile, `${ownerToken}\r\n`, { mode: 0o600 });
+  const readerFile = join(root, "reader.token");
+  await writeFile(readerFile, readerToken, { mode: 0o600 });
+  const profilesFile = join(root, "profiles.json");
+  const profile = {
+    agentCommand: process.execPath,
+    args: [fileURLToPath(new URL("../fixtures/fake-acp.ts", import.meta.url))],
+    cwd: root,
+    agentRef: "fake-acp@1.0.0",
+  };
+  const profiles = Object.fromEntries(
+    ["success", "crash", "cancelled", "hang"].map((mode) => [
+      mode,
       {
-        roleId: "reader",
-        token: readerToken,
-        scopes: ["notes:read"],
-        gitAuthor,
+        ...profile,
+        args: [...profile.args, mode],
+        tokenFile: join(root, `${mode}.token`),
       },
     ]),
   );
-  await writeFile(tokenFile, `${ownerToken}\r\n`, { mode: 0o600 });
-  await writeFile(join(root, "reader.token"), readerToken, { mode: 0o600 });
+  await writeFile(profilesFile, JSON.stringify(profiles));
+  const credentials = [
+    { roleId: "owner", token: ownerToken, scopes: [...scopes], gitAuthor },
+    { roleId: "reader", token: readerToken, scopes: ["notes:read"], gitAuthor },
+  ];
+  for (const [roleId, { tokenFile: roleFile }] of Object.entries(profiles)) {
+    const token = randomBytes(32).toString("base64url");
+    await writeFile(roleFile, token, { mode: 0o600 });
+    credentials.push({ roleId, token, scopes: ["notes:read"], gitAuthor });
+  }
+  await writeFile(credentialsFile, JSON.stringify(credentials));
   server = await buildServer(
     loadConfig({
       SB_CREDENTIALS_FILE: credentialsFile,
@@ -72,6 +90,8 @@ beforeAll(async () => {
       SB_NOTES_DIR: notes,
       SB_NOTES_REMOTE: "origin",
       SB_LOG_LEVEL: "silent",
+      SB_MCP_URL: "http://127.0.0.1/mcp",
+      SB_RUNNER_PROFILES_FILE: profilesFile,
     }),
   );
   const address = await server.listen({ host: "127.0.0.1", port: 0 });
@@ -382,6 +402,16 @@ it("identifies invalid operands and flags by their CLI names", async () => {
     [["task", "list", "--project-id", "invalid"], "--project-id"],
     [["task", "create", "--title", "Task", "--due-on", "invalid"], "--due-on"],
     [["task", "get", "invalid"], "<id>"],
+    [["task", "run", "invalid", "--role", "success"], "<id>"],
+    [
+      ["task", "run", "1", "--role", "success", "--start-key", " "],
+      "--start-key",
+    ],
+    [["task", "log", "invalid"], "<run-id>"],
+    [["finance", "accounts", "--as-of", "2027-02-30"], "--as-of"],
+    [["finance", "movements", "--account", "invalid"], "--account"],
+    [["finance", "movements", "--to", "invalid"], "--to"],
+    [["finance", "account", "close", "1"], "--idempotency-key"],
   ];
   for (const [args, label] of cases) {
     const result = await run(args, { config: {} });
@@ -393,6 +423,214 @@ it("identifies invalid operands and flags by their CLI names", async () => {
       /expectedHash|expectedRevision|projectId|dueOn/,
     );
   }
+});
+
+function startTask(role: string, taskId: number, ...flags: string[]) {
+  return ["task", "run", String(taskId), "--role", role, ...flags];
+}
+
+async function fixtureTask() {
+  const { id } = await json([
+    "task",
+    "create",
+    "--title",
+    "Fixture title",
+    "--body",
+    "Fixture body",
+  ]);
+  return Number(id);
+}
+
+it("starts a run, streams ordered events, and reads a specific or latest log", async () => {
+  const taskId = await fixtureTask();
+  const start = startTask("success", taskId, "--start-key", "cli-success");
+  const result = await run(["--json", ...start, "--follow"]);
+  expect(result).toMatchObject({ code: 0, stderr: "" });
+  const [started, ...events] = result.stdout
+    .trimEnd()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  expect(started).toMatchObject({ id: expect.any(Number), taskId });
+  expect(events.map(({ seq }) => seq)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+  expect(events.at(-1)).toMatchObject({ payload: { status: "succeeded" } });
+  expect(await run(start)).toMatchObject({
+    code: 0,
+    stdout: `${started.id}\n`,
+  });
+  expect(await json(["task", "log"])).toEqual({
+    runId: started.id,
+    items: events,
+  });
+  const log = await run(["task", "log", String(started.id), "--follow"]);
+  expect(log).toMatchObject({ code: 0, stderr: "" });
+  expect(log.stdout).toContain("First message");
+  expect(log.stdout).toContain("succeeded");
+  expect(await run(["task", "log", "999999"])).toMatchObject({
+    code: 1,
+    stderr: expect.stringContaining("NOT_FOUND"),
+  });
+});
+
+it.each([
+  ["crash", "failed"],
+  ["cancelled", "interrupted"],
+])("returns exit 1 when the %s agent ends %s", async (role, status) => {
+  const taskId = await fixtureTask();
+  const result = await run([...startTask(role, taskId), "--follow"]);
+  expect(result.code).toBe(1);
+  expect(result.stdout).toContain(status);
+  expect(await run(["task", "log", "--follow"])).toMatchObject({
+    code: 1,
+    stdout: expect.stringContaining(status),
+  });
+});
+
+it("reports BUSY and reads an active log without waiting for it to finish", async () => {
+  const taskId = await fixtureTask();
+  const started = await json(startTask("hang", taskId));
+  expect(
+    await run([...startTask("success", taskId), "--follow"]),
+  ).toMatchObject({
+    code: 4,
+    stdout: "",
+    stderr: expect.stringContaining("BUSY"),
+  });
+  const log = await json(["task", "log", String(started.id)]);
+  expect(log.runId).toBe(started.id);
+  expect(log.items[0]).toMatchObject({
+    seq: 1,
+    payload: { status: "starting" },
+  });
+});
+
+it("creates and closes accounts, lists balances and movements, and records idempotently", async () => {
+  async function create(name: string, kind: string) {
+    return json([
+      "finance",
+      "account",
+      "create",
+      "--name",
+      name,
+      "--kind",
+      kind,
+      "--currency",
+      "KWD",
+      "--idempotency-key",
+      name,
+    ]);
+  }
+  const cash = await create("Cash", "asset");
+  const equity = await create("Equity", "equity");
+  const closeable = await create("Unused", "asset");
+  const base = [
+    "finance",
+    "record",
+    "--kind",
+    "opening",
+    "--currency",
+    "KWD",
+    "--debit-account-id",
+    String(cash.id),
+    "--credit-account-id",
+    String(equity.id),
+    "--effective-on",
+    "2099-01-02",
+    "--memo",
+    "Opening fixture",
+    "--idempotency-key",
+    "opening",
+  ];
+  const posted = await json([...base, "--amount", "9007199254740.993"]);
+  expect(posted).toMatchObject({
+    amountMinor: "9007199254740993",
+    memo: "Opening fixture",
+  });
+  expect(await json([...base, "--amount-minor", "9007199254740993"])).toEqual(
+    posted,
+  );
+  expect(await run([...base, "--amount", "1.0001"])).toMatchObject({
+    code: 2,
+    stderr: expect.stringMatching(/--amount.*3/),
+  });
+  expect(
+    await run([...base, "--amount", "9223372036854775.808"]),
+  ).toMatchObject({
+    code: 2,
+    stderr: expect.stringMatching(/--amount\..*64 bits/),
+  });
+  expect(
+    await run([...base, "--amount", "1", "--amount-minor", "1"]),
+  ).toMatchObject({
+    code: 2,
+    stderr: expect.stringContaining("--amount-minor"),
+  });
+  expect(await run([...base, "--amount", "1"])).toMatchObject({
+    code: 1,
+    stderr: expect.stringContaining("CONFLICT"),
+  });
+
+  const accountList = ["finance", "accounts", "--as-of", "2099-01-02"];
+  const page = await json([...accountList, "--limit", "1"]);
+  expect(page).toMatchObject({
+    items: [{ id: cash.id, balanceMinor: "9007199254740993" }],
+    nextCursor: expect.any(String),
+  });
+  expect(
+    await json([...accountList, "--limit", "1", "--cursor", page.nextCursor]),
+  ).toMatchObject({
+    items: [{ id: equity.id }],
+  });
+  expect(
+    await json(["finance", "accounts", "--as-of", "2099-01-01"]),
+  ).toMatchObject({
+    items: expect.arrayContaining([
+      expect.objectContaining({ id: cash.id, balanceMinor: "0" }),
+    ]),
+  });
+  expect((await run(accountList)).stdout).toMatch(
+    /Balance \(minor\)[\s\S]+Cash.*9007199254740993/,
+  );
+
+  const reversal = await json([
+    "finance",
+    "record",
+    "--kind",
+    "reversal",
+    "--reverses-id",
+    String(posted.id),
+    "--effective-on",
+    "2099-01-03",
+    "--idempotency-key",
+    "correction",
+  ]);
+  expect(reversal).toMatchObject({
+    reversesId: posted.id,
+    creditAccountId: cash.id,
+  });
+  const movements = [
+    "finance",
+    "movements",
+    "--account",
+    String(cash.id),
+    "--from",
+    "2099-01-01",
+    "--to",
+    "2099-01-02",
+  ];
+  expect(await json(movements)).toEqual({ items: [posted], nextCursor: null });
+  expect((await run(movements)).stdout).toMatch(
+    /Amount \(minor\)[\s\S]+opening/,
+  );
+  expect(
+    await json([
+      "finance",
+      "account",
+      "close",
+      String(closeable.id),
+      "--idempotency-key",
+      "close-unused",
+    ]),
+  ).toMatchObject({ id: closeable.id, closedAt: expect.any(Number) });
 });
 
 it("preserves Markdown tabs and escapes other control characters in terminal output", async () => {

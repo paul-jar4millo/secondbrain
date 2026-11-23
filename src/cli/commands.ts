@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { parseArgs } from "node:util";
 import { z } from "zod";
 import {
@@ -6,18 +7,28 @@ import {
   notesSearchSchema,
   notesWriteSchema,
 } from "../mcp/note-inputs.js";
+import { delegateSchema, runGetSchema } from "../runner/store.js";
+import {
+  closeAccountSchema,
+  createAccountSchema,
+  listAccountsSchema,
+  listMovementsSchema,
+  recordMovementSchema,
+} from "../server/data/finance.js";
 import {
   createProjectSchema,
   getProjectSchema,
   listProjectsSchema,
   updateProjectSchema,
 } from "../server/data/projects.js";
+import { accountKinds, movementKinds } from "../server/data/schema/finance.js";
 import {
   createTaskSchema,
   getTaskSchema,
   listTasksSchema,
   updateTaskSchema,
 } from "../server/data/tasks.js";
+import { toMinorUnits } from "./currency.js";
 
 const stringOption = { type: "string" } as const;
 const options = {
@@ -37,6 +48,24 @@ const options = {
   "due-on": stringOption,
   "planned-on": stringOption,
   "due-before": stringOption,
+  role: stringOption,
+  "start-key": stringOption,
+  follow: { type: "boolean" },
+  "as-of": stringOption,
+  account: stringOption,
+  from: stringOption,
+  to: stringOption,
+  name: stringOption,
+  kind: stringOption,
+  currency: stringOption,
+  "idempotency-key": stringOption,
+  "reverses-id": stringOption,
+  "debit-account-id": stringOption,
+  "credit-account-id": stringOption,
+  amount: stringOption,
+  "amount-minor": stringOption,
+  "effective-on": stringOption,
+  memo: stringOption,
   source: stringOption,
   apply: { type: "boolean" },
 } as const;
@@ -59,6 +88,8 @@ interface Command {
   offline?: "import-vault";
   schema: z.ZodType<ToolArguments>;
   operand?: string;
+  operandField?: string;
+  optionalOperand?: boolean;
   flags?: readonly (keyof Values)[];
   usage?: string;
   input?: (values: Values, operand: string | undefined) => ToolArguments;
@@ -88,6 +119,29 @@ function taskFields(values: Values) {
     priority: values.priority,
     dueOn: nullable(values["due-on"]),
     plannedOn: nullable(values["planned-on"]),
+  };
+}
+
+function movementFields(values: Values) {
+  const { amount, kind, currency, memo, "amount-minor": minor } = values;
+  if (amount !== undefined && minor !== undefined) {
+    throw new Error("Use only one of --amount and --amount-minor.");
+  }
+  if (amount !== undefined && kind === "reversal") {
+    throw new Error(
+      "Reversals take their amount from --reverses-id. Omit --amount.",
+    );
+  }
+  return {
+    key: values["idempotency-key"],
+    kind,
+    currency,
+    memo,
+    amountMinor: amount === undefined ? minor : toMinorUnits(amount, currency),
+    debitAccountId: integer(values["debit-account-id"]),
+    creditAccountId: integer(values["credit-account-id"]),
+    reversesId: integer(values["reverses-id"]),
+    effectiveOn: values["effective-on"],
   };
 }
 
@@ -218,6 +272,99 @@ const commands: Record<string, Command> = {
       patch: { ...taskFields(values), status: values.status },
     }),
   },
+  "task run": {
+    tool: "delegate",
+    schema: delegateSchema,
+    operand: "id",
+    operandField: "taskId",
+    flags: ["role", "start-key", "follow"],
+    usage: "--role <role> [--start-key <key>] [--follow]",
+    input: ({ role, "start-key": startKey }, id) => ({
+      taskId: integer(id),
+      role,
+      startKey: startKey ?? randomUUID(),
+    }),
+  },
+  "task log": {
+    tool: "run_get",
+    schema: runGetSchema,
+    operand: "run-id",
+    operandField: "runId",
+    optionalOperand: true,
+    flags: ["follow"],
+    usage: "[--follow]",
+    input: (_values, runId) => ({ runId: integer(runId) }),
+  },
+  "finance accounts": {
+    tool: "finance_accounts",
+    schema: listAccountsSchema,
+    flags: [...pageFlags, "as-of"],
+    usage: `[--as-of <YYYY-MM-DD>] ${pageUsage}`,
+    input: (values) => ({ ...page(values), asOf: values["as-of"] }),
+  },
+  "finance movements": {
+    tool: "finance_movements",
+    schema: listMovementsSchema,
+    flags: [...pageFlags, "account", "from", "to"],
+    usage: `[--account <id>] [--from <YYYY-MM-DD>] [--to <YYYY-MM-DD>] ${pageUsage}`,
+    input: (values) => {
+      const { account, from, to } = values;
+      if (from !== undefined && to !== undefined && from > to) {
+        throw new Error("--from must be on or before --to.");
+      }
+      return {
+        ...page(values),
+        accountId: integer(account),
+        from,
+        through: to,
+      };
+    },
+  },
+  "finance account create": {
+    tool: "finance_create_account",
+    schema: createAccountSchema,
+    flags: ["name", "kind", "currency", "idempotency-key"],
+    usage: `--name <name> --kind <${accountKinds.join("|")}> --currency <code> --idempotency-key <key>`,
+    input: ({ name, kind, currency, "idempotency-key": key }) => ({
+      name,
+      kind,
+      currency,
+      key,
+    }),
+  },
+  "finance account close": {
+    tool: "finance_close_account",
+    schema: closeAccountSchema,
+    operand: "id",
+    operandField: "accountId",
+    flags: ["idempotency-key"],
+    usage: "--idempotency-key <key>",
+    input: ({ "idempotency-key": key }, id) => ({
+      accountId: integer(id),
+      key,
+    }),
+  },
+  "finance record": {
+    tool: "finance_record_movement",
+    schema: recordMovementSchema,
+    flags: [
+      "kind",
+      "reverses-id",
+      "currency",
+      "amount",
+      "amount-minor",
+      "debit-account-id",
+      "credit-account-id",
+      "effective-on",
+      "memo",
+      "idempotency-key",
+    ],
+    usage:
+      `--kind <${movementKinds.join("|")}> --effective-on <YYYY-MM-DD> --idempotency-key <key> [--memo <text>]\n` +
+      "    Reversal: --reverses-id <id>\n" +
+      "    Other kinds: --debit-account-id <id> --credit-account-id <id> --currency <code> (--amount <decimal> | --amount-minor <integer>)",
+    input: movementFields,
+  },
   "import vault": {
     offline: "import-vault",
     schema: importVaultSchema,
@@ -230,10 +377,10 @@ const commands: Record<string, Command> = {
   },
 };
 
-function synopsis(name: string, { operand, usage }: Command) {
-  return ["  sb", name, operand && `<${operand}>`, usage]
-    .filter(Boolean)
-    .join(" ");
+function synopsis(name: string, { operand, optionalOperand, usage }: Command) {
+  const argument =
+    operand && (optionalOperand ? `[${operand}]` : `<${operand}>`);
+  return ["  sb", name, argument, usage].filter(Boolean).join(" ");
 }
 
 function help(entries: [string, Command][]) {
@@ -254,7 +401,11 @@ function help(entries: [string, Command][]) {
     "Notes write reads stdin unless --file is supplied. Omit --hash or pass",
     "--hash null to create a note. For edits, use the hash from notes read.",
     "",
-    "Exit codes: 0 success, 1 command/tool error, 2 usage, 3 config/connection/auth.",
+    "Task log defaults to the latest run. --follow streams events until the run",
+    "ends and emits JSON Lines with --json.",
+    "",
+    "Exit codes: 0 success, 1 command/tool error or failed/interrupted run,",
+    "2 usage, 3 config/connection/auth, 4 agent slot busy.",
     "",
   ].join("\n");
 }
@@ -267,16 +418,35 @@ const flagByField: Record<string, string> = {
   dueOn: "--due-on",
   plannedOn: "--planned-on",
   dueBefore: "--due-before",
+  accountId: "--account",
+  through: "--to",
+  key: "--idempotency-key",
 };
 
-function validationMessage(error: z.ZodError, operand: string | undefined) {
+function validationMessage(
+  error: z.ZodError,
+  command: Command,
+  values: Values,
+) {
   return error.issues
     .map(({ path, message }) => {
       const field = path.at(-1);
       if (typeof field !== "string" || field === "patch") return message;
       const label =
-        field === operand ? `<${field}>` : (flagByField[field] ?? `--${field}`);
-      return `Invalid ${label}. ${message}`;
+        field === (command.operandField ?? command.operand)
+          ? `<${command.operand}>`
+          : field === "amountMinor" && values.amount !== undefined
+            ? "--amount"
+            : (flagByField[field] ??
+              `--${field.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`);
+      const detail =
+        message === `${field} is required` ||
+        message === "A reversal requires reversesId"
+          ? "Required."
+          : message === "Only a reversal takes reversesId"
+            ? "Only a reversal accepts this option."
+            : message;
+      return `Invalid ${label}. ${detail}`;
     })
     .join("\n");
 }
@@ -289,6 +459,7 @@ type ParsedCommand =
       tool: string;
       args: ToolArguments;
       json: boolean;
+      follow: boolean;
       file?: string;
     }
   | {
@@ -328,7 +499,7 @@ export function parseCommand(argv: string[]): ParsedCommand {
   const operandCount = command.operand ? 1 : 0;
   if (
     operands.length > operandCount ||
-    (!values.help && operands.length < operandCount)
+    (!values.help && !command.optionalOperand && operands.length < operandCount)
   ) {
     throw new Error(`Usage: ${synopsis(name, command).trim()}`);
   }
@@ -340,7 +511,7 @@ export function parseCommand(argv: string[]): ParsedCommand {
     command.input?.(values, operands[0]) ?? {},
   );
   if (!data.success)
-    throw new Error(validationMessage(data.error, command.operand));
+    throw new Error(validationMessage(data.error, command, values));
   if (command.offline === "import-vault") {
     return {
       kind: "import-vault",
@@ -354,6 +525,7 @@ export function parseCommand(argv: string[]): ParsedCommand {
     tool: command.tool ?? "",
     args: data.data,
     json: values.json ?? false,
+    follow: values.follow ?? false,
     file: values.file,
   };
 }
