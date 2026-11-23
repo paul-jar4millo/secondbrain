@@ -1,0 +1,27 @@
+# Dependencies and build output
+node_modules/
+dist/
+coverage/
+
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Data: never in the repository
+data/
+*.sqlite
+*.sqlite-*
+*.db
+
+# Local agent configuration
+.claude/
+CLAUDE.md
+
+# OS and editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
