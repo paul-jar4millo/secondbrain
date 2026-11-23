@@ -1,26 +1,41 @@
-# Outbound HTTPS hostnames allowed for the agents container.
+# Outbound HTTPS hostnames allowed for the agents container (exact hosts only; no wildcards).
 # Squid dstdomain syntax:
-#   example.com   matches only example.com
-#   .example.com  matches example.com and all of its subdomains
+#   example.com   matches only example.com (required by default policy)
+#   .example.com  matches subdomains (avoid in default policy to prevent delegated subdomain abuse)
 #
 # Reload Squid after edits:
 #   docker compose -f compose.agents.yml exec egress-proxy squid -k reconfigure -f /etc/squid/squid.conf
+#
+# Intentionally excluded from the default policy:
+#   raw.githubusercontent.com and objects.githubusercontent.com host arbitrary user-controlled
+#   files and release blobs and are omitted unless a specific role overrides SB_AGENT_EGRESS_ALLOWLIST_FILE.
 
-# Anthropic (Claude Code / Claude Agent SDK)
+# Anthropic (Claude Code / claude-agent-acp)
+# - api.anthropic.com: Messages API inference endpoint
+# - claude.ai: Claude subscription OAuth login and token refresh
+# - platform.claude.com: Anthropic Console login and OAuth endpoint
+# - console.anthropic.com: legacy Anthropic Console OAuth redirect host
 api.anthropic.com
 claude.ai
 platform.claude.com
+console.anthropic.com
 
-# OpenAI (Codex CLI / ChatGPT auth)
+# OpenAI (Codex CLI / codex-acp)
+# - api.openai.com: Responses/inference API endpoint for API-key auth
+# - auth.openai.com: OpenAI / ChatGPT OAuth login and token refresh
+# - chatgpt.com: ChatGPT subscription backend used by Codex CLI
 api.openai.com
 auth.openai.com
 chatgpt.com
 
 # npm registry
+# - registry.npmjs.org: Node.js / pnpm package metadata and tarballs for /workspace tasks
 registry.npmjs.org
 
-# GitHub
+# GitHub (git operations, API, and repository archive downloads only)
+# - github.com: git HTTPS clone, fetch, and push
+# - api.github.com: GitHub REST/GraphQL API for PR and issue workflows
+# - codeload.github.com: git/npm repository tarball downloads without enabling raw/objects hosts
 github.com
 api.github.com
-raw.githubusercontent.com
-objects.githubusercontent.com
+codeload.github.com

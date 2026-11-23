@@ -43,17 +43,49 @@ jobs:
       - name: Build
         run: pnpm build
 
-  agents-image:
-    name: Build agents sandbox image
+  agents-sandbox:
+    name: Verify agents sandbox
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
 
-      - name: Validate compose.agents.yml
-        run: docker compose -f compose.agents.yml config -q
+      - name: Validate Compose configurations
+        run: |
+          set -eu
+          docker compose -f compose.agents.yml config -q
+          docker compose -f compose.agents.yml -f deploy/agents/provider-claude.yml config -q
+          docker compose -f compose.agents.yml -f deploy/agents/provider-codex.yml config -q
+          docker compose -f compose.agents.yml -f deploy/agents/compose.apparmor.yml config -q
 
-      - name: Build Dockerfile.agents
-        run: docker build --file Dockerfile.agents --tag secondbrain-mcp-agents:ci .
+      - name: Load narrow AppArmor profile when AppArmor is active
+        id: apparmor
+        run: |
+          set -eu
+          if [ -r /sys/kernel/security/apparmor/profiles ] && command -v apparmor_parser >/dev/null 2>&1; then
+            sudo apparmor_parser -Kr deploy/agents/apparmor-bwrap
+            echo "compose_file=compose.agents.yml:deploy/agents/compose.apparmor.yml" >> "$GITHUB_OUTPUT"
+          else
+            echo "compose_file=compose.agents.yml" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build and start sandbox stack
+        env:
+          COMPOSE_FILE: ${{ steps.apparmor.outputs.compose_file }}
+        run: |
+          set -eu
+          docker compose build
+          docker compose up -d --wait
+
+      - name: Run sandbox security verification suite
+        env:
+          COMPOSE_FILE: ${{ steps.apparmor.outputs.compose_file }}
+        run: bash tests/sandbox/check.sh
+
+      - name: Tear down sandbox stack
+        if: always()
+        env:
+          COMPOSE_FILE: ${{ steps.apparmor.outputs.compose_file }}
+        run: docker compose down -v --remove-orphans
 
   commit-messages:
     name: Conventional Commits

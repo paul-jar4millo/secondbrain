@@ -1,0 +1,10 @@
+# Mount ONLY the dedicated Claude login volume for a Claude Code / claude-agent-acp role.
+# Codex's mountpoint (/home/agent/.agent-logins/codex) stays unmounted, empty, and read-only.
+# Usage: docker compose -f compose.agents.yml -f deploy/agents/provider-claude.yml up -d
+services:
+  agents:
+    volumes:
+      - agent-login-claude:/home/agent/.agent-logins/claude
+
+volumes:
+  agent-login-claude:

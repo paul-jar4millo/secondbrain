@@ -1,4 +1,4 @@
-FROM node:24-slim
+FROM node:24-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54
 
 ARG AGENT_UID=10001
 ARG AGENT_GID=10001
@@ -15,33 +15,42 @@ RUN apt-get update \
     socat \
   && rm -rf /var/lib/apt/lists/*
 
-# Install ACP-capable agent CLIs pinned to exact versions.
+# Install ACP-capable agent CLIs pinned to exact versions with lifecycle scripts disabled.
 # @agentclientprotocol/claude-agent-acp replaces deprecated @zed-industries/claude-code-acp.
 # @agentclientprotocol/codex-acp replaces deprecated @zed-industries/codex-acp.
-RUN npm install -g --no-audit --no-fund \
+RUN npm install -g --ignore-scripts --no-audit --no-fund \
     "@agentclientprotocol/claude-agent-acp@${CLAUDE_AGENT_ACP_VERSION}" \
     "@agentclientprotocol/codex-acp@${CODEX_ACP_VERSION}" \
     "@openai/codex@${CODEX_VERSION}" \
   && npm cache clean --force
 
 # Dedicated non-root user with fixed UID/GID (avoids colliding with the base image's node user).
-# Pre-create login subdirectories inside /home/agent/.agent-logins so a single dedicated volume
-# holds both Claude and Codex CLI logins while keeping the rest of the root filesystem read-only.
+# Pre-create separate per-provider login mountpoints (0700) on the read-only rootfs:
+# - Unmounted provider directories remain empty and read-only (EROFS) at runtime.
+# - Mounting a single provider's named volume initializes that volume as 10001:10001 (0700)
+#   while leaving the other provider's directory empty and unwritable.
+# - XDG_CONFIG_HOME lives on ephemeral tmpfs (/home/agent/.config) so tasks cannot persist
+#   arbitrary shell/CLI config inside a login volume.
 RUN groupadd --gid "${AGENT_GID}" agent \
   && useradd --uid "${AGENT_UID}" --gid "${AGENT_GID}" --create-home --home-dir /home/agent --shell /bin/bash agent \
   && mkdir -p /workspace \
     /home/agent/.agent-logins/claude \
     /home/agent/.agent-logins/codex \
-    /home/agent/.agent-logins/config \
+    /home/agent/.config \
     /home/agent/.cache \
   && ln -s /home/agent/.agent-logins/claude /home/agent/.claude \
   && ln -s /home/agent/.agent-logins/codex /home/agent/.codex \
-  && chown -R "${AGENT_UID}:${AGENT_GID}" /workspace /home/agent
+  && chown -R "${AGENT_UID}:${AGENT_GID}" /workspace /home/agent \
+  && chmod 0700 \
+    /home/agent/.agent-logins/claude \
+    /home/agent/.agent-logins/codex \
+    /home/agent/.config \
+    /home/agent/.cache
 
 ENV HOME=/home/agent \
     CLAUDE_CONFIG_DIR=/home/agent/.agent-logins/claude \
     CODEX_HOME=/home/agent/.agent-logins/codex \
-    XDG_CONFIG_HOME=/home/agent/.agent-logins/config \
+    XDG_CONFIG_HOME=/home/agent/.config \
     XDG_CACHE_HOME=/home/agent/.cache \
     npm_config_cache=/home/agent/.cache/npm
 
