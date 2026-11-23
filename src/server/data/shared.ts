@@ -1,7 +1,12 @@
 import { z } from "zod";
 
 export class DataError extends Error {
-  readonly code: "NOT_FOUND" | "CONFLICT" | "VALIDATION_ERROR";
+  readonly code:
+    | "NOT_FOUND"
+    | "CONFLICT"
+    | "VALIDATION_ERROR"
+    | "BUSY"
+    | "UNAVAILABLE";
   readonly expose: boolean;
 
   constructor(
@@ -75,8 +80,10 @@ export function makePage<T extends { id: number }>(
   const items = rows.slice(0, limit);
   const last = items.at(-1);
   const nextCursor =
-    last && rows.length > limit
-      ? Buffer.from(JSON.stringify([scope, last.id])).toString("base64url")
-      : null;
+    last && rows.length > limit ? encodeCursor(scope, last.id) : null;
   return { items, nextCursor };
+}
+
+export function encodeCursor(scope: string, position: number) {
+  return Buffer.from(JSON.stringify([scope, position])).toString("base64url");
 }

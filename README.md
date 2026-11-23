@@ -43,8 +43,9 @@ The credential file is a JSON array. Generate a distinct high-entropy token
 for each role, for example with `openssl rand -hex 32`. Each entry supplies
 either `token` or its 64-character SHA-256 hex digest as `tokenSha256`.
 Client configuration always uses the original token. The `owner` role must
-include all ten scopes. `notes:sync` is reserved for the `owner` credential.
-For other roles, grant the scopes their work needs.
+include all ten stage 1a scopes. It also receives `runs:read` and
+`runs:write`. `notes:sync` is reserved for the `owner` credential. For other
+roles, grant the scopes their work needs.
 The server uses `gitAuthor` for note commits and rereads the file on restart.
 
 ```json
@@ -164,6 +165,68 @@ timestamp. The snapshot digest uses only the paths and bytes of imported
 files. An interrupted run can resume against the same notes checkout and
 database using `vault-import-manifest.json` in `SB_IMPORT_STATE_DIR`, which
 defaults to `SB_DATA_DIR`.
+
+## One agent run
+
+Use the local launcher with a synthetic vault while the production sandbox
+connection is pending. Set `SB_RUNNER_PROFILES_FILE` to an external JSON
+file keyed by role ID. Set `SB_MCP_URL` to the server's `/mcp` endpoint as
+seen by the agent. Include its hostname in `SB_ALLOWED_HOSTS` when needed.
+For local development, `http://127.0.0.1:8787/mcp` works with the defaults.
+
+```json
+{
+  "research": {
+    "agentCommand": "claude-agent-acp",
+    "agentRef": "claude-agent-acp@0.109.1",
+    "args": [],
+    "cwd": "/absolute/path/to/workspace",
+    "tokenFile": "/absolute/path/to/research.token",
+    "permission": "reject"
+  }
+}
+```
+
+Pin the ACP executable separately and record that pin in `agentRef`. Each
+`tokenFile` contains the bearer token for the matching server credential.
+Keep the credentials and profiles outside the repository. The runner passes
+the role token to ACP as an HTTP MCP header and uses the agent's CLI login
+for model access. An optional `model` selects a model advertised through ACP
+session configuration. Restart the server to reload profiles and tokens.
+
+The default `reject` mode selects a one-time rejection when offered. Use
+`allow` inside an enforced sandbox to select one-time approval when offered.
+ACP client-side terminal and filesystem access are disabled. The agent's own
+native sandbox and the container enforce what the agent can access directly.
+
+- Call `delegate` with `taskId`, `role` and a caller-generated `startKey`.
+  Use the same key to retry that request. A second run returns `BUSY` while
+  the slot is occupied. The tool requires `runs:write`.
+- Use `run_get` with a `runId` or `taskId`, or with no filter for the latest run.
+  Use `run_events` with `runId` and its returned cursor to follow events by
+  sequence. Both tools require `runs:read`, which grants access to run history
+  across roles. Message text is bounded and credential-redacted. Tool events
+  contain the ACP tool kind and state.
+- `/status` shows agent activity and the latest actionable run failure.
+  Startup has a 15-second limit and a prompt turn has a 30-minute limit.
+  Shutdown cancels an active turn and waits for the child to exit. On restart,
+  one server instance reconciles stale run records as `interrupted`. For
+  local runs, stop any surviving child before restarting after a forced exit.
+
+### Sandbox deployment options
+
+- **Local process in the server container.** Smallest launcher, with shared
+  process lifecycle. The agent would share the server's filesystem namespace.
+  Use only with synthetic data under the current isolation rules.
+- **`docker exec` into the agents container.** Reuses the container from
+  PR #7, with Docker API access on the launching side and a separate mechanism
+  to confirm that the process inside the container exited.
+- **Worker supervisor over a private Unix socket.** Keeps the agent and its
+  resources in the separate container. Requires a small worker protocol,
+  socket permissions, and restart reconciliation on both sides. This is the
+  deployment path and requires owner review before wiring it in.
+
+The CLI stack will add `sb task run` and `sb task log` against these MCP tools.
 
 ## Deploy
 

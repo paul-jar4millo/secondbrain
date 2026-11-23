@@ -40,8 +40,9 @@ function migrationsThrough(count: number) {
 test.each([
   ["0000", 1],
   ["0001", 2],
+  ["0002", 3],
 ])(
-  "upgrades a populated %s database and supports finance ledger writes",
+  "upgrades a populated %s database and supports finance and run records",
   (fromTag, migrationCount) => {
     const filename = join(directory, `old-${fromTag}.sqlite`);
     const old = openDatabase(filename, {
@@ -62,7 +63,10 @@ test.each([
           .prepare("SELECT count(*) FROM __drizzle_migrations")
           .pluck()
           .get(),
-      ).toBe(3);
+      ).toBe(4);
+      expect(db.$client.pragma("foreign_key_list(agent_runs)")).toContainEqual(
+        expect.objectContaining({ table: "tasks", from: "task_id", to: "id" }),
+      );
       expect(db.$client.pragma("foreign_keys", { simple: true })).toBe(1);
       expect(getProject(db, { id: 1 })).toMatchObject({ title: "Parent" });
       expect(getTask(db, { id: 1 })).toMatchObject({

@@ -19,6 +19,8 @@ export interface ServerConfig {
   credentialsFile?: string;
   allowedHosts?: string[];
   mcpAllowedOrigins?: string[];
+  mcpUrl?: string;
+  runnerProfilesFile?: string;
   notesDir?: string;
   notesRemote?: string;
   notesBranch?: string;
@@ -157,6 +159,12 @@ const envSchema = z.object({
   SB_CREDENTIALS_FILE: optionalTrimmedString,
   SB_ALLOWED_HOSTS: allowedHostsSchema,
   SB_MCP_ALLOWED_ORIGINS: allowedOriginsSchema,
+  SB_MCP_URL: httpUrlSchema.refine((value) => {
+    if (value === undefined || !URL.canParse(value)) return true;
+    const url = new URL(value);
+    return url.pathname === "/mcp" && !url.search && !url.hash;
+  }, "must point to /mcp without query parameters or a fragment"),
+  SB_RUNNER_PROFILES_FILE: optionalTrimmedString,
   SB_NOTES_DIR: optionalTrimmedString,
   SB_NOTES_REMOTE: optionalTrimmedString,
   SB_NOTES_BRANCH: optionalTrimmedString,
@@ -191,6 +199,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     ...(parsed.SB_ALLOWED_HOSTS && { allowedHosts: parsed.SB_ALLOWED_HOSTS }),
     ...(parsed.SB_MCP_ALLOWED_ORIGINS && {
       mcpAllowedOrigins: parsed.SB_MCP_ALLOWED_ORIGINS,
+    }),
+    ...(parsed.SB_MCP_URL && { mcpUrl: parsed.SB_MCP_URL }),
+    ...(parsed.SB_RUNNER_PROFILES_FILE && {
+      runnerProfilesFile: parsed.SB_RUNNER_PROFILES_FILE,
     }),
     ...(parsed.SB_NOTES_DIR && { notesDir: parsed.SB_NOTES_DIR }),
     ...(parsed.SB_NOTES_REMOTE && { notesRemote: parsed.SB_NOTES_REMOTE }),

@@ -2,6 +2,8 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { FastifyBaseLogger } from "fastify";
 import pino from "pino";
+import { AgentRunner } from "../runner/index.js";
+import { loadRunnerProfiles } from "../runner/profiles.js";
 import { createAlertersFromConfig } from "./alerts.js";
 import { buildApp } from "./app.js";
 import { loadCredentials } from "./auth/credentials.js";
@@ -110,6 +112,13 @@ export async function buildServer(
     throw new ConfigError("SB_CREDENTIALS_FILE is required");
   if (!config.notesDir) throw new ConfigError("SB_NOTES_DIR is required");
   const credentials = await loadCredentials(config.credentialsFile);
+  const profiles = await loadRunnerProfiles(
+    config.runnerProfilesFile,
+    credentials,
+  );
+  if (profiles.size > 0 && !config.mcpUrl) {
+    throw new ConfigError("SB_MCP_URL is required for configured runner roles");
+  }
   const alerters = options.status?.alerters ?? createAlertersFromConfig(config);
   const registry = new StatusRegistry({ ...options.status, alerters, logger });
   await registry.report(
@@ -147,12 +156,13 @@ export async function buildServer(
   const db = openDatabase(join(config.dataDir, "secondbrain.sqlite"));
   try {
     await registry.report("sqlite", { state: "ok" });
+    const runner = new AgentRunner(db, registry, profiles, config.mcpUrl);
     const app = buildApp({
       config,
       registry,
       credentials,
       logger,
-      mcp: { db, notes },
+      mcp: { db, notes, runner },
     });
     app.addHook("onReady", async () => {
       notes.startPeriodicSync(config.notesSyncIntervalMs ?? 60_000);
@@ -160,6 +170,7 @@ export async function buildServer(
     });
     app.addHook("onClose", async () => {
       try {
+        await runner.stop();
         await drainStores(
           notes,
           registry,
