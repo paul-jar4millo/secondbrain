@@ -1,0 +1,538 @@
+import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
+import { chmod, copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Readable } from "node:stream";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { main } from "../../src/cli/main.js";
+import { scopes } from "../../src/server/auth/credentials.js";
+import { loadConfig } from "../../src/server/config.js";
+import { createServerRuntime } from "../../src/server/runtime.js";
+
+let root: string;
+let notes: string;
+let runtime: Awaited<ReturnType<typeof createServerRuntime>>;
+let env: NodeJS.ProcessEnv;
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  }).trimEnd();
+}
+
+beforeAll(async () => {
+  root = await mkdtemp(join(tmpdir(), "sb-cli-"));
+  notes = join(root, "notes");
+  git(root, "init", "--bare", "-b", "main", "remote.git");
+  git(root, "clone", "remote.git", notes);
+  await writeFile(join(notes, "fixture.md"), "Fixture excerpt\n");
+  git(notes, "add", "fixture.md");
+  git(
+    notes,
+    "-c",
+    "user.name=Fixture",
+    "-c",
+    "user.email=fixture@example.invalid",
+    "commit",
+    "--no-gpg-sign",
+    "-m",
+    "Add fixture",
+  );
+  git(notes, "push", "origin", "main");
+
+  const ownerToken = randomBytes(32).toString("base64url");
+  const readerToken = randomBytes(32).toString("base64url");
+  const gitAuthor = { name: "CLI Fixture", email: "cli@example.invalid" };
+  const credentialsFile = join(root, "credentials.json");
+  const tokenFile = join(root, "owner.token");
+  await writeFile(
+    credentialsFile,
+    JSON.stringify([
+      { roleId: "owner", token: ownerToken, scopes, gitAuthor },
+      {
+        roleId: "reader",
+        token: readerToken,
+        scopes: ["notes:read"],
+        gitAuthor,
+      },
+    ]),
+  );
+  await writeFile(tokenFile, `${ownerToken}\r\n`, { mode: 0o600 });
+  await writeFile(join(root, "reader.token"), readerToken, { mode: 0o600 });
+  runtime = await createServerRuntime({
+    config: loadConfig({
+      SB_MCP_CREDENTIALS_FILE: credentialsFile,
+      SB_DATA_DIR: join(root, "data"),
+      SB_NOTES_DIR: notes,
+      SB_NOTES_REMOTE: "origin",
+      SB_LOG_LEVEL: "silent",
+    }),
+  });
+  const address = await runtime.app.listen({ host: "127.0.0.1", port: 0 });
+  env = { SB_MCP_URL: `${address}/mcp`, SB_MCP_TOKEN_FILE: tokenFile };
+}, 20_000);
+
+afterAll(async () => {
+  await runtime?.close();
+  if (root)
+    await rm(root, {
+      recursive: true,
+      force: true,
+      maxRetries: 8,
+      retryDelay: 250,
+    });
+});
+
+async function run(
+  argv: string[],
+  {
+    input = "",
+    config = env,
+  }: { input?: string; config?: NodeJS.ProcessEnv } = {},
+) {
+  let stdout = "";
+  let stderr = "";
+  const code = await main(argv, {
+    env: config,
+    stdin: Readable.from([input]),
+    stdout: {
+      write: (chunk) => {
+        stdout += chunk;
+      },
+    },
+    stderr: {
+      write: (chunk) => {
+        stderr += chunk;
+      },
+    },
+  });
+  return { code, stdout, stderr };
+}
+
+async function json(argv: string[], input?: string) {
+  const result = await run(["--json", ...argv], { input });
+  expect(result).toMatchObject({ code: 0, stderr: "" });
+  return JSON.parse(result.stdout);
+}
+
+it("prints status and owner sync results from the live server", async () => {
+  expect(await json(["status"])).toMatchObject({
+    overall: "ok",
+    components: { sqlite: { state: "ok" } },
+  });
+  expect((await run(["status"])).stdout).toMatch(/sqlite\s+ok/);
+  expect((await run(["status", "--json"])).stdout).toMatch(/^\{"overall":/);
+  expect(await json(["notes", "sync", "resume"])).toMatchObject({
+    overall: "ok",
+    components: { sqlite: { state: "ok" } },
+  });
+  expect((await run(["notes", "sync", "resume"])).stdout).toMatch(
+    /sqlite\s+ok/,
+  );
+});
+
+it("lists, reads, searches and writes notes using content hashes", async () => {
+  const path = "cli note.md";
+  const markdown = "First line\r\nSecond line\n";
+  const created = await json(["notes", "write", path], markdown);
+  expect(created).toMatchObject({
+    path,
+    hash: expect.stringMatching(/^[a-f0-9]{64}$/),
+  });
+  expect(git(notes, "log", "-1", "--format=%an")).toBe("CLI Fixture");
+  const page = await json(["notes", "list", "--limit", "1"]);
+  expect(page).toMatchObject({
+    items: [{ path }],
+    nextCursor: expect.any(String),
+  });
+  expect(await json(["notes", "list", "--cursor", page.nextCursor])).toEqual({
+    items: [{ path: "fixture.md" }],
+    nextCursor: null,
+  });
+  expect((await run(["notes", "list", "--prefix", "cli"])).stdout).toContain(
+    path,
+  );
+  expect(await json(["notes", "read", path])).toEqual({
+    path,
+    markdown,
+    hash: created.hash,
+  });
+  expect((await run(["notes", "read", path])).stdout).toContain(
+    "First line\nSecond line",
+  );
+  expect(await json(["notes", "search", "Fixture"])).toMatchObject({
+    items: [
+      { path: "fixture.md", excerpt: expect.stringContaining("Fixture") },
+    ],
+  });
+
+  expect(
+    await run(["notes", "write", path], { input: "Duplicate" }),
+  ).toMatchObject({
+    code: 1,
+    stderr: expect.stringContaining("CONFLICT"),
+    stdout: "",
+  });
+  const source = join(root, "source.md");
+  await writeFile(source, "From file\n");
+  const updated = await json([
+    "notes",
+    "write",
+    path,
+    "--hash",
+    created.hash,
+    "--file",
+    source,
+  ]);
+  expect(updated.hash).not.toBe(created.hash);
+  expect((await json(["notes", "read", path])).markdown).toBe("From file\n");
+  expect(
+    await run(["notes", "write", path, "--hash", created.hash]),
+  ).toMatchObject({
+    code: 1,
+    stderr: expect.stringContaining("CONFLICT"),
+  });
+  expect(
+    await json(["notes", "write", path, "--hash", updated.hash], "From file\n"),
+  ).toEqual({
+    path,
+    hash: updated.hash,
+    commitOid: null,
+  });
+});
+
+it("lists, gets, creates and updates projects and tasks", async () => {
+  const project = await json([
+    "project",
+    "create",
+    "--title",
+    "Example project",
+    "--body",
+    "Project details",
+  ]);
+  const projectId = String(project.id);
+  expect(project).toMatchObject({
+    title: "Example project",
+    bodyMd: "Project details",
+    revision: 1,
+  });
+  expect(await json(["project", "get", projectId])).toEqual(project);
+  expect((await run(["project", "list", "--status", "active"])).stdout).toMatch(
+    /ID\s+Title\s+Status[\s\S]+Example project\s+active/,
+  );
+  expect(
+    await json([
+      "project",
+      "update",
+      projectId,
+      "--revision",
+      "1",
+      "--status",
+      "archived",
+    ]),
+  ).toMatchObject({
+    id: project.id,
+    status: "archived",
+    revision: 2,
+  });
+  expect(
+    await run([
+      "project",
+      "update",
+      projectId,
+      "--revision",
+      "1",
+      "--title",
+      "Stale",
+    ]),
+  ).toMatchObject({
+    code: 1,
+    stderr: expect.stringContaining("different revision"),
+  });
+  expect(await json(["project", "list", "--status", "archived"])).toMatchObject(
+    {
+      items: [{ id: project.id }],
+    },
+  );
+
+  const task = await json([
+    "task",
+    "create",
+    "--title",
+    "Example task",
+    "--body",
+    "Task details",
+    "--project-id",
+    projectId,
+    "--priority",
+    "--due-on",
+    "2027-01-15",
+    "--planned-on",
+    "2027-01-10",
+  ]);
+  const taskId = String(task.id);
+  expect(task).toMatchObject({
+    projectId: project.id,
+    priority: true,
+    status: "pending",
+    revision: 1,
+    bodyMd: "Task details",
+    dueOn: "2027-01-15",
+    plannedOn: "2027-01-10",
+  });
+  expect(await json(["task", "get", taskId])).toEqual(task);
+  expect(
+    await json([
+      "task",
+      "list",
+      "--project-id",
+      projectId,
+      "--due-before",
+      "2027-01-16",
+      "--status",
+      "pending",
+    ]),
+  ).toMatchObject({
+    items: [{ id: task.id }],
+  });
+  expect((await run(["task", "list"])).stdout).toContain("Example task");
+  expect(
+    await json([
+      "task",
+      "update",
+      taskId,
+      "--revision",
+      "1",
+      "--status",
+      "done",
+      "--no-priority",
+      "--project-id",
+      "null",
+      "--due-on",
+      "null",
+      "--planned-on",
+      "null",
+    ]),
+  ).toMatchObject({
+    id: task.id,
+    projectId: null,
+    priority: false,
+    status: "done",
+    revision: 2,
+    dueOn: null,
+    plannedOn: null,
+  });
+});
+
+it("prints help and rejects invalid usage before connecting", async () => {
+  for (const args of [
+    ["--help"],
+    ["notes", "--help"],
+    ["notes", "write", "--help"],
+  ]) {
+    expect(await run(args, { config: {} })).toMatchObject({
+      code: 0,
+      stdout: expect.stringContaining("sb notes write"),
+      stderr: "",
+    });
+  }
+  for (const args of [
+    [],
+    ["task", "run", "1"],
+    ["notes", "delete", "fixture.md"],
+    ["notes", "write", "fixture.md", "--file"],
+    ["notes", "write", "fixture.md", "--file", ""],
+    ["notes", "write", "fixture.md", "--file", "   "],
+    ["notes", "write", "fixture.md", "--revision", "null"],
+    ["notes", "list", "--limit", "101"],
+    ["project", "create", "--title", ""],
+    ["task", "get", "1.0"],
+    ["task", "get", "1", "2"],
+    ["task", "update", "1", "--revision", "1"],
+    ["task", "create", "--title", "Task", "--due-on", "2027-02-30"],
+    ["status", "--file", "unused"],
+    ["status", "--no-help", "--help"],
+    ["notes", "list", "--no-json"],
+    ["status", "--no-priority"],
+    ["status", "extra", "--help"],
+    ["status", "--file", "unused", "--help"],
+    ["notes", "--file", "unused", "--help"],
+  ]) {
+    expect(await run(args, { config: {} }), args.join(" ")).toMatchObject({
+      code: 2,
+      stderr: expect.stringContaining("--help"),
+      stdout: "",
+    });
+  }
+  expect(
+    await run(
+      ["notes", "write", "fixture.md", "--file", join(root, "absent.md")],
+      { config: {} },
+    ),
+  ).toMatchObject({
+    code: 2,
+    stderr: expect.stringContaining("--file"),
+  });
+});
+
+it("identifies invalid operands and flags by their CLI names", async () => {
+  const cases: [string[], string][] = [
+    [["notes", "write", "fixture.md", "--hash", "invalid"], "--hash"],
+    [["project", "update", "1", "--title", "Updated"], "--revision"],
+    [["task", "list", "--project-id", "invalid"], "--project-id"],
+    [["task", "create", "--title", "Task", "--due-on", "invalid"], "--due-on"],
+    [["task", "get", "invalid"], "<id>"],
+  ];
+  for (const [args, label] of cases) {
+    const result = await run(args, { config: {} });
+    expect(result).toMatchObject({
+      code: 2,
+      stderr: expect.stringContaining(label),
+    });
+    expect(result.stderr).not.toMatch(
+      /expectedHash|expectedRevision|projectId|dueOn/,
+    );
+  }
+});
+
+it("preserves Markdown tabs and escapes other control characters in terminal output", async () => {
+  const markdown = "First\r\n\tSecond\u001b\u202e\rThird\n";
+  const path = "terminal-output.md";
+  await json(["notes", "write", path, "--hash", "null"], markdown);
+  expect((await run(["notes", "read", path])).stdout).toContain(
+    "First\n\tSecond\\u001b\\u202e\\u000dThird\n",
+  );
+  expect((await json(["notes", "read", path])).markdown).toBe(markdown);
+
+  const project = await json([
+    "project",
+    "create",
+    "--title",
+    "Formatting",
+    "--body",
+    markdown,
+  ]);
+  expect((await run(["project", "get", String(project.id)])).stdout).toContain(
+    "First\\n\\u0009Second\\u001b\\u202e\\u000dThird\\n",
+  );
+});
+
+it("reports configuration, connection and auth errors without printing credentials", async () => {
+  const invalidToken = randomBytes(32).toString("base64url");
+  const invalidFile = join(root, "invalid.token");
+  await writeFile(invalidFile, invalidToken, { mode: 0o600 });
+  const listener = createServer().listen(0, "127.0.0.1");
+  await once(listener, "listening");
+  const address = listener.address();
+  const closed = once(listener, "close");
+  listener.close();
+  await closed;
+  if (!address || typeof address === "string") {
+    throw new Error("Expected an ephemeral TCP listener");
+  }
+  const failingConfigs: [NodeJS.ProcessEnv, string][] = [
+    [{}, "SB_MCP_URL"],
+    [{ ...env, SB_MCP_URL: "file:///mcp" }, "SB_MCP_URL"],
+    [
+      { ...env, SB_MCP_TOKEN_FILE: join(root, "absent.token") },
+      "SB_MCP_TOKEN_FILE",
+    ],
+    [{ ...env, SB_MCP_URL: `http://127.0.0.1:${address.port}/mcp` }, "connect"],
+    [{ ...env, SB_MCP_TOKEN_FILE: invalidFile }, "401"],
+    [{ ...env, SB_MCP_TOKEN_FILE: join(root, "reader.token") }, "FORBIDDEN"],
+  ];
+  for (const [config, message] of failingConfigs) {
+    const result = await run(["status", "--json"], { config });
+    expect(result).toMatchObject({
+      code: 3,
+      stdout: "",
+      stderr: expect.stringContaining(message),
+    });
+    expect(result.stderr).not.toContain(invalidToken);
+  }
+  expect(
+    await run(["notes", "sync", "resume"], {
+      config: { ...env, SB_MCP_TOKEN_FILE: join(root, "reader.token") },
+    }),
+  ).toMatchObject({ code: 3, stderr: expect.stringContaining("FORBIDDEN") });
+});
+
+it("rejects malformed, short, oversized and non-regular token files locally", async () => {
+  const tokenFile = join(root, "malformed.token");
+  const config = { ...env, SB_MCP_TOKEN_FILE: tokenFile };
+  for (const contents of [
+    "malformed token with spaces".repeat(2),
+    "short",
+    "x".repeat(513),
+    "x".repeat(515),
+  ]) {
+    await writeFile(tokenFile, contents, { mode: 0o600 });
+    const result = await run(["status"], { config });
+    expect(result).toMatchObject({
+      code: 3,
+      stdout: "",
+      stderr: expect.stringContaining("SB_MCP_TOKEN_FILE"),
+    });
+    expect(result.stderr).not.toContain(contents);
+    expect(result.stderr).not.toContain("HTTP 401");
+  }
+  expect(
+    await run(["status"], { config: { ...env, SB_MCP_TOKEN_FILE: root } }),
+  ).toMatchObject({
+    code: 3,
+    stderr: expect.stringContaining("regular file"),
+  });
+});
+
+it("trims the configured token file path", async () => {
+  expect(
+    await run(["status"], {
+      config: { ...env, SB_MCP_TOKEN_FILE: ` ${env.SB_MCP_TOKEN_FILE}\t` },
+    }),
+  ).toMatchObject({
+    code: 0,
+    stderr: "",
+  });
+});
+
+it.skipIf(process.platform === "win32")(
+  "warns when a token file is readable by other users",
+  async () => {
+    const source = env.SB_MCP_TOKEN_FILE ?? "";
+    const tokenFile = join(root, "group-readable.token");
+    await copyFile(source, tokenFile);
+    await chmod(tokenFile, 0o640);
+    expect(
+      await run(["status"], {
+        config: { ...env, SB_MCP_TOKEN_FILE: tokenFile },
+      }),
+    ).toMatchObject({
+      code: 0,
+      stderr: expect.stringContaining("group or other users"),
+    });
+  },
+);
+
+it("keeps the command result when closing the client fails", async () => {
+  const close = Client.prototype.close;
+  const closeSpy = vi
+    .spyOn(Client.prototype, "close")
+    .mockImplementation(async function (this: Client) {
+      await close.call(this);
+      throw new Error("Cleanup failed");
+    });
+  try {
+    expect(await run(["notes", "read", "does-not-exist.md"])).toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining("Note was not found"),
+    });
+  } finally {
+    closeSpy.mockRestore();
+  }
+});

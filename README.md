@@ -58,3 +58,27 @@ requires `status:read`. `GET /healthz` is available without a token.
 For tailnet access, add the intended hostname or IP to `SB_ALLOWED_HOSTS`.
 For browser clients, set `SB_MCP_ALLOWED_ORIGINS` to the exact allowed
 HTTP(S) origins. Both settings accept comma-separated lists.
+
+## sb CLI
+
+Set `SB_MCP_URL` to the full endpoint URL, such as
+`http://127.0.0.1:8787/mcp`. Set `SB_MCP_TOKEN_FILE` to a file outside the
+repository containing the original token. On POSIX, restrict access with
+`chmod 600`. After `pnpm build`, run
+`node dist/cli/main.js --help` or use the package's `sb` executable.
+
+```sh
+sb status
+sb --json notes read "daily/today.md"
+sb notes write "daily/today.md" --hash "<hash>" --file ./today.md
+sb notes sync resume
+sb project create --title "Home inventory"
+sb task list --status pending
+```
+
+`--json` writes the tool result to stdout. Errors go to stderr. Exit codes
+are `0` for success, `1` for a tool error, `2` for invalid usage, and `3` for
+connection or authorization errors. Note writes read stdin by default. To
+create a note, omit `--hash` or use `--hash null`. For project and task
+updates, pass the current `revision` to `--revision`. Use the owner token
+for `sb notes sync resume`, which prints the service status after the retry.
