@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 export class DataError extends Error {
-  readonly code: "NOT_FOUND" | "CONFLICT" | "VALIDATION_ERROR";
+  readonly code: "NOT_FOUND" | "CONFLICT" | "VALIDATION_ERROR" | "UNAVAILABLE";
 
   constructor(code: DataError["code"], message: string) {
     super(message);

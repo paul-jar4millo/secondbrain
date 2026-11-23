@@ -30,6 +30,9 @@ export interface NotesConfig {
 
 export interface ServerConfig {
   host: string;
+  credentialsFile?: string;
+  allowedHosts?: string[];
+  mcpAllowedOrigins?: string[];
   port: number;
   dataDir: string;
   ntfyUrl?: string;
@@ -120,8 +123,62 @@ const gitIdentitySchema = z.strictObject({
   email: z.string().trim().min(1, "must be a non-empty string"),
 });
 
+const allowedOriginsSchema = z.preprocess(
+  emptyToUndefined,
+  z
+    .string()
+    .transform((value) => value.split(",").map((origin) => origin.trim()))
+    .pipe(
+      z.array(
+        z
+          .string()
+          .refine(
+            (origin) =>
+              /^https?:\/\//.test(origin) &&
+              URL.canParse(origin) &&
+              new URL(origin).origin === origin,
+            "must be an HTTP(S) origin without a path",
+          ),
+      ),
+    )
+    .optional(),
+);
+
+/** Extracts the hostname from a DNS name, IPv4 or bracketed IPv6 authority. */
+export function hostName(authority: string): string | undefined {
+  const name = /^([a-z0-9.-]+|\[[a-f0-9:.]+\])(?::[0-9]{1,5})?$/i.exec(
+    authority,
+  )?.[1];
+  return name && URL.canParse(`http://${authority}`)
+    ? name.toLowerCase()
+    : undefined;
+}
+
+const allowedHostsSchema = z.preprocess(
+  emptyToUndefined,
+  z
+    .string()
+    .transform((value) =>
+      value.split(",").map((entry) => entry.trim().toLowerCase()),
+    )
+    .pipe(
+      z.array(
+        z
+          .string()
+          .refine(
+            (entry) => hostName(entry) !== undefined,
+            "must be a hostname or IP address with an optional port",
+          ),
+      ),
+    )
+    .optional(),
+);
+
 const envSchema = z.object({
   SB_HOST: optionalTrimmedString,
+  SB_MCP_CREDENTIALS_FILE: optionalTrimmedString,
+  SB_ALLOWED_HOSTS: allowedHostsSchema,
+  SB_MCP_ALLOWED_ORIGINS: allowedOriginsSchema,
   SB_PORT: portSchema,
   SB_DATA_DIR: optionalTrimmedString,
   SB_NTFY_URL: httpUrlSchema,
@@ -233,6 +290,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
 
   const result = envSchema.safeParse({
     SB_HOST: env.SB_HOST,
+    SB_MCP_CREDENTIALS_FILE: env.SB_MCP_CREDENTIALS_FILE,
+    SB_ALLOWED_HOSTS: env.SB_ALLOWED_HOSTS,
+    SB_MCP_ALLOWED_ORIGINS: env.SB_MCP_ALLOWED_ORIGINS,
     SB_PORT: env.SB_PORT,
     SB_DATA_DIR: dataDir.value,
     SB_NTFY_URL: ntfyUrl.value,
@@ -263,6 +323,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     port: parsed.SB_PORT ?? 8787,
     dataDir: parsed.SB_DATA_DIR ?? "./data",
     logLevel: parsed.SB_LOG_LEVEL ?? "info",
+    ...(parsed.SB_MCP_CREDENTIALS_FILE && {
+      credentialsFile: parsed.SB_MCP_CREDENTIALS_FILE,
+    }),
+    ...(parsed.SB_ALLOWED_HOSTS && { allowedHosts: parsed.SB_ALLOWED_HOSTS }),
+    ...(parsed.SB_MCP_ALLOWED_ORIGINS && {
+      mcpAllowedOrigins: parsed.SB_MCP_ALLOWED_ORIGINS,
+    }),
   };
 
   if (parsed.SB_NTFY_URL !== undefined) {

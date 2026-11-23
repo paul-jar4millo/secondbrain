@@ -1,0 +1,157 @@
+import { createHash, timingSafeEqual } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { z } from "zod";
+import { ConfigError } from "../config.js";
+import type { GitIdentity } from "../notes/index.js";
+
+export const scopes = [
+  "notes:read",
+  "notes:write",
+  "tasks:read",
+  "tasks:write",
+  "projects:read",
+  "projects:write",
+  "status:read",
+  "notes:sync",
+] as const;
+
+export type Scope = (typeof scopes)[number];
+export interface Credential {
+  readonly roleId: string;
+  readonly scopes: ReadonlySet<Scope>;
+  readonly gitAuthor: Readonly<GitIdentity>;
+}
+
+const bearerToken = /^[A-Za-z0-9._~+/-]+=*$/;
+const identity = z.strictObject({
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    .regex(/^[^\p{Cc}<>]+$/u),
+  email: z.email().max(254),
+});
+const roster = z
+  .array(
+    z
+      .strictObject({
+        roleId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/),
+        scopes: z.array(z.enum(scopes)),
+        gitAuthor: identity,
+        token: z
+          .string()
+          .min(32, "must have at least 32 characters")
+          .max(512)
+          .regex(bearerToken, "must use Bearer token characters")
+          .optional(),
+        tokenSha256: z
+          .string()
+          .regex(/^[0-9a-f]{64}$/i, "must be 64 hex characters")
+          .optional(),
+      })
+      .refine(
+        ({ token, tokenSha256 }) =>
+          (token === undefined) !== (tokenSha256 === undefined),
+        {
+          message: "provide exactly one of token or tokenSha256",
+        },
+      ),
+  )
+  .min(1, "must include at least one credential");
+
+function digest(token: string): Buffer {
+  return createHash("sha256").update(token).digest();
+}
+
+export function parseCredentials(input: unknown) {
+  const parsed = roster.safeParse(input);
+  if (!parsed.success) {
+    const details = parsed.error.issues.map((issue) => {
+      const field = issue.path.join(".");
+      // Unknown field names in a secret file may contain secrets.
+      const message =
+        issue.code === "unrecognized_keys"
+          ? "unexpected fields"
+          : issue.message;
+      return field ? `${field}: ${message}` : message;
+    });
+    throw new ConfigError(
+      `Invalid SB_MCP_CREDENTIALS_FILE: ${details.join("; ")}`,
+    );
+  }
+  const roleIds = new Set<string>();
+  const digests = new Set<string>();
+  const entries: { credential: Credential; hash: Buffer }[] = [];
+  for (const {
+    roleId,
+    scopes: allowed,
+    gitAuthor,
+    token,
+    tokenSha256,
+  } of parsed.data) {
+    const hash =
+      token === undefined
+        ? Buffer.from(tokenSha256 ?? "", "hex")
+        : digest(token);
+    const key = hash.toString("hex");
+    if (digests.has(key)) {
+      throw new ConfigError(
+        "Invalid SB_MCP_CREDENTIALS_FILE: duplicate bearer token",
+      );
+    }
+    if (roleIds.has(roleId)) {
+      throw new ConfigError(
+        "Invalid SB_MCP_CREDENTIALS_FILE: duplicate role ID",
+      );
+    }
+    const allowedScopes = new Set(allowed);
+    if (roleId !== "owner" && allowedScopes.has("notes:sync")) {
+      throw new ConfigError(
+        "Invalid SB_MCP_CREDENTIALS_FILE: notes:sync is reserved for the owner credential",
+      );
+    }
+    if (roleId === "owner" && allowedScopes.size !== scopes.length) {
+      throw new ConfigError(
+        "Invalid SB_MCP_CREDENTIALS_FILE: owner credential requires all scopes",
+      );
+    }
+    digests.add(key);
+    roleIds.add(roleId);
+    entries.push({
+      credential: { roleId, scopes: allowedScopes, gitAuthor },
+      hash,
+    });
+  }
+
+  return {
+    authenticate(authorization: string | undefined): Credential | undefined {
+      const token = authorization?.match(/^Bearer ([^ ]{32,512})$/i)?.[1];
+      if (!token || !bearerToken.test(token)) return undefined;
+      const hash = digest(token);
+      let credential: Credential | undefined;
+      for (const entry of entries) {
+        if (timingSafeEqual(hash, entry.hash)) credential = entry.credential;
+      }
+      return credential;
+    },
+  };
+}
+
+export type Credentials = ReturnType<typeof parseCredentials>;
+
+export async function loadCredentials(filename: string): Promise<Credentials> {
+  let file: string;
+  try {
+    file = await readFile(filename, "utf8");
+  } catch {
+    throw new ConfigError("Could not read SB_MCP_CREDENTIALS_FILE");
+  }
+  let rows: unknown;
+  try {
+    rows = JSON.parse(file);
+  } catch {
+    throw new ConfigError("SB_MCP_CREDENTIALS_FILE must contain valid JSON");
+  }
+  return parseCredentials(rows);
+}

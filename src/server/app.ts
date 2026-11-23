@@ -1,4 +1,9 @@
-import Fastify, { type FastifyBaseLogger } from "fastify";
+import { ErrorCode } from "@modelcontextprotocol/sdk/types.js";
+import Fastify, {
+  type FastifyBaseLogger,
+  type FastifyReply,
+  type FastifyRequest,
+} from "fastify";
 import {
   serializerCompiler,
   validatorCompiler,
@@ -6,7 +11,10 @@ import {
 } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { VERSION } from "../index.js";
-import type { ServerConfig } from "./config.js";
+import { createTools, type ToolDependencies } from "../mcp/tools.js";
+import { handleMcp, jsonRpcError } from "../mcp/transport.js";
+import type { Credential, Credentials, Scope } from "./auth/credentials.js";
+import { hostName, type ServerConfig } from "./config.js";
 import { createLogger } from "./logger.js";
 import type { StatusRegistry } from "./status.js";
 
@@ -37,6 +45,8 @@ export const statusResponseSchema = z.object({
 export interface BuildAppOptions {
   config: ServerConfig;
   registry: StatusRegistry;
+  credentials?: Credentials;
+  mcp?: Pick<ToolDependencies, "db" | "notes">;
   logger?: FastifyBaseLogger;
   startedAt?: number;
   version?: string;
@@ -47,7 +57,7 @@ export interface BuildAppOptions {
 }
 
 export function buildApp(options: BuildAppOptions) {
-  const { config, registry } = options;
+  const { config, registry, credentials } = options;
   const startedAt = options.startedAt ?? Date.now();
   const version = options.version ?? VERSION;
   const loggerInstance = options.logger ?? createLogger(config.logLevel);
@@ -63,6 +73,59 @@ export function buildApp(options: BuildAppOptions) {
 
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
+  app.decorateRequest("credential", null);
+  const allowedOrigins = new Set(config.mcpAllowedOrigins);
+  const allowedHosts = new Set(
+    (config.allowedHosts ?? ["localhost", "127.0.0.1", "[::1]"]).map((entry) =>
+      entry.toLowerCase(),
+    ),
+  );
+
+  function authorize(scope?: Scope) {
+    return async (request: FastifyRequest, reply: FastifyReply) => {
+      const { authorization, host, origin } = request.headers;
+      reply.header("cache-control", "no-store");
+      const authority = host?.toLowerCase();
+      const hostname = authority && hostName(authority);
+      if (
+        !authority ||
+        !hostname ||
+        (!allowedHosts.has(hostname) && !allowedHosts.has(authority)) ||
+        (request.raw.headersDistinct?.host?.length ?? 0) > 1
+      ) {
+        return reply
+          .code(403)
+          .send({ code: "FORBIDDEN", message: "Untrusted Host" });
+      }
+      if (origin !== undefined && !allowedOrigins.has(origin)) {
+        return reply
+          .code(403)
+          .send({ code: "FORBIDDEN", message: "Untrusted Origin" });
+      }
+      const credential = credentials?.authenticate(authorization);
+      if (!credential) {
+        return reply.header("www-authenticate", "Bearer").code(401).send({
+          code: "UNAUTHORIZED",
+          message: "A valid Bearer credential is required",
+        });
+      }
+      if (scope && !credential.scopes.has(scope)) {
+        return reply.code(403).send({
+          code: "FORBIDDEN",
+          message: "The credential lacks the required scope",
+        });
+      }
+      request.setDecorator("credential", credential);
+    };
+  }
+
+  function getStatus() {
+    return {
+      ...registry.snapshot(),
+      version,
+      uptime: Math.max(0, (Date.now() - startedAt) / 1000),
+    };
+  }
 
   app.get(
     "/healthz",
@@ -79,23 +142,78 @@ export function buildApp(options: BuildAppOptions) {
   app.get(
     "/status",
     {
+      onRequest: authorize("status:read"),
       schema: {
         response: {
           200: statusResponseSchema,
         },
       },
     },
-    () => {
-      const snapshot = registry.snapshot();
-      const uptime = Math.max(0, (Date.now() - startedAt) / 1000);
-      return {
-        overall: snapshot.overall,
-        components: snapshot.components,
-        version,
-        uptime,
-      };
-    },
+    getStatus,
   );
+
+  if (options.mcp) {
+    const tools = createTools({ ...options.mcp, getStatus });
+    const onRequest = authorize();
+    app.post(
+      "/mcp",
+      {
+        onRequest: [
+          onRequest,
+          async (request, reply) => {
+            const mediaType = request.headers["content-type"]
+              ?.split(";", 1)[0]
+              ?.trim()
+              .toLowerCase();
+            if (mediaType !== "application/json") {
+              return reply
+                .code(415)
+                .send(
+                  jsonRpcError(
+                    ErrorCode.ParseError,
+                    "Content-Type must be application/json",
+                  ),
+                );
+            }
+          },
+        ],
+        errorHandler(error, _request, reply) {
+          if (
+            error.code === "FST_ERR_CTP_INVALID_JSON_BODY" ||
+            error.code === "FST_ERR_CTP_EMPTY_JSON_BODY"
+          ) {
+            return reply
+              .code(400)
+              .send(jsonRpcError(ErrorCode.ParseError, "Invalid JSON body"));
+          }
+          throw error;
+        },
+      },
+      async (request, reply) => {
+        const credential = request.getDecorator<Credential>("credential");
+        const response = await handleMcp(
+          request,
+          reply.raw,
+          credential,
+          tools,
+          version,
+        );
+        if (!response || reply.raw.destroyed) return reply.hijack();
+        reply.code(response.status);
+        response.headers.forEach((value, name) => {
+          reply.header(name, value);
+        });
+        return reply.send(response.body ? await response.text() : undefined);
+      },
+    );
+    app.route({
+      method: ["GET", "DELETE"],
+      url: "/mcp",
+      onRequest,
+      handler: (_request, reply) =>
+        reply.header("allow", "POST").code(405).send(),
+    });
+  }
 
   return app;
 }
