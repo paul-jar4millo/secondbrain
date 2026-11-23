@@ -77,7 +77,7 @@ function decodeNoteCursor(cursor: string | undefined, prefix: string) {
     if (!(error instanceof SyntaxError)) throw error;
   }
   throw new DataError(
-    "VALIDATION",
+    "VALIDATION_ERROR",
     "Cursor must match the requested list and filters",
   );
 }
@@ -218,7 +218,8 @@ export function createTools({ db, notes, getStatus }: ToolDependencies) {
           notes.resume();
           const { status, lastSuccessAt } = await notes.syncOnce();
           if (status === "conflict") throw new SyncPausedError();
-          if (status === "error") throw new Error("Notes sync failed");
+          if (status === "error" || status === "blocked")
+            throw new Error("Notes sync failed");
           return { status, lastSuccessAt };
         },
       ),

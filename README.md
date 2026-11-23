@@ -89,4 +89,7 @@ bearer_token_env_var = "SB_MCP_TOKEN"
 For note edits and deletions, pass the `hash` from `notes_read` as
 `expectedRevision`. Pass `null` to `notes_write` when creating a note. If a Git
 sync conflict pauses writes, reconcile the commits in the notes checkout and
-call `notes_sync_resume` with a credential that has `sync:admin`.
+call `notes_sync_resume` with a credential that has `sync:admin`. A checkout
+problem, such as uncommitted changes, another branch or an unfinished rebase,
+shows as a degraded `notes-sync` component with its `code` in `/status` and
+`status_get`. Fix it in the checkout; the next write or sync clears it.

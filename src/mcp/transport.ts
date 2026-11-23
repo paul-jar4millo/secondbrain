@@ -11,6 +11,7 @@ import type { FastifyRequest } from "fastify";
 import type { Credential } from "../server/auth/credentials.js";
 import { DataError } from "../server/data/shared.js";
 import {
+  CheckoutError,
   InvalidNotePathError,
   RevisionConflictError,
   SyncPausedError,
@@ -50,8 +51,8 @@ function toolError(code: ToolErrorCode, message: string) {
 function mapError(error: unknown) {
   if (error instanceof DataError) {
     return toolError(
-      error.code === "VALIDATION" ? "VALIDATION_ERROR" : error.code,
-      error.code === "VALIDATION"
+      error.code,
+      error.code === "VALIDATION_ERROR"
         ? "Invalid tool arguments or filters"
         : error.message,
     );
@@ -70,6 +71,10 @@ function mapError(error: unknown) {
   }
   if (error instanceof SyncPausedError) {
     return toolError("SYNC_PAUSED", error.message);
+  }
+  if (error instanceof CheckoutError) {
+    // Checkout messages are fixed and carry no paths or Git output.
+    return toolError("UNAVAILABLE", error.message);
   }
   if (isMissing(error)) {
     return toolError("NOT_FOUND", "Note was not found");

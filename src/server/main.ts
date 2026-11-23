@@ -17,7 +17,7 @@ async function main(): Promise<void> {
   const logger = pino({ level: config.logLevel });
   let app: Awaited<ReturnType<typeof buildServer>>;
   try {
-    app = await buildServer(config, logger);
+    app = await buildServer(config, { logger });
   } catch (error) {
     if (error instanceof ConfigError) {
       process.stderr.write(`${error.message}\n`);

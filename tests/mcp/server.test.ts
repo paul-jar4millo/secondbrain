@@ -5,10 +5,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import type { AlertEvent, Alerter } from "../../src/server/alerts.js";
 import { loadCredentials, scopes } from "../../src/server/auth/credentials.js";
 import { loadConfig } from "../../src/server/config.js";
-import { buildServer } from "../../src/server/runtime.js";
+import {
+  type BuildServerOptions,
+  buildServer,
+} from "../../src/server/runtime.js";
 
 const gitAuthor = { name: "Synthetic Agent", email: "agent@example.invalid" };
 const ownerToken = randomBytes(32).toString("base64url");
@@ -77,11 +81,13 @@ afterEach(async () => {
   await Promise.all(clients.splice(0).map((client) => client.close()));
   await app?.close();
   app = undefined;
-  vi.unstubAllGlobals();
   await rm(root, { recursive: true, force: true });
 });
 
-async function start(env: NodeJS.ProcessEnv = {}) {
+async function start(
+  env: NodeJS.ProcessEnv = {},
+  options: BuildServerOptions = {},
+) {
   const server = await buildServer(
     loadConfig({
       SB_DATA_DIR: join(root, "data"),
@@ -91,6 +97,7 @@ async function start(env: NodeJS.ProcessEnv = {}) {
       SB_LOG_LEVEL: "silent",
       ...env,
     }),
+    options,
   );
   app = server;
   url = new URL(await server.listen({ host: "127.0.0.1", port: 0 }));
@@ -375,20 +382,14 @@ it("creates, reads, lists and updates projects and tasks", async () => {
   );
 });
 
-it("reports Git conflicts in both status views and recovers through scoped resume", async () => {
-  const alertUrl = "https://alerts.example.invalid/topic";
-  const alerts: string[] = [];
-  const fetchHttp = globalThis.fetch;
-  vi.stubGlobal(
-    "fetch",
-    (url: string | URL | Request, options?: RequestInit) => {
-      if (url === alertUrl) {
-        alerts.push(String(options?.body));
-        return Promise.resolve(new Response(null, { status: 200 }));
-      }
-      return fetchHttp(url, options);
+it("reports a real rebase conflict in both status views and on alert channels, and recovers through scoped resume", async () => {
+  const events: AlertEvent[] = [];
+  const channel: Alerter = {
+    name: "fake",
+    send: async (event) => {
+      events.push(event);
     },
-  );
+  };
   const remote = join(root, "remote.git");
   const other = join(root, "other");
   git(root, "clone", "--bare", notes, remote);
@@ -397,14 +398,16 @@ it("reports Git conflicts in both status views and recovers through scoped resum
   await commitNote(notes, "Local fixture\n");
   await commitNote(other, "Remote fixture\n");
   git(other, "push");
-  const server = await start({
-    SB_NOTES_REMOTE: "origin",
-    SB_NTFY_URL: alertUrl,
-  });
+  const server = await start(
+    { SB_NOTES_REMOTE: "origin" },
+    { status: { alerters: [channel], cooldownMs: 0 } },
+  );
   const client = await connect();
   const notesConflict = {
     state: "degraded",
-    details: { code: "SYNC_CONFLICT" },
+    code: "conflict",
+    message: expect.any(String),
+    details: { lastSuccessAt: null },
   };
   await expect
     .poll(() => call(client, "status_get"), { timeout: 10_000 })
@@ -419,11 +422,20 @@ it("reports Git conflicts in both status views and recovers through scoped resum
   expect(http.statusCode).toBe(200);
   expect(http.json()).toMatchObject({
     overall: "degraded",
-    components: { "notes-sync": notesConflict },
+    components: {
+      "notes-sync": notesConflict,
+      alerts: { state: "ok", message: "Alert channels active (fake)" },
+    },
   });
   expect(JSON.stringify(http.json())).not.toContain("shared.md");
-  expect(alerts).toEqual([expect.stringContaining("Severity: degraded")]);
-  expect(alerts[0]).not.toContain("shared.md");
+  await expect.poll(() => events).toHaveLength(1);
+  expect(events[0]).toStrictEqual({
+    component: "notes-sync",
+    severity: "degraded",
+    previousState: "ok",
+    code: "conflict",
+    timestamp: expect.any(String),
+  });
   await expectToolError(
     client,
     "notes_write",
@@ -434,6 +446,9 @@ it("reports Git conflicts in both status views and recovers through scoped resum
     },
     "SYNC_PAUSED",
   );
+  await expectToolError(client, "notes_sync_resume", {}, "SYNC_PAUSED");
+  expect(events).toHaveLength(1);
+
   git(notes, "reset", "--hard", "FETCH_HEAD");
   expect(await call(client, "notes_sync_resume")).toMatchObject({
     status: "ok",
@@ -442,6 +457,46 @@ it("reports Git conflicts in both status views and recovers through scoped resum
     overall: "ok",
     components: { "notes-sync": { state: "ok" } },
   });
-  expect(alerts).toHaveLength(2);
-  expect(alerts[1]).toContain("Severity: resolved");
+  await expect.poll(() => events).toHaveLength(2);
+  expect(events[1]).toMatchObject({
+    component: "notes-sync",
+    severity: "resolved",
+    previousState: "degraded",
+  });
+  expect(JSON.stringify(events)).not.toContain("shared.md");
 }, 20_000);
+
+it("reports a blocked checkout without failing startup and recovers once it is fixed", async () => {
+  await writeFile(join(notes, "untracked.md"), "Stray edit\n");
+  const server = await start();
+  const client = await connect();
+  expect(await call(client, "status_get")).toMatchObject({
+    overall: "degraded",
+    components: { "notes-sync": { state: "degraded", code: "dirty" } },
+  });
+  await expectToolError(
+    client,
+    "notes_write",
+    { path: "new.md", markdown: "Blocked", expectedRevision: null },
+    "UNAVAILABLE",
+  );
+  await rm(join(notes, "untracked.md"));
+  await call(client, "notes_write", {
+    path: "new.md",
+    markdown: "Unblocked",
+    expectedRevision: null,
+  });
+  const status = await server.inject({
+    url: "/status",
+    headers: bearer(ownerToken),
+  });
+  expect(status.json()).toMatchObject({
+    components: { "notes-sync": { state: "disabled" } },
+  });
+});
+
+it("refuses to start when the notes directory is not a Git working copy", async () => {
+  await expect(start({ SB_NOTES_DIR: root })).rejects.toThrow(
+    "SB_NOTES_DIR must point to the root of a Git working copy",
+  );
+});
