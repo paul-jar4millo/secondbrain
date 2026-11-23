@@ -60,14 +60,19 @@ RUN groupadd --gid "${AGENT_GID}" agent \
     /home/agent/.config \
     /home/agent/.cache
 
-# Worker identity: `sbworker` owns the control socket the server
-# connects to, through the `sbsock` group the server joins. The agent user is
-# in neither, so agent processes cannot open the socket. The UIDs and GIDs are
-# fixed because the compose files and deploy/agents/start.sh use them.
+# Worker identities: `sbworker` owns the control socket the
+# server connects to, through the `sbsock` group the server joins, and
+# `sblaunch` starts and stops the agents. The agent user is in neither group
+# and shares neither UID, so agent processes cannot open the socket or signal
+# either process. The UIDs and GIDs are fixed because the compose files and
+# deploy/agents/start.sh use them.
 # The empty named volume mounted on /run/sb-worker copies this ownership.
 RUN groupadd --gid 10003 sbsock \
   && useradd --uid 10002 --gid 10003 --no-create-home --home-dir /nonexistent \
     --shell /usr/sbin/nologin sbworker \
+  && groupadd --gid 10004 sblaunch \
+  && useradd --uid 10004 --gid 10004 --no-create-home --home-dir /nonexistent \
+    --shell /usr/sbin/nologin sblaunch \
   && mkdir -p /run/sb-worker /opt/secondbrain/runner /etc/secondbrain \
   && chown 10002:10003 /run/sb-worker \
   && chmod 0750 /run/sb-worker \

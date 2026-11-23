@@ -32,7 +32,7 @@ async function callTool(name, args) {
 }
 
 async function prompt(id, sessionId) {
-  const where = `uid=${process.getuid()} gid=${process.getgid()} hostname=${hostname()} cwd=${process.cwd()}`;
+  const where = `uid=${process.getuid()} gid=${process.getgid()} hostname=${hostname()} cwd=${process.cwd()} npm_cache=${process.env.npm_config_cache}`;
   const note = await callTool("notes_write", {
     path: "sandbox-e2e.md",
     markdown: `# Sandbox e2e\n\n${where}\n`,
