@@ -15,13 +15,8 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { VERSION } from "../index.js";
 import { parseCommand } from "./commands.js";
-import {
-  ImportConfigError,
-  ImportExecutionError,
-  ImportUsageError,
-  renderVaultImportReport,
-  runVaultImport,
-} from "./import/index.js";
+import { renderVaultImportReport, runVaultImport } from "./import/index.js";
+import { ImportError } from "./import/types.js";
 import { formatResult, terminalMessage } from "./output.js";
 
 type ExitCode = 0 | 1 | 2 | 3;
@@ -139,17 +134,10 @@ export async function main(
       io.stdout.write(output.endsWith("\n") ? output : `${output}\n`);
       return 0;
     } catch (error) {
-      if (error instanceof ImportUsageError) {
-        return fail(
-          2,
-          `${error.message}\nSee sb import vault --help for usage.`,
-        );
-      }
-      if (error instanceof ImportConfigError) {
-        return fail(3, error.message);
-      }
-      if (error instanceof ImportExecutionError) {
-        return fail(1, error.message);
+      if (error instanceof ImportError) {
+        const usage =
+          error.exitCode === 2 ? "\nSee sb import vault --help for usage." : "";
+        return fail(error.exitCode, error.message + usage);
       }
       return fail(
         1,

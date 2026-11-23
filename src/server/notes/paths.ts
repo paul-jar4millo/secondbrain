@@ -27,7 +27,7 @@ export function isSafeSegment(segment: string): boolean {
   );
 }
 
-export function normalizePath(input: string): string {
+function normalize(input: string): string {
   const path = input.replaceAll("\\", "/");
   const segments = path
     .split("/")
@@ -47,7 +47,7 @@ function isMarkdown(path: string): boolean {
 }
 
 export function normalizeNotePath(input: string): string {
-  const path = normalizePath(input);
+  const path = normalize(input);
   if (!isMarkdown(path)) throw new InvalidNotePathError(input);
   return path;
 }
@@ -96,7 +96,7 @@ export async function listNotes(
   root: string,
   input: string,
 ): Promise<string[]> {
-  const normalized = normalizePath(input);
+  const normalized = normalize(input);
   const prefix =
     normalized && /[/\\]$/.test(input) ? `${normalized}/` : normalized;
   const notes: string[] = [];

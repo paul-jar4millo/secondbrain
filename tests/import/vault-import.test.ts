@@ -1,28 +1,26 @@
 /** Tests offline legacy vault import with synthetic fixtures in temporary directories. */
 import { execFileSync } from "node:child_process";
+import * as fs from "node:fs/promises";
 import {
   mkdir,
   mkdtemp,
   readFile,
   rm,
   symlink,
+  utimes,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { eq } from "drizzle-orm";
-import { afterEach, describe, expect, it } from "vitest";
-import {
-  applyVaultImport,
-  IMPORT_GIT_AUTHOR,
-  ImportExecutionError,
-  legacyStableId,
-  scanLegacyVault,
-  type VaultImportManifest,
-  type VaultImportReport,
-} from "../../src/cli/import/index.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { applyVaultImport } from "../../src/cli/import/apply.js";
+import { legacyStableId } from "../../src/cli/import/parse.js";
+import { scanLegacyVault } from "../../src/cli/import/scan.js";
+import type { VaultImportReport } from "../../src/cli/import/types.js";
 import { main } from "../../src/cli/main.js";
+import * as database from "../../src/server/data/db.js";
 import { openDatabase } from "../../src/server/data/db.js";
 import { listProjects } from "../../src/server/data/projects.js";
 import { projects } from "../../src/server/data/schema/projects.js";
@@ -32,7 +30,11 @@ import { NotesStore } from "../../src/server/notes/index.js";
 
 const tempDirs: string[] = [];
 
+vi.mock("node:fs/promises", { spy: true });
+vi.mock("../../src/server/data/db.js", { spy: true });
+
 afterEach(async () => {
+  vi.resetAllMocks();
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
     if (dir) await rm(dir, { recursive: true, force: true });
@@ -115,7 +117,7 @@ async function buildComprehensiveVault(): Promise<{
 }> {
   const source = await createTempDir("sb-import-src-");
 
-  // 1. Exact note bytes: UTF-8 BOM + CRLF + unknown YAML comments + wikilinks to moved docs
+  // 1. Exact note bytes: UTF-8 BOM + CRLF + unknown YAML comments + links to archived documents
   const crlfBomText =
     "\uFEFF---\r\ntype: nota\r\ncustom: keep-me # comment\r\n---\r\n# Home Index\r\n\r\nSee [[01-Proyectos/Alpha]] and [Task Link](00-Inbox/Tareas/Deploy.md).\r\n\r\n- [ ] Plain note task 📅 2027-03-10 ⏳ 2027-03-08\r\n- [ ] Repeat identical title\r\n- [ ] Repeat identical title\r\n";
   const crlfBomBytes = Buffer.from(crlfBomText, "utf8");
@@ -394,6 +396,281 @@ async function buildComprehensiveVault(): Promise<{
 }
 
 describe("legacy vault importer", () => {
+  it("archives deleted notes while excluding tombstoned projects and tasks", async () => {
+    const source = await createTempDir("sb-import-tombstones-");
+    const target = await createTempDir("sb-import-tombstones-target-");
+    const notesDir = path.join(target, "notes");
+    await initNotesRepo(notesDir);
+    const document = (kind: string) =>
+      `---\nsecond_brain:\n  kind: ${kind}\n  deleted: true\n---\n# Original body\n`;
+    for (const kind of ["note", "project", "task"]) {
+      await writeFixture(source, `${kind}.md`, document(kind));
+    }
+    const plan = await scanLegacyVault(source);
+    expect(plan.excluded.map((entry) => entry.path)).toEqual([
+      "project.md",
+      "task.md",
+    ]);
+    expect(plan.projects).toEqual([]);
+    expect(plan.tasks).toEqual([]);
+    expect(plan.filesToCopy.map((entry) => entry.path)).toEqual(["note.md"]);
+    await applyVaultImport(plan, {
+      notesDir,
+      dataDir: path.join(target, "data"),
+    });
+    expect(git(notesDir, "ls-tree", "--name-only", "HEAD")).toBe("note.md");
+    expect(gitBuffer(notesDir, "cat-file", "blob", "HEAD:note.md")).toEqual(
+      Buffer.from(document("note")),
+    );
+  });
+
+  it("keeps duplicate projects and tasks under legacy fallback IDs", async () => {
+    const { source } = await buildComprehensiveVault();
+    const target = await createTempDir("sb-import-duplicates-target-");
+    const notesDir = path.join(target, "notes");
+    const dataDir = path.join(target, "data");
+    await initNotesRepo(notesDir);
+    const plan = await scanLegacyVault(source);
+    const duplicatePaths = [
+      "01-Proyectos/Dup-B.md",
+      "00-Inbox/Tareas/Dup-Task-B.md",
+      "00-Inbox/Dup-Inline-B.md",
+    ];
+    expect(
+      plan.warnings
+        .filter((warning) => warning.code === "duplicate-id")
+        .map((warning) => warning.path)
+        .sort(),
+    ).toEqual([...duplicatePaths].sort());
+    expect(plan.projects.map((project) => project.title)).toContain(
+      "Dup Project B",
+    );
+    await applyVaultImport(plan, { notesDir, dataDir });
+    const db = openDatabase(path.join(dataDir, "secondbrain.sqlite"));
+    try {
+      const importedProjects = db.select().from(projects).all();
+      const importedTasks = db.select().from(tasks).all();
+      expect(
+        importedProjects.find((project) => project.title === "Dup Project A")
+          ?.legacyId,
+      ).toBe(DUP_PROJECT_ID);
+      expect(
+        importedProjects.find((project) => project.title === "Dup Project B")
+          ?.legacyId,
+      ).toBe(legacyStableId("duplicate:01-Proyectos/Dup-B.md"));
+      expect(
+        importedTasks.find((task) => task.title === "Dup Task A")?.legacyId,
+      ).toBe(DUP_TASK_ID);
+      expect(
+        importedTasks.find((task) => task.title === "Dup Task B")?.legacyId,
+      ).toBe(legacyStableId("duplicate:00-Inbox/Tareas/Dup-Task-B.md"));
+      expect(
+        importedTasks.find((task) => task.title === "First inline dup")
+          ?.legacyId,
+      ).toBe(DUP_INLINE_ID);
+      expect(
+        importedTasks.find((task) => task.title === "Second inline dup")
+          ?.legacyId,
+      ).toBe(legacyStableId("duplicate-task:00-Inbox/Dup-Inline-B.md:2"));
+    } finally {
+      db.$client.close();
+    }
+  });
+
+  it("archives valid and invalid standalone documents byte-for-byte", async () => {
+    const source = await createTempDir("sb-import-archives-");
+    const target = await createTempDir("sb-import-archives-target-");
+    const notesDir = path.join(target, "notes");
+    await initNotesRepo(notesDir);
+    const documents = new Map([
+      [
+        "project.md",
+        `\uFEFF---\r\ntype: project\r\ntags: [archive]\r\n---\r\n# Project\r\nSee [[task]].\r\n`,
+      ],
+      ["task.md", "---\ntype: task\nchecked: [one]\n---\n# Task\n"],
+      [
+        "invalid-project.md",
+        `---\ntype: project\n---\n# ${"a".repeat(501)}\n- [ ] Retain inline task\n`,
+      ],
+      ["invalid-task.md", "---\ntype: task\n---\n# Cannot\0parse\n"],
+    ]);
+    for (const [file, content] of documents)
+      await writeFixture(source, file, content);
+    const plan = await scanLegacyVault(source);
+    expect(plan.projects.map((project) => project.sourcePath)).toEqual([
+      "project.md",
+    ]);
+    expect(plan.tasks.map((task) => task.title)).toEqual(
+      expect.arrayContaining(["Task", "Retain inline task"]),
+    );
+    expect(plan.tasks).toHaveLength(2);
+    expect(
+      plan.warnings
+        .filter((warning) => warning.code === "invalid-title")
+        .map((warning) => warning.path),
+    ).toEqual(["invalid-project.md", "invalid-task.md"]);
+    expect(plan.excluded).toEqual([]);
+    await applyVaultImport(plan, {
+      notesDir,
+      dataDir: path.join(target, "data"),
+    });
+    for (const [file, content] of documents) {
+      expect(gitBuffer(notesDir, "cat-file", "blob", `HEAD:${file}`)).toEqual(
+        Buffer.from(content),
+      );
+    }
+  });
+
+  it("excludes finance inputs and attachments while keeping ordinary Markdown", async () => {
+    const source = await createTempDir("sb-import-finance-");
+    const finance = "02-Areas/Finanzas";
+    const ordinary = [
+      "account.md",
+      "overview.md",
+      `${finance}/goals.md`,
+    ] as const;
+    await writeFixture(
+      source,
+      ordinary[0],
+      "---\ntype: account\n---\n# Ordinary note\n",
+    );
+    await writeFixture(
+      source,
+      ordinary[1],
+      "---\ntype: finanzas\nfinance: { topic: planning }\n---\n# Overview\n",
+    );
+    await writeFixture(
+      source,
+      ordinary[2],
+      "---\ntype: finanzas\n---\n# Goals\n",
+    );
+    const inputs = [
+      `${finance}/entry.md`,
+      `${finance}/export.csv`,
+      `${finance}/statement.pdf`,
+    ] as const;
+    await writeFixture(
+      source,
+      inputs[0],
+      "---\ntype: cuenta\n---\n# Finance entry\n",
+    );
+    await writeFixture(source, inputs[1], "row,column\n");
+    await writeFixture(source, inputs[2], Buffer.from([0, 255]));
+    const plan = await scanLegacyVault(source);
+    expect(plan.filesToCopy.map((file) => file.path)).toEqual(
+      [...ordinary].sort(),
+    );
+    expect(
+      plan.excluded
+        .filter((entry) => entry.reason === "finance")
+        .map((entry) => entry.path),
+    ).toEqual(inputs);
+  });
+
+  it("identifies identical snapshot bytes across different filesystem timestamps", async () => {
+    const first = await createTempDir("sb-import-snapshot-first-");
+    const second = await createTempDir("sb-import-snapshot-second-");
+    const content = "---\ntype: task\n---\n# Task\n";
+    await writeFixture(first, "task.md", content);
+    await writeFixture(second, "task.md", content);
+    await utimes(path.join(second, "task.md"), new Date(1000), new Date(1000));
+    expect((await scanLegacyVault(second)).snapshotDigest).toBe(
+      (await scanLegacyVault(first)).snapshotDigest,
+    );
+    await writeFixture(second, "task.md", `${content}\n`);
+    expect((await scanLegacyVault(second)).snapshotDigest).not.toBe(
+      (await scanLegacyVault(first)).snapshotDigest,
+    );
+  });
+
+  it("rejects occupied destinations even when their files and tables are unrelated", async () => {
+    const source = await createTempDir("sb-import-fresh-source-");
+    const target = await createTempDir("sb-import-fresh-target-");
+    const notesDir = path.join(target, "notes");
+    const dataDir = path.join(target, "data");
+    await writeFixture(source, "note.md", "# Note\n");
+    const plan = await scanLegacyVault(source);
+    await initNotesRepo(notesDir);
+    await mkdir(path.join(notesDir, "untracked-empty-directory"));
+    await expect(applyVaultImport(plan, { notesDir, dataDir })).rejects.toThrow(
+      "empty notes checkout",
+    );
+    await rm(path.join(notesDir, "untracked-empty-directory"), {
+      recursive: true,
+    });
+
+    await mkdir(dataDir);
+    const db = openDatabase(path.join(dataDir, "secondbrain.sqlite"));
+    try {
+      db.$client.exec(
+        'CREATE TABLE "other data" (id INTEGER); INSERT INTO "other data" VALUES (1)',
+      );
+    } finally {
+      db.$client.close();
+    }
+    await expect(applyVaultImport(plan, { notesDir, dataDir })).rejects.toThrow(
+      "other data",
+    );
+    expect(git(notesDir, "status", "--porcelain")).toBe("");
+  });
+
+  it("refuses to reuse an import manifest with a different checkout or database", async () => {
+    const source = await createTempDir("sb-import-destination-source-");
+    const target = await createTempDir("sb-import-destination-target-");
+    const notesDir = path.join(target, "notes");
+    const dataDir = path.join(target, "data");
+    const stateDir = path.join(target, "state");
+    const otherNotesDir = path.join(target, "other-notes");
+    await writeFixture(source, "note.md", "# Note\n");
+    const plan = await scanLegacyVault(source);
+    await initNotesRepo(notesDir);
+    await initNotesRepo(otherNotesDir);
+    await applyVaultImport(plan, { notesDir, dataDir, stateDir });
+    await expect(
+      applyVaultImport(plan, { notesDir: otherNotesDir, dataDir, stateDir }),
+    ).rejects.toThrow("different destination");
+    await expect(
+      applyVaultImport(plan, {
+        notesDir,
+        dataDir: path.join(target, "other-data"),
+        stateDir,
+      }),
+    ).rejects.toThrow("different destination");
+  });
+
+  it("refuses Git attributes that would change the committed bytes", async () => {
+    const source = await createTempDir("sb-import-git-source-");
+    const target = await createTempDir("sb-import-git-target-");
+    const notesDir = path.join(target, "notes");
+    const dataDir = path.join(target, "data");
+    const bytes = Buffer.from("\uFEFF# Note\r\n");
+    await writeFixture(source, "note.md", bytes);
+    await initNotesRepo(notesDir);
+    await writeFixture(notesDir, ".git/info/attributes", "*.md text eol=lf\n");
+    const plan = await scanLegacyVault(source);
+    await expect(applyVaultImport(plan, { notesDir, dataDir })).rejects.toThrow(
+      'Git blob differs for "note.md"',
+    );
+    expect(() => git(notesDir, "rev-parse", "--verify", "HEAD")).toThrow();
+    await rm(path.join(notesDir, ".git", "info", "attributes"));
+    await applyVaultImport(plan, { notesDir, dataDir });
+    expect(gitBuffer(notesDir, "cat-file", "blob", "HEAD:note.md")).toEqual(
+      bytes,
+    );
+  });
+
+  it.skipIf(process.platform === "darwin")(
+    "rejects Unicode aliases before applying",
+    async () => {
+      const source = await createTempDir("sb-import-normalization-");
+      await writeFixture(source, "Caf\u00e9/one.md", "# One\n");
+      await writeFixture(source, "Cafe\u0301/two.md", "# Two\n");
+      await expect(scanLegacyVault(source)).rejects.toThrow(
+        "Source paths collide",
+      );
+    },
+  );
+
   it("runs dry-run by default without touching targets and reports notes, projects, tasks, finance exclusions and warnings", async () => {
     const { source } = await buildComprehensiveVault();
 
@@ -406,7 +683,6 @@ describe("legacy vault importer", () => {
     expect(result.stdout).toContain("malformed-frontmatter");
     expect(result.stdout).toContain("duplicate-id");
     expect(result.stdout).toContain("missing-project");
-    expect(result.stdout).toContain("link-to-moved-document");
 
     const jsonResult = await runCli([
       "--json",
@@ -422,17 +698,16 @@ describe("legacy vault importer", () => {
     expect(report.mode).toBe("dry-run");
     expect(report.apply).toBeUndefined();
     expect(report.counts).toMatchObject({
-      notesToCopy: 9,
+      notesToCopy: 19,
       attachmentsToCopy: 1,
-      projectsToCreate: 4,
-      tasksToCreate: 17,
-      standaloneTasks: 4,
-      inlineTasks: 13,
+      projectsToCreate: 5,
+      tasksToCreate: 19,
+      standaloneTasks: 5,
+      inlineTasks: 14,
       excludedFinance: 4,
     });
 
-    // Copied notes include regular notes, templates, malformed notes, and plain note inside Finanzas,
-    // and exclude standalone projects/tasks, finance sources, dotfiles, secrets, symlinks, excluded roots.
+    // Copied Markdown includes standalone projects and tasks at their original paths.
     const copiedPaths = report.filesToCopy.map((file) => file.path);
     expect(copiedPaths).toEqual([
       "00-Inbox/Bad-Inline-Json.md",
@@ -440,9 +715,19 @@ describe("legacy vault importer", () => {
       "00-Inbox/Dup-Inline-A.md",
       "00-Inbox/Dup-Inline-B.md",
       "00-Inbox/Duplicate-Keys.md",
+      "00-Inbox/Tareas/Daily-Check.md",
+      "00-Inbox/Tareas/Deploy.md",
+      "00-Inbox/Tareas/Dup-Task-A.md",
+      "00-Inbox/Tareas/Dup-Task-B.md",
+      "00-Inbox/Tareas/Orphan-Task.md",
+      "01-Proyectos/Alpha.md",
+      "01-Proyectos/Beta.md",
+      "01-Proyectos/Dup-A.md",
+      "01-Proyectos/Dup-B.md",
       "02-Areas/Finanzas/General-Notes.md",
       "03-Recursos/Code-Fences.md",
       "03-Recursos/diagram.png",
+      "04-Archivo/Legacy-Done.md",
       "99-Meta/Templates/Project-Template.md",
       "Home.md",
     ]);
@@ -455,25 +740,18 @@ describe("legacy vault importer", () => {
       "02-Areas/Finanzas/Txn-Outside-App.md",
     ]);
 
-    // Other exclusions cover hidden, excluded roots, secrets, symlinks, tombstones, duplicates.
+    // Other exclusions cover hidden files, excluded roots, secrets, symlinks and tombstones.
     const exclusionReasons = new Set(
       report.excludedOther.map((entry) => entry.reason),
     );
     expect(exclusionReasons).toEqual(
-      new Set([
-        "hidden",
-        "excluded-root",
-        "secret",
-        "symlink",
-        "tombstone",
-        "duplicate-id",
-      ]),
+      new Set(["hidden", "excluded-root", "secret", "symlink", "tombstone"]),
     );
 
-    // Projects: Alpha, Beta, Legacy-Done, Dup-A (Dup-B skipped as duplicate, Deleted-Project skipped as tombstone, template excluded).
     expect(report.projects.map((p) => p.title).sort()).toEqual([
       "Beta Heading Title",
       "Dup Project A",
+      "Dup Project B",
       "Legacy-Done",
       "Project Alpha",
     ]);
@@ -497,8 +775,8 @@ describe("legacy vault importer", () => {
     expect(taskTitles).not.toContain("Template placeholder step");
     expect(taskTitles).not.toContain("Should not import from tombstoned doc");
     expect(taskTitles).not.toContain("Deleted tombstone inline");
-    expect(taskTitles).not.toContain("Dup Task B");
-    expect(taskTitles).not.toContain("Second inline dup");
+    expect(taskTitles).toContain("Dup Task B");
+    expect(taskTitles).toContain("Second inline dup");
 
     // Duplicate identical unanchored checkboxes in Home.md both import with distinct stable IDs.
     expect(
@@ -515,9 +793,7 @@ describe("legacy vault importer", () => {
         "missing-project",
         "unsupported-status",
         "unsupported-recurrence",
-        "invalid-field",
         "invalid-date",
-        "link-to-moved-document",
       ]),
     );
   });
@@ -544,18 +820,16 @@ describe("legacy vault importer", () => {
       alreadyCompleted: false,
       resumed: false,
       notesCommitted: true,
-      filesCopied: 10,
-      projectsCreated: 4,
+      filesCopied: 20,
+      projectsCreated: 5,
       projectsExisting: 0,
-      tasksCreated: 17,
+      tasksCreated: 19,
       tasksExisting: 0,
     });
 
     // Exactly one commit authored by "import" with a clean working tree.
     expect(git(notesDir, "rev-list", "--count", "HEAD")).toBe("1");
-    expect(git(notesDir, "log", "-1", "--format=%an")).toBe(
-      IMPORT_GIT_AUTHOR.name,
-    );
+    expect(git(notesDir, "log", "-1", "--format=%an")).toBe("import");
     expect(git(notesDir, "status", "--porcelain")).toBe("");
     const commitOid = git(notesDir, "rev-parse", "HEAD");
     expect(firstReport.apply?.commitOid).toBe(commitOid);
@@ -588,8 +862,18 @@ describe("legacy vault importer", () => {
       "00-Inbox/Dup-Inline-A.md",
       "00-Inbox/Dup-Inline-B.md",
       "00-Inbox/Duplicate-Keys.md",
+      "00-Inbox/Tareas/Daily-Check.md",
+      "00-Inbox/Tareas/Deploy.md",
+      "00-Inbox/Tareas/Dup-Task-A.md",
+      "00-Inbox/Tareas/Dup-Task-B.md",
+      "00-Inbox/Tareas/Orphan-Task.md",
+      "01-Proyectos/Alpha.md",
+      "01-Proyectos/Beta.md",
+      "01-Proyectos/Dup-A.md",
+      "01-Proyectos/Dup-B.md",
       "02-Areas/Finanzas/General-Notes.md",
       "03-Recursos/Code-Fences.md",
+      "04-Archivo/Legacy-Done.md",
       "99-Meta/Templates/Project-Template.md",
       "Home.md",
     ]);
@@ -600,14 +884,10 @@ describe("legacy vault importer", () => {
       expect(db.$client.pragma("journal_mode", { simple: true })).toBe("wal");
 
       const allProjects = listProjects(db, { limit: 100 }).items;
-      expect(allProjects).toHaveLength(4);
-      const alpha = allProjects.find((p) => p.legacyId === PROJECT_ALPHA_ID);
-      const beta = allProjects.find(
-        (p) => p.legacyId === legacyStableId("01-Proyectos/Beta.md"),
-      );
-      const archived = allProjects.find(
-        (p) => p.legacyId === PROJECT_ARCHIVED_ID,
-      );
+      expect(allProjects).toHaveLength(5);
+      const alpha = allProjects.find((p) => p.title === "Project Alpha");
+      const beta = allProjects.find((p) => p.title === "Beta Heading Title");
+      const archived = allProjects.find((p) => p.title === "Legacy-Done");
       expect(alpha).toMatchObject({
         title: "Project Alpha",
         status: "active",
@@ -624,10 +904,10 @@ describe("legacy vault importer", () => {
       });
 
       const allTasks = listTasks(db, { limit: 100 }).items;
-      expect(allTasks).toHaveLength(17);
+      expect(allTasks).toHaveLength(19);
 
       // Standalone task with monthly recurrence + anchor day + explicit projectId
-      const deploy = allTasks.find((t) => t.legacyId === STANDALONE_TASK_ID);
+      const deploy = allTasks.find((t) => t.title === "Ship release");
       expect(deploy).toMatchObject({
         title: "Ship release",
         bodyMd: "Standalone task markdown body.\n",
@@ -652,7 +932,9 @@ describe("legacy vault importer", () => {
       });
 
       // Inline task inheriting Alpha project, with escaped --> body, priority, monthly recurrence, and ^sb- anchor
-      const inherited = allTasks.find((t) => t.legacyId === INLINE_ANCHOR_ID);
+      const inherited = allTasks.find(
+        (t) => t.title === "Inherited pending task",
+      );
       expect(inherited).toMatchObject({
         title: "Inherited pending task",
         bodyMd: "arrow --> kept",
@@ -728,9 +1010,9 @@ describe("legacy vault importer", () => {
       notesCommitted: false,
       filesCopied: 0,
       projectsCreated: 0,
-      projectsExisting: 4,
+      projectsExisting: 5,
       tasksCreated: 0,
-      tasksExisting: 17,
+      tasksExisting: 19,
       commitOid,
     });
     expect(git(notesDir, "rev-list", "--count", "HEAD")).toBe("1");
@@ -749,28 +1031,37 @@ describe("legacy vault importer", () => {
 
     const plan = await scanLegacyVault(source);
 
+    const { writeFile: originalWriteFile } =
+      await vi.importActual<typeof fs>("node:fs/promises");
+
     // Case A: crash after copying 1st file -> resume completes cleanly with 1 git commit and all DB rows.
     const rootA = await createTempDir("sb-import-crash-copy-");
     const dataA = path.join(rootA, "data");
     const notesA = path.join(rootA, "notes");
     await initNotesRepo(notesA);
 
+    const stopCopy = vi
+      .spyOn(fs, "writeFile")
+      .mockImplementation(async (file, ...args) => {
+        if (file === path.join(notesA, "notes", "one.md")) {
+          throw new Error("simulated power loss mid-copy");
+        }
+        return originalWriteFile(file, ...args);
+      });
     await expect(
-      applyVaultImport(plan, {
-        dataDir: dataA,
-        notesDir: notesA,
-        onPhase: (phase) => {
-          if (phase === "after-copy-file") {
-            throw new Error("simulated power loss mid-copy");
-          }
-        },
-      }),
+      applyVaultImport(plan, { dataDir: dataA, notesDir: notesA }),
     ).rejects.toThrow("simulated power loss mid-copy");
-
-    const manifestAfterCopyCrash = JSON.parse(
-      await readFile(path.join(dataA, "vault-import-manifest.json"), "utf8"),
-    ) as VaultImportManifest;
-    expect(manifestAfterCopyCrash.phase).toBe("started");
+    stopCopy.mockRestore();
+    expect(
+      JSON.parse(
+        await readFile(path.join(dataA, "vault-import-manifest.json"), "utf8"),
+      ),
+    ).toEqual({
+      snapshotDigest: plan.snapshotDigest,
+      notesDir: notesA,
+      databasePath: path.join(dataA, "secondbrain.sqlite"),
+      completed: false,
+    });
 
     const resumedA = await applyVaultImport(plan, {
       dataDir: dataA,
@@ -781,7 +1072,7 @@ describe("legacy vault importer", () => {
       resumed: true,
       alreadyCompleted: false,
       notesCommitted: true,
-      filesCopied: 1,
+      filesCopied: 2,
       projectsCreated: 1,
       tasksCreated: 3,
     });
@@ -793,17 +1084,15 @@ describe("legacy vault importer", () => {
     const notesB = path.join(rootB, "notes");
     await initNotesRepo(notesB);
 
+    const stopDb = vi
+      .spyOn(database, "openDatabase")
+      .mockImplementationOnce(() => {
+        throw new Error("simulated crash before db import");
+      });
     await expect(
-      applyVaultImport(plan, {
-        dataDir: dataB,
-        notesDir: notesB,
-        onPhase: (phase) => {
-          if (phase === "after-commit") {
-            throw new Error("simulated crash before db import");
-          }
-        },
-      }),
+      applyVaultImport(plan, { dataDir: dataB, notesDir: notesB }),
     ).rejects.toThrow("simulated crash before db import");
+    stopDb.mockRestore();
 
     expect(git(notesB, "rev-list", "--count", "HEAD")).toBe("1");
     const commitBeforeResume = git(notesB, "rev-parse", "HEAD");
@@ -850,17 +1139,21 @@ describe("legacy vault importer", () => {
     const notesC = path.join(rootC, "notes");
     await initNotesRepo(notesC);
 
+    const stopManifest = vi
+      .spyOn(fs, "writeFile")
+      .mockImplementation(async (file, content, options) => {
+        if (
+          typeof content === "string" &&
+          content.includes('"completed": true')
+        ) {
+          throw new Error("simulated crash before final manifest");
+        }
+        return originalWriteFile(file, content, options);
+      });
     await expect(
-      applyVaultImport(plan, {
-        dataDir: dataC,
-        notesDir: notesC,
-        onPhase: (phase) => {
-          if (phase === "after-db") {
-            throw new Error("simulated crash before final manifest");
-          }
-        },
-      }),
+      applyVaultImport(plan, { dataDir: dataC, notesDir: notesC }),
     ).rejects.toThrow("simulated crash before final manifest");
+    stopManifest.mockRestore();
 
     const resumedC = await applyVaultImport(plan, {
       dataDir: dataC,
@@ -882,21 +1175,21 @@ describe("legacy vault importer", () => {
     const notesD = path.join(rootD, "notes");
     await initNotesRepo(notesD);
 
+    const stopChanged = vi
+      .spyOn(database, "openDatabase")
+      .mockImplementationOnce(() => {
+        throw new Error("stop before DB import");
+      });
     await expect(
-      applyVaultImport(plan, {
-        dataDir: dataD,
-        notesDir: notesD,
-        onPhase: (phase) => {
-          if (phase === "after-copy") throw new Error("stop after copy");
-        },
-      }),
-    ).rejects.toThrow("stop after copy");
+      applyVaultImport(plan, { dataDir: dataD, notesDir: notesD }),
+    ).rejects.toThrow("stop before DB import");
+    stopChanged.mockRestore();
 
     await writeFixture(source, "notes/one.md", "# One mutated\n");
     const changedPlan = await scanLegacyVault(source);
     await expect(
       applyVaultImport(changedPlan, { dataDir: dataD, notesDir: notesD }),
-    ).rejects.toThrow(ImportExecutionError);
+    ).rejects.toThrow("Source snapshot changed");
   });
 
   it("handles YAML alias bombs, non-mapping frontmatter, and out-of-range monthly recurrenceDay safely", async () => {
@@ -949,6 +1242,7 @@ describe("legacy vault importer", () => {
       }),
     );
     expect(plan.filesToCopy.map((f) => f.path)).toEqual([
+      "00-Inbox/Tareas/Bad-Monthly.md",
       "bomb.md",
       "list-root.md",
     ]);
