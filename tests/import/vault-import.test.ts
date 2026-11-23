@@ -2,6 +2,7 @@
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs/promises";
 import {
+  cp,
   mkdir,
   mkdtemp,
   readFile,
@@ -14,7 +15,15 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { eq } from "drizzle-orm";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { applyVaultImport } from "../../src/cli/import/apply.js";
 import { legacyStableId } from "../../src/cli/import/parse.js";
 import { scanLegacyVault } from "../../src/cli/import/scan.js";
@@ -27,6 +36,9 @@ import { projects } from "../../src/server/data/schema/projects.js";
 import { tasks } from "../../src/server/data/schema/tasks.js";
 import { listTasks } from "../../src/server/data/tasks.js";
 import { NotesStore } from "../../src/server/notes/index.js";
+
+// Tests here run the import against real Git checkouts; Windows under load needs more than 5 s.
+vi.setConfig({ testTimeout: 20_000 });
 
 const tempDirs: string[] = [];
 
@@ -62,10 +74,21 @@ function gitBuffer(cwd: string, ...args: string[]): Buffer {
   });
 }
 
+// One initialised repository, copied for each test instead of spawning git.
+let notesTemplate: string;
+
+beforeAll(async () => {
+  notesTemplate = await mkdtemp(path.join(tmpdir(), "sb-import-template-"));
+  git(notesTemplate, "init", "--initial-branch=main");
+  git(notesTemplate, "config", "core.autocrlf", "false");
+});
+
+afterAll(async () => {
+  await rm(notesTemplate, { recursive: true, force: true });
+});
+
 async function initNotesRepo(notesDir: string): Promise<void> {
-  await mkdir(notesDir, { recursive: true });
-  git(notesDir, "init", "--initial-branch=main");
-  git(notesDir, "config", "core.autocrlf", "false");
+  await cp(notesTemplate, notesDir, { recursive: true });
 }
 
 async function writeFixture(
@@ -1190,7 +1213,7 @@ describe("legacy vault importer", () => {
     await expect(
       applyVaultImport(changedPlan, { dataDir: dataD, notesDir: notesD }),
     ).rejects.toThrow("Source snapshot changed");
-  }, 20_000);
+  });
 
   it("handles YAML alias bombs, non-mapping frontmatter, and out-of-range monthly recurrenceDay safely", async () => {
     const source = await createTempDir("sb-import-alias-");

@@ -29,6 +29,9 @@ import {
   buildServer,
 } from "../../src/server/runtime.js";
 
+// Tests here run real Git sync and rebase flows; Windows under load needs more than 5 s.
+vi.setConfig({ testTimeout: 20_000 });
+
 const gitAuthor = { name: "Synthetic Agent", email: "agent@example.invalid" };
 const ownerToken = randomBytes(32).toString("base64url");
 const readerToken = randomBytes(32).toString("base64url");

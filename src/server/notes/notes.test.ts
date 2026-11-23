@@ -34,6 +34,9 @@ import {
   SyncPausedError,
 } from "./index.js";
 
+// Every test here spawns real Git processes; Windows under load needs more than 5 s.
+vi.setConfig({ testTimeout: 20_000 });
+
 const author = { name: "Synthetic Agent", email: "agent@example.test" };
 const committer = { name: "Notes Service", email: "service@example.test" };
 const manualEditor = { name: "Manual Editor", email: "editor@example.test" };

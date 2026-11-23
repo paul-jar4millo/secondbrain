@@ -14,6 +14,9 @@ import { scopes } from "../../src/server/auth/credentials.js";
 import { loadConfig } from "../../src/server/config.js";
 import { buildServer } from "../../src/server/runtime.js";
 
+// Tests here drive the CLI against a real Git remote; Windows under load needs more than 5 s.
+vi.setConfig({ testTimeout: 20_000 });
+
 type Fixture = {
   root: string;
   server: Awaited<ReturnType<typeof buildServer>>;
