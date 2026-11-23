@@ -37,6 +37,8 @@ const options = {
   "due-on": stringOption,
   "planned-on": stringOption,
   "due-before": stringOption,
+  source: stringOption,
+  apply: { type: "boolean" },
 } as const;
 
 function parseOptions(args: string[]) {
@@ -53,7 +55,8 @@ type Values = ReturnType<typeof parseOptions>["values"];
 type ToolArguments = Record<string, unknown>;
 
 interface Command {
-  tool: string;
+  tool?: string;
+  offline?: "import-vault";
   schema: z.ZodType<ToolArguments>;
   operand?: string;
   flags?: readonly (keyof Values)[];
@@ -102,6 +105,13 @@ const taskUsage =
   "[--project-id <id|null>] [--priority|--no-priority] " +
   "[--due-on <YYYY-MM-DD|null>] [--planned-on <YYYY-MM-DD|null>]";
 const noArguments = z.strictObject({});
+const importVaultSchema = z.strictObject({
+  source: z
+    .string()
+    .trim()
+    .min(1, "--source must be a nonblank directory path"),
+  apply: z.boolean().default(false),
+});
 
 const commands: Record<string, Command> = {
   status: { tool: "status_get", schema: noArguments },
@@ -208,6 +218,16 @@ const commands: Record<string, Command> = {
       patch: { ...taskFields(values), status: values.status },
     }),
   },
+  "import vault": {
+    offline: "import-vault",
+    schema: importVaultSchema,
+    flags: ["source", "apply"],
+    usage: "--source <path> [--apply]",
+    input: (values) => ({
+      source: values.source,
+      apply: values.apply ?? false,
+    }),
+  },
 };
 
 function synopsis(name: string, { operand, usage }: Command) {
@@ -223,15 +243,18 @@ function help(entries: [string, Command][]) {
     ...entries.map(([name, command]) => synopsis(name, command)),
     "",
     "--help, -h  Show usage.",
-    "--json      Write the MCP result as JSON.",
+    "--json      Write the result as JSON.",
     "",
-    "Set SB_MCP_URL to the server's full /mcp URL and SB_MCP_TOKEN_FILE",
-    "to a file containing the role's Bearer token.",
+    "Online commands use SB_MCP_URL (full /mcp URL) and SB_MCP_TOKEN_FILE",
+    "(file containing the role's Bearer token).",
+    "",
+    "Offline import (`sb import vault`) runs with the server stopped. Dry-run",
+    "is the default; pass --apply with SB_DATA_DIR and SB_NOTES_DIR set.",
     "",
     "Notes write reads stdin unless --file is supplied. Omit --hash or pass",
     "--hash null to create a note. For edits, use the hash from notes read.",
     "",
-    "Exit codes: 0 success, 1 tool error, 2 usage, 3 connection or auth.",
+    "Exit codes: 0 success, 1 command/tool error, 2 usage, 3 config/connection/auth.",
     "",
   ].join("\n");
 }
@@ -258,7 +281,25 @@ function validationMessage(error: z.ZodError, operand: string | undefined) {
     .join("\n");
 }
 
-export function parseCommand(argv: string[]) {
+type ParsedCommand =
+  | { help: string }
+  | {
+      help?: undefined;
+      kind: "mcp";
+      tool: string;
+      args: ToolArguments;
+      json: boolean;
+      file?: string;
+    }
+  | {
+      help?: undefined;
+      kind: "import-vault";
+      source: string;
+      apply: boolean;
+      json: boolean;
+    };
+
+export function parseCommand(argv: string[]): ParsedCommand {
   const { values, positionals, tokens } = parseOptions(argv);
   const entries = Object.entries(commands);
   const match = entries.find(([name]) =>
@@ -279,7 +320,7 @@ export function parseCommand(argv: string[]) {
     const listed = entries.filter(
       ([name]) => !prefix || name.startsWith(`${prefix} `),
     );
-    if (listed.length) return { help: help(listed) } as const;
+    if (listed.length) return { help: help(listed) };
   }
   if (!match) throw new Error("Missing or unknown command.");
   const [name, command] = match;
@@ -300,8 +341,17 @@ export function parseCommand(argv: string[]) {
   );
   if (!data.success)
     throw new Error(validationMessage(data.error, command.operand));
+  if (command.offline === "import-vault") {
+    return {
+      kind: "import-vault",
+      source: String(data.data.source),
+      apply: Boolean(data.data.apply),
+      json: values.json ?? false,
+    };
+  }
   return {
-    tool: command.tool,
+    kind: "mcp",
+    tool: command.tool ?? "",
     args: data.data,
     json: values.json ?? false,
     file: values.file,

@@ -15,7 +15,7 @@ export function isMissing(error: unknown): boolean {
   return error instanceof Error && "code" in error && error.code === "ENOENT";
 }
 
-function isSafeSegment(segment: string): boolean {
+export function isSafeSegment(segment: string): boolean {
   if (segment === ".." || /^\.git$/i.test(segment) || /[\0\\]/.test(segment))
     return false;
   if (process.platform !== "win32") return true;
