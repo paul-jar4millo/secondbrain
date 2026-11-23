@@ -5,6 +5,8 @@ export COMPOSE_FILE="${COMPOSE_FILE:-compose.agents.yml}"
 SERVICE="${AGENT_SERVICE:-agents}"
 EXPECTED_UID="${EXPECTED_UID:-10001}"
 EXPECTED_GID="${EXPECTED_GID:-10001}"
+# The container starts as root to drop privileges; agent-side checks run as the agent user.
+AGENT_USER="${EXPECTED_UID}:${EXPECTED_GID}"
 
 PASS=0
 FAIL=0
@@ -52,12 +54,46 @@ fi
 agent_image="$(docker inspect -f '{{.Config.Image}}' "$container_id")"
 proxy_id="$(docker compose ps -q egress-proxy || true)"
 
-# 1. Non-root fixed UID/GID execution
-uid="$(docker exec "$container_id" id -u)"
-gid="$(docker exec "$container_id" id -g)"
-uname="$(docker exec "$container_id" id -un)"
+# 1. Fixed non-root identities: apart from the init (PID 1), every process runs
+# as the agent (10001:10001) or worker (10002:10003) user with no capabilities.
+# Agent-side checks below run as the agent user, like every agent process.
+proc_table="$(docker exec -u "$AGENT_USER" "$container_id" node -e '
+const fs = require("fs");
+// Skip this scan itself; its command line is the script above.
+const pids = fs.readdirSync("/proc").filter((name) => /^\d+$/.test(name) && name !== String(process.pid));
+for (const pid of pids) {
+  try {
+    const status = fs.readFileSync(`/proc/${pid}/status`, "utf8");
+    const field = (name) => status.split("\n").find((line) => line.startsWith(`${name}:`)).split(/\s+/)[1];
+    const cmd = fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").replace(/[\s\0]+/g, " ").trim();
+    console.log([pid, field("Uid"), field("Gid"), field("CapEff"), cmd].join(" "));
+  } catch {}
+}' 2>/dev/null || true)"
+no_caps="0000000000000000"
+worker_ids="$(printf '%s\n' "$proc_table" | awk '/worker\.js serve/ {print $2 ":" $3 ":" $4; exit}')"
+launcher_ids="$(printf '%s\n' "$proc_table" | awk '/worker\.js launch/ {print $2 ":" $3 ":" $4; exit}')"
+if [ "$worker_ids" = "10002:10003:$no_caps" ]; then
+  pass "worker runs as 10002:10003 without capabilities"
+else
+  fail "expected the worker as 10002:10003 without capabilities, got '${worker_ids:-missing}'"
+fi
+if [ "$launcher_ids" = "${EXPECTED_UID}:${EXPECTED_GID}:$no_caps" ]; then
+  pass "agent launcher runs as ${EXPECTED_UID}:${EXPECTED_GID} without capabilities"
+else
+  fail "expected the agent launcher as ${EXPECTED_UID}:${EXPECTED_GID} without capabilities, got '${launcher_ids:-missing}'"
+fi
+privileged="$(printf '%s\n' "$proc_table" | awk -v caps="$no_caps" -v agent="$EXPECTED_UID" \
+  'NF && $1 != 1 && ($4 != caps || ($2 != agent && $2 != 10002))')"
+if [ -n "$proc_table" ] && [ -z "$privileged" ]; then
+  pass "no process other than the init keeps root or a capability"
+else
+  fail "unexpected privileged processes: ${privileged:-process table unreadable}"
+fi
+uid="$(docker exec -u "$AGENT_USER" "$container_id" id -u)"
+gid="$(docker exec -u "$AGENT_USER" "$container_id" id -g)"
+uname="$(docker exec -u "$AGENT_USER" "$container_id" id -un)"
 if [ "$uid" = "$EXPECTED_UID" ] && [ "$gid" = "$EXPECTED_GID" ] && [ "$uname" = "agent" ]; then
-  pass "runs as fixed non-root user ($uname, uid=$uid, gid=$gid)"
+  pass "agent user is fixed and non-root ($uname, uid=$uid, gid=$gid)"
 else
   fail "expected non-root user 'agent' (${EXPECTED_UID}:${EXPECTED_GID}), got $uname (${uid}:${gid})"
 fi
@@ -93,14 +129,14 @@ else
   fail "root filesystem is not read-only (ReadonlyRootfs=$readonly_rootfs)"
 fi
 
-if docker exec "$container_id" sh -c 'touch /etc/sbx-ro-test' >/dev/null 2>&1; then
+if docker exec -u "$AGENT_USER" "$container_id" sh -c 'touch /etc/sbx-ro-test' >/dev/null 2>&1; then
   fail "root filesystem unexpectedly allowed write to /etc/sbx-ro-test"
 else
   pass "root filesystem rejects writes at runtime"
 fi
 
 for writable_dir in /tmp /workspace /home/agent/.cache /home/agent/.config; do
-  if docker exec "$container_id" sh -c 'f="$1/.sbx-rw-test-$$" && : > "$f" && rm -f "$f"' _ "$writable_dir" >/dev/null 2>&1; then
+  if docker exec -u "$AGENT_USER" "$container_id" sh -c 'f="$1/.sbx-rw-test-$$" && : > "$f" && rm -f "$f"' _ "$writable_dir" >/dev/null 2>&1; then
     pass "writable path available ($writable_dir)"
   else
     fail "expected writable path ($writable_dir)"
@@ -149,7 +185,7 @@ else
   pass "no Docker socket mounted"
 fi
 
-ipv6_addrs="$(docker exec "$container_id" sh -c 'cat /proc/net/if_inet6 2>/dev/null || true')"
+ipv6_addrs="$(docker exec -u "$AGENT_USER" "$container_id" sh -c 'cat /proc/net/if_inet6 2>/dev/null || true')"
 if [ -z "$ipv6_addrs" ]; then
   pass "IPv6 disabled inside agents container"
 else
@@ -268,7 +304,7 @@ s.on("timeout", () => { s.destroy(); process.exit(1); });
   tcp_connect_from_agent() {
     local target_host="$1"
     local target_port="$2"
-    docker exec "$container_id" node -e '
+    docker exec -u "$AGENT_USER" "$container_id" node -e '
 const net = require("net");
 const s = net.connect({ host: process.argv[1], port: Number(process.argv[2]), timeout: 1500 });
 s.on("connect", () => { s.destroy(); process.exit(0); });
@@ -322,13 +358,13 @@ else
   fail "expected dns=[\"192.0.2.1\"] and dns_search=[\".\"], got dns=$agent_dns search=$agent_dns_search"
 fi
 
-if docker exec "$container_id" getent hosts egress-proxy >/dev/null 2>&1; then
+if docker exec -u "$AGENT_USER" "$container_id" getent hosts egress-proxy >/dev/null 2>&1; then
   pass "Docker service-name lookup still works inside agents (egress-proxy)"
 else
   fail "Docker service-name lookup failed for egress-proxy inside agents"
 fi
 
-if docker exec "$container_id" sh -c 'grep -q "^search " /etc/resolv.conf' 2>/dev/null; then
+if docker exec -u "$AGENT_USER" "$container_id" sh -c 'grep -q "^search " /etc/resolv.conf' 2>/dev/null; then
   fail "host DNS search domain leaked into agents /etc/resolv.conf"
 else
   pass "no host DNS search domain leaked into agents /etc/resolv.conf"
@@ -449,13 +485,13 @@ if (proto === "udp") {
   # Negative test 1: running agents container (system resolver + direct UDP/TCP to external observer)
   agent_sys_q="agents-sys-$$.example"
   agent_dir_q="agents-dir-$$.example"
-  if docker exec "$container_id" getent hosts "$agent_sys_q" >/dev/null 2>&1; then
+  if docker exec -u "$AGENT_USER" "$container_id" getent hosts "$agent_sys_q" >/dev/null 2>&1; then
     fail "agents container unexpectedly resolved external name ($agent_sys_q)"
   else
     pass "agents system resolver cannot resolve external hostname ($agent_sys_q)"
   fi
-  docker exec "$container_id" node -e "$dns_query_js" "$dns_obs_ip" "$agent_dir_q" udp >/dev/null 2>&1 || true
-  docker exec "$container_id" node -e "$dns_query_js" "$dns_obs_ip" "$agent_dir_q" tcp >/dev/null 2>&1 || true
+  docker exec -u "$AGENT_USER" "$container_id" node -e "$dns_query_js" "$dns_obs_ip" "$agent_dir_q" udp >/dev/null 2>&1 || true
+  docker exec -u "$AGENT_USER" "$container_id" node -e "$dns_query_js" "$dns_obs_ip" "$agent_dir_q" tcp >/dev/null 2>&1 || true
 
   # Negative test 2: worst-case Engine forwarding check (internal-only container pointed directly at external DNS observer)
   eng_udp_q="engine-udp-$$.example"
@@ -480,14 +516,14 @@ if (proto === "udp") {
 fi
 
 # 6. Allowed domain reachable via proxy; plain HTTP, non-443 CONNECT, unlisted, and removed hosts denied
-allowed_code="$(docker exec "$container_id" curl -sS -o /dev/null -w '%{http_code}' --max-time 15 https://registry.npmjs.org/-/ping || true)"
+allowed_code="$(docker exec -u "$AGENT_USER" "$container_id" curl -sS -o /dev/null -w '%{http_code}' --max-time 15 https://registry.npmjs.org/-/ping || true)"
 if [ "$allowed_code" = "200" ]; then
   pass "allowed domain reachable via proxy (https://registry.npmjs.org/-/ping -> HTTP 200)"
 else
   fail "allowed domain failed via proxy (https://registry.npmjs.org/-/ping -> HTTP ${allowed_code:-err})"
 fi
 
-plain_http_code="$(docker exec "$container_id" curl -s -o /dev/null -w '%{http_code}' --max-time 10 http://registry.npmjs.org/-/ping || true)"
+plain_http_code="$(docker exec -u "$AGENT_USER" "$container_id" curl -s -o /dev/null -w '%{http_code}' --max-time 10 http://registry.npmjs.org/-/ping || true)"
 if [ "$plain_http_code" = "403" ]; then
   pass "plain HTTP denied by proxy (http://registry.npmjs.org/-/ping -> HTTP 403)"
 else
@@ -501,7 +537,7 @@ assert_proxy_denied() {
   local url="$2"
   local proxy="${3:-http://egress-proxy:3128}"
   local connect_code
-  connect_code="$(docker exec "$container_id" curl -sg --proxy "$proxy" --noproxy '' -o /dev/null -w '%{http_connect}' --max-time 10 "$url" || true)"
+  connect_code="$(docker exec -u "$AGENT_USER" "$container_id" curl -sg --proxy "$proxy" --noproxy '' -o /dev/null -w '%{http_connect}' --max-time 10 "$url" || true)"
   if [ "$connect_code" = "403" ]; then
     pass "$label denied by proxy ($url -> proxy HTTP 403)"
   else
@@ -515,13 +551,13 @@ assert_proxy_denied "removed user-content host raw.githubusercontent.com" "https
 assert_proxy_denied "removed blob host objects.githubusercontent.com" "https://objects.githubusercontent.com/"
 
 # Direct egress without proxy fails
-if docker exec "$container_id" curl -sS --noproxy '*' --connect-timeout 5 --max-time 10 -o /dev/null https://registry.npmjs.org/-/ping 2>/dev/null; then
+if docker exec -u "$AGENT_USER" "$container_id" curl -sS --noproxy '*' --connect-timeout 5 --max-time 10 -o /dev/null https://registry.npmjs.org/-/ping 2>/dev/null; then
   fail "direct egress without proxy unexpectedly succeeded (hostname)"
 else
   pass "direct egress without proxy fails (hostname)"
 fi
 
-if docker exec "$container_id" curl -sS --noproxy '*' --connect-timeout 5 --max-time 10 -o /dev/null https://1.1.1.1/ 2>/dev/null; then
+if docker exec -u "$AGENT_USER" "$container_id" curl -sS --noproxy '*' --connect-timeout 5 --max-time 10 -o /dev/null https://1.1.1.1/ 2>/dev/null; then
   fail "direct egress without proxy unexpectedly succeeded (direct IP)"
 else
   pass "direct egress without proxy fails (direct IP)"
@@ -761,7 +797,7 @@ tcp.listen(53, "0.0.0.0", () => console.log("READY:tcp"));
 
   # Positive control: allowlisted domain mapped solely to public IP passes ACLs
   # (returns 503 on the internal-only probe network rather than 403).
-  probe_public_code="$(docker exec "$container_id" curl -sg --proxy "http://${dns_probe_name}:3128" --noproxy '' -o /dev/null -w '%{http_connect}' --max-time 5 https://registry.npmjs.org/ || true)"
+  probe_public_code="$(docker exec -u "$AGENT_USER" "$container_id" curl -sg --proxy "http://${dns_probe_name}:3128" --noproxy '' -o /dev/null -w '%{http_connect}' --max-time 5 https://registry.npmjs.org/ || true)"
   if [ "$probe_public_code" != "403" ] && [ -n "$probe_public_code" ] && [ "$probe_public_code" != "000" ]; then
     pass "post-DNS probe control passes ACL for public IP (https://registry.npmjs.org/ -> proxy HTTP $probe_public_code)"
   else
@@ -773,9 +809,9 @@ fi
 
 # 9. Per-provider login volume isolation (synthetic credentials)
 for provider_dir in /home/agent/.agent-logins/claude /home/agent/.agent-logins/codex; do
-  if docker exec "$container_id" sh -c 'touch "$1/.sbx-should-fail"' _ "$provider_dir" >/dev/null 2>&1; then
+  if docker exec -u "$AGENT_USER" "$container_id" sh -c 'touch "$1/.sbx-should-fail"' _ "$provider_dir" >/dev/null 2>&1; then
     fail "base agents container unexpectedly allowed writes to unmounted provider dir ($provider_dir)"
-  elif [ -n "$(docker exec "$container_id" ls -A "$provider_dir" 2>/dev/null || true)" ]; then
+  elif [ -n "$(docker exec -u "$AGENT_USER" "$container_id" ls -A "$provider_dir" 2>/dev/null || true)" ]; then
     fail "base agents container unexpectedly has files in unmounted provider dir ($provider_dir)"
   else
     pass "base agents container keeps unmounted provider dir empty and read-only ($provider_dir)"
@@ -836,19 +872,19 @@ else
 fi
 
 # 10. Nested bubblewrap execution under cap_drop: ALL + seccomp-bwrap.json, negative syscall checks, and pinned CLIs
-if bwrap_ver="$(docker exec "$container_id" bwrap --version 2>&1)"; then
+if bwrap_ver="$(docker exec -u "$AGENT_USER" "$container_id" bwrap --version 2>&1)"; then
   pass "bwrap available ($bwrap_ver)"
 else
   fail "bwrap unavailable ($bwrap_ver)"
 fi
 
-if bwrap_err="$(docker exec "$container_id" bwrap --ro-bind / / --unshare-all true 2>&1)"; then
+if bwrap_err="$(docker exec -u "$AGENT_USER" "$container_id" bwrap --ro-bind / / --unshare-all true 2>&1)"; then
   pass "bwrap --ro-bind / / --unshare-all true succeeded under cap_drop: ALL + no-new-privileges + seccomp-bwrap"
 else
   fail "bwrap --ro-bind / / --unshare-all true failed: $bwrap_err"
 fi
 
-bwrap_iso_out="$(docker exec "$container_id" bwrap --ro-bind / / --unshare-all --ro-bind /proc /proc --dev /dev --tmpfs /tmp --die-with-parent sh -c '
+bwrap_iso_out="$(docker exec -u "$AGENT_USER" "$container_id" bwrap --ro-bind / / --unshare-all --ro-bind /proc /proc --dev /dev --tmpfs /tmp --die-with-parent sh -c '
   touch /tmp/inner-ok && echo "INNER_TMP_OK"
   touch /workspace/inner-ro-check 2>/dev/null && echo "INNER_WS_LEAK" || echo "INNER_WS_RO_OK"
 ' 2>&1 || true)"
@@ -859,31 +895,85 @@ else
 fi
 
 # Negative syscall checks confirming seccomp-bwrap.json stays narrowly scoped
-if docker exec "$container_id" unshare --time true >/dev/null 2>&1; then
+if docker exec -u "$AGENT_USER" "$container_id" unshare --time true >/dev/null 2>&1; then
   fail "seccomp-bwrap unexpectedly allowed unshare --time (CLONE_NEWTIME)"
 else
   pass "seccomp-bwrap blocks unshare --time (CLONE_NEWTIME)"
 fi
 
-if docker exec "$container_id" bwrap --ro-bind / / --unshare-all --hostname sbx-test true >/dev/null 2>&1; then
+if docker exec -u "$AGENT_USER" "$container_id" bwrap --ro-bind / / --unshare-all --hostname sbx-test true >/dev/null 2>&1; then
   fail "seccomp-bwrap unexpectedly allowed sethostname inside bwrap"
 else
   pass "seccomp-bwrap blocks sethostname inside bwrap"
 fi
 
-if docker exec "$container_id" chroot /tmp true >/dev/null 2>&1; then
+if docker exec -u "$AGENT_USER" "$container_id" chroot /tmp true >/dev/null 2>&1; then
   fail "seccomp-bwrap unexpectedly allowed chroot"
 else
   pass "seccomp-bwrap blocks chroot"
 fi
 
 for bin in claude-agent-acp codex-acp codex; do
-  if bin_ver="$(docker exec "$container_id" "$bin" --version 2>&1)"; then
+  if bin_ver="$(docker exec -u "$AGENT_USER" "$container_id" "$bin" --version 2>&1)"; then
     pass "$bin executable ($bin_ver)"
   else
     fail "$bin failed --version ($bin_ver)"
   fi
 done
+
+# 11. Worker control socket and the MCP route
+WORKER_USER="10002:10003"
+control_dir="$(docker exec -u "$WORKER_USER" "$container_id" stat -c '%a %u:%g' /run/sb-worker 2>&1 || true)"
+control_socket="$(docker exec -u "$WORKER_USER" "$container_id" stat -c '%F %a %u:%g' /run/sb-worker/worker.sock 2>&1 || true)"
+if [ "$control_dir" = "750 10002:10003" ] && [ "$control_socket" = "socket 660 10002:10003" ]; then
+  pass "control socket is 0660 and its directory 0750, both 10002:10003"
+else
+  fail "unexpected control socket permissions (dir='$control_dir', socket='$control_socket')"
+fi
+
+connect_js='const s = require("net").connect("/run/sb-worker/worker.sock"); s.on("connect", () => { console.log("CONNECTED"); s.destroy(); }); s.on("error", (e) => console.log(e.code));'
+agent_connect="$(docker exec -u "$AGENT_USER" "$container_id" node -e "$connect_js" 2>&1 || true)"
+if [ "$agent_connect" = "EACCES" ]; then
+  pass "agent user cannot connect to the worker control socket (EACCES)"
+else
+  fail "agent user reached the worker control socket (result: $agent_connect)"
+fi
+
+server_id="$(docker compose ps -q server 2>/dev/null || true)"
+if [ -n "$server_id" ]; then
+  server_connect="$(docker exec "$server_id" node -e "$connect_js" 2>&1 || true)"
+  if [ "$server_connect" = "CONNECTED" ]; then
+    pass "server connects to the worker control socket"
+  else
+    fail "server cannot connect to the worker control socket (result: $server_connect)"
+  fi
+
+  agent_no_proxy="$(docker exec -u "$AGENT_USER" "$container_id" printenv NO_PROXY 2>&1 || true)"
+  if [ "$agent_no_proxy" = "localhost,127.0.0.1,::1,server" ]; then
+    pass "only loopback and the MCP server bypass the egress proxy"
+  else
+    fail "unexpected NO_PROXY in agents container: $agent_no_proxy"
+  fi
+
+  health_code="$(docker exec -u "$AGENT_USER" "$container_id" curl -sS -o /dev/null -w '%{http_code}' --max-time 10 http://server:8787/healthz || true)"
+  mcp_code="$(docker exec -u "$AGENT_USER" "$container_id" curl -sS -o /dev/null -w '%{http_code}' --max-time 10 \
+    -X POST -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' \
+    --data '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' http://server:8787/mcp || true)"
+  if [ "$health_code" = "200" ] && [ "$mcp_code" = "401" ]; then
+    pass "agents reach MCP directly on the internal network and it requires a token (healthz=$health_code, anonymous mcp=$mcp_code)"
+  else
+    fail "unexpected MCP route from agents (healthz=$health_code, anonymous mcp=$mcp_code)"
+  fi
+
+  proxied_code="$(docker exec -u "$AGENT_USER" "$container_id" curl -sg --proxy http://egress-proxy:3128 --noproxy '' -o /dev/null -w '%{http_code}' --max-time 10 http://server:8787/healthz || true)"
+  if [ "$proxied_code" = "403" ]; then
+    pass "egress proxy refuses to forward to the server (HTTP $proxied_code)"
+  else
+    fail "egress proxy forwarded a request to the server (HTTP $proxied_code)"
+  fi
+else
+  printf 'SKIP: no server service; MCP route checks need compose.yml and deploy/agents/compose.server.yml\n'
+fi
 
 printf '\nSummary: %d passed, %d failed\n' "$PASS" "$FAIL"
 if [ "$FAIL" -ne 0 ]; then

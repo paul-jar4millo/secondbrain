@@ -8,7 +8,7 @@ Each layer has a distinct job, explicit assumptions, and a runtime verification 
 
 1. **Docker container and network boundary (`compose.agents.yml` + `Dockerfile.agents`)**
    - Limits what the process can reach on the host and LAN.
-   - Runs as fixed non-root user `agent` (`10001:10001`), with `read_only: true`, bounded `tmpfs` mounts for `/tmp`, `/home/agent/.cache`, and `/home/agent/.config` (`XDG_CONFIG_HOME`), `cpus`/`mem_limit`/`pids_limit`, `cap_drop: [ALL]`, `no-new-privileges:true`, no Docker socket, and no vault notes or SQLite mounts.
+   - Agent processes run as fixed non-root user `agent` (`10001:10001`); the worker that owns the control socket runs as `sbworker` (`10002:10003`) (see [Worker and control socket](#worker-and-control-socket)). The container has `read_only: true`, bounded `tmpfs` mounts for `/tmp`, `/home/agent/.cache`, and `/home/agent/.config` (`XDG_CONFIG_HOME`), `cpus`/`mem_limit`/`pids_limit`, `cap_drop: [ALL]` plus only `SETUID`/`SETGID` for the start-up identity drop, `no-new-privileges:true`, no Docker socket, and no vault notes or SQLite mounts.
    - Attached **only** to `agents-internal` (`172.30.240.0/28`), an `internal: true` bridge network with IPv6 disabled (`enable_ipv6: false` and container `net.ipv6.conf.*.disable_ipv6=1`), IP masquerade disabled, and host bridge IP assignment disabled (`com.docker.network.bridge.inhibit_ipv4=true` on Docker Engine >= 26 plus `com.docker.network.bridge.gateway_mode_ipv4=isolated` on Docker Engine >= 28).
    - Proxy-only DNS resolution: `agents` overrides host nameservers and search domains with `dns: [192.0.2.1]` (RFC 5737 TEST-NET-1 unroutable placeholder) and `dns_search: ["."]`. Docker's embedded resolver (`127.0.0.11`) resolves only container service names (`egress-proxy`) and suppresses external forwarding on `internal: true` networks (verified with a disposable UDP/TCP DNS observer in `check.sh`).
    - **Proved by:** `tests/sandbox/check.sh` sections 1–5 (container inspection, synthetic host listener reachability positive/negative control, and disposable UDP/TCP DNS observer).
@@ -42,12 +42,26 @@ Each provider has its own dedicated named volume overlay:
 - [provider-claude.yml](provider-claude.yml) — mounts only `agent-login-claude:/home/agent/.agent-logins/claude`
 - [provider-codex.yml](provider-codex.yml) — mounts only `agent-login-codex:/home/agent/.agent-logins/codex`
 
-How the ACP runner (PR 9) chooses the volume:
+How the runner uses the volume:
 
-- Each role profile in `SB_RUNNER_PROFILES_FILE` declares a single `provider` (`claude` or `codex`).
-- A worker instance starts with only the overlay/volume for that role's provider (or a per-role volume `agent-login-<role>` when distinct roles share a provider), never mounting both providers' login volumes into the same container.
-- Before real credentials are used in production, PR 9 will additionally enforce the dual-UID worker supervisor / ACP child split and verify `0660` worker control socket denial and role-scoped MCP-only access.
+- Each role profile in `SB_RUNNER_PROFILES_FILE` declares a single `provider` (`claude` or `codex`), which the worker maps to its executable through [providers.json](providers.json).
+- The stack starts with exactly one provider overlay, so its agents container never holds both providers' login volumes. Roles of the other provider need their own stack.
 - **Proved by:** `tests/sandbox/check.sh` section 9 (base container mounts neither volume; synthetic Claude and Codex volumes are isolated from each other and the non-active path stays empty and read-only).
+
+## Worker and control socket
+
+The server (in its own container) runs the agent runner; agent processes run here. [start.sh](start.sh) starts as root with only `CAP_SETUID` and `CAP_SETGID` and splits into two processes that keep no capability:
+
+| Process | Identity | Job |
+| --- | --- | --- |
+| `worker.js serve` | `sbworker` `10002:10003` | Owns `/run/sb-worker/worker.sock` (mode `0660`, directory `0750`) on the `agent-control` volume shared with the server. Checks each launch request, maps its provider to the approved executable in `providers.json`, keeps the workspace under `/workspace`, and relays stdio. |
+| `worker.js launch` | `agent` `10001:10001` | Starts and stops agent processes (one process group each) on request from `serve`, over a pipe the two inherit from `start.sh`. |
+
+The server joins group `10003` (`group_add` in [compose.server.yml](compose.server.yml)); the agent user is in neither group, so agent processes cannot open the socket or its directory. The JSON-lines protocol is described in `src/runner/protocol.ts`. A connection that closes before its agent exits stops that agent, and the launcher starts a new agent only after earlier stops have finished. If either process dies, the container restarts and every agent process ends with it.
+
+Agents reach MCP at `http://server:8787/mcp` on `agents-internal`. `server` is the only name besides loopback in `NO_PROXY`; everything else goes through the egress proxy, which refuses the server. The role's MCP token reaches the agent only inside the ACP `session/new` request, never on disk in this container.
+
+- **Proved by:** `tests/sandbox/check.sh` sections 1 and 11 (process identities and capabilities, socket ownership and modes, `EACCES` for the agent user, server positive control, `NO_PROXY`, direct MCP reachability with a token required, proxy refusal), and `tests/sandbox/e2e.sh` (a fake ACP agent delegated over MCP runs as `10001:10001` in this container and writes a note through MCP).
 
 ## Default allowlist rationale
 
@@ -96,10 +110,17 @@ docker compose -f compose.agents.yml -f deploy/agents/provider-claude.yml up -d
 docker compose -f compose.agents.yml -f deploy/agents/provider-codex.yml up -d
 ```
 
-When the server Compose file is added, the files can be merged without changing `compose.agents.yml`:
+To run delegated tasks, merge the server, this sandbox and the server wiring (setup in [docs/deploy.md](../../docs/deploy.md#agents-sandbox)):
 
 ```sh
-docker compose -f compose.yml -f compose.agents.yml up -d
+docker compose -f compose.yml -f compose.agents.yml -f deploy/agents/compose.server.yml \
+  -f deploy/agents/provider-claude.yml up -d
+```
+
+End-to-end check of that combined stack with synthetic data and a fake ACP agent (it also runs `check.sh`), on a disposable Docker host:
+
+```sh
+bash tests/sandbox/e2e.sh
 ```
 
 ## Updating allowlists and pinned digests
@@ -117,5 +138,6 @@ docker compose -f compose.yml -f compose.agents.yml up -d
 - **Squid DNS rebinding window:** Squid 6.14 checks all resolved A/AAAA addresses in `ipcache` at `http_access` evaluation time (`src/acl/DestinationIp.cc`). A compromised allowlisted domain returning `TTL=0` alternating records could still race between `http_access` and connect. Mitigation: keep the allowlist restricted to trusted exact hostnames; full connect-time IP enforcement would require proxy-scoped `nftables` egress rules or a custom Node `CONNECT` proxy.
 - **Opaque `CONNECT` tunnels:** Without `ssl_bump`, Squid governs destination `host:443` only, not TLS SNI/Host identity or HTTP request paths inside the tunnel. Allowed GitHub hosts can serve user-controlled repositories and accept writes if credentials are present inside a task.
 - **Build-time package drift:** Base and Squid images are pinned by digest and npm CLIs are pinned to exact top-level versions with `--ignore-scripts`, while Debian `apt` packages and npm transitive sub-dependencies still resolve from upstream repositories at image build time (no offline apt snapshot or separate CLI lockfile yet).
-- **Deferred to PR 9 (ACP runner):** Dual-UID worker supervisor vs ACP child split, `0660` worker control socket denial check, role-scoped MCP-only access check, and end-to-end Claude Code (`enableWeakerNestedSandbox: true`) / Codex Landlock task runs.
+- **Agent processes share one UID:** every agent runs as `agent` (`10001`), like the launcher that starts them. An agent can signal the launcher or another agent; killing the launcher restarts the container. With Yama `ptrace_scope` 1 (the common default) an agent cannot trace the launcher, its ancestor. One run at a time keeps this within a single task.
+- **Not yet run with real providers:** end-to-end Claude Code (`enableWeakerNestedSandbox: true`) and Codex Landlock task runs need a real login; see the owner smoke test in `docs/deploy.md`.
 - **Owner decision if nested `bwrap` is ever removed:** Keeping `seccomp-bwrap.json` preserves the two-layer sandbox. Dropping `bwrap` for Claude to rely on Docker alone requires owner approval.

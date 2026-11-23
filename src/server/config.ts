@@ -1,3 +1,4 @@
+import { isAbsolute } from "node:path";
 import { z } from "zod";
 
 export const LOG_LEVELS = [
@@ -21,6 +22,7 @@ export interface ServerConfig {
   mcpAllowedOrigins?: string[];
   mcpUrl?: string;
   runnerProfilesFile?: string;
+  runnerSocket?: string;
   notesDir?: string;
   notesRemote?: string;
   notesBranch?: string;
@@ -165,6 +167,10 @@ const envSchema = z.object({
     return url.pathname === "/mcp" && !url.search && !url.hash;
   }, "must point to /mcp without query parameters or a fragment"),
   SB_RUNNER_PROFILES_FILE: optionalTrimmedString,
+  SB_RUNNER_SOCKET: optionalTrimmedString.refine(
+    (value) => value === undefined || isAbsolute(value),
+    "must be an absolute path",
+  ),
   SB_NOTES_DIR: optionalTrimmedString,
   SB_NOTES_REMOTE: optionalTrimmedString,
   SB_NOTES_BRANCH: optionalTrimmedString,
@@ -201,6 +207,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
       mcpAllowedOrigins: parsed.SB_MCP_ALLOWED_ORIGINS,
     }),
     ...(parsed.SB_MCP_URL && { mcpUrl: parsed.SB_MCP_URL }),
+    ...(parsed.SB_RUNNER_SOCKET && { runnerSocket: parsed.SB_RUNNER_SOCKET }),
     ...(parsed.SB_RUNNER_PROFILES_FILE && {
       runnerProfilesFile: parsed.SB_RUNNER_PROFILES_FILE,
     }),

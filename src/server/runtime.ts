@@ -3,7 +3,9 @@ import { join } from "node:path";
 import type { FastifyBaseLogger } from "fastify";
 import pino from "pino";
 import { AgentRunner } from "../runner/index.js";
+import { launchLocalAgent } from "../runner/launcher.js";
 import { loadRunnerProfiles } from "../runner/profiles.js";
+import { createSocketLauncher } from "../runner/socket-launcher.js";
 import { createAlertersFromConfig } from "./alerts.js";
 import { buildApp } from "./app.js";
 import { loadCredentials } from "./auth/credentials.js";
@@ -115,7 +117,12 @@ export async function buildServer(
   const profiles = await loadRunnerProfiles(
     config.runnerProfilesFile,
     credentials,
+    { sandboxed: config.runnerSocket !== undefined },
   );
+  // With a worker socket, agents run in the agents container, not here.
+  const launch = config.runnerSocket
+    ? createSocketLauncher(config.runnerSocket)
+    : launchLocalAgent;
   if (profiles.size > 0 && !config.mcpUrl) {
     throw new ConfigError("SB_MCP_URL is required for configured runner roles");
   }
@@ -156,7 +163,13 @@ export async function buildServer(
   const db = openDatabase(join(config.dataDir, "secondbrain.sqlite"));
   try {
     await registry.report("sqlite", { state: "ok" });
-    const runner = new AgentRunner(db, registry, profiles, config.mcpUrl);
+    const runner = new AgentRunner(
+      db,
+      registry,
+      profiles,
+      config.mcpUrl,
+      launch,
+    );
     const app = buildApp({
       config,
       registry,
