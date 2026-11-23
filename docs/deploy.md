@@ -191,17 +191,24 @@ along with `SB_CREDENTIALS_HOST_FILE`, `SB_GIT_CREDENTIALS_HOST_FILE` and
    and `permission` answers the agent's ACP permission requests (`reject` by
    default).
 
-3. **One combined stack.** Add `SB_ENV_FILE` and the compose files to your
-   external `.env`, with the overlay of the provider your roles use
-   (`provider-codex.yml` for Codex):
+3. **One combined stack.** Add `SB_ENV_FILE`, the compose files with the
+   overlay of the provider your roles use (`provider-codex.yml` for Codex),
+   and absolute host paths for the secret files and the runner directory to
+   your external `.env`:
 
    ```sh
    SB_ENV_FILE=/srv/secondbrain/.env
    COMPOSE_FILE=compose.yml:compose.agents.yml:deploy/agents/compose.server.yml:deploy/agents/provider-claude.yml
+   SB_CREDENTIALS_HOST_FILE=/srv/secondbrain/credentials.json
+   SB_GIT_CREDENTIALS_HOST_FILE=/srv/secondbrain/git-credentials
+   SB_RUNNER_HOST_DIR=/srv/secondbrain/runner
    ```
 
-   `docker compose --env-file /srv/secondbrain/.env` then merges them and
-   loads the external `.env` without placing any `.env` file in the checkout.
+   Compose resolves relative paths against the checkout, not against the
+   folder that holds `.env`, so these three must be absolute.
+   `docker compose --env-file /srv/secondbrain/.env` then merges the files
+   and loads the external `.env` without placing any `.env` file in the
+   checkout.
    Build the agents image and start everything:
 
    ```sh
@@ -240,10 +247,19 @@ along with `SB_CREDENTIALS_HOST_FILE`, `SB_GIT_CREDENTIALS_HOST_FILE` and
    reach `succeeded`, `/status` to show `agents` as `ok`, and the note to show
    UID `10001` and the agents container's hostname.
 
-6. **Verify the isolation on this host** with the stack running:
-   `bash tests/sandbox/check.sh` (it reads `COMPOSE_FILE` from the
-   environment, so export the same value first). It only inspects the
-   mounted provider login volume and never writes into it.
+6. **Verify the isolation on this host** with the stack running. The script
+   calls `docker compose` without `--env-file`, so export the same
+   `COMPOSE_FILE` and `SB_ENV_FILE` first; without `SB_ENV_FILE`, Compose
+   looks for a `.env` in the checkout and stops:
+
+   ```sh
+   export SB_ENV_FILE=/srv/secondbrain/.env
+   export COMPOSE_FILE=compose.yml:compose.agents.yml:deploy/agents/compose.server.yml:deploy/agents/provider-claude.yml
+   bash tests/sandbox/check.sh
+   ```
+
+   It only inspects the mounted provider login volume and never writes into
+   it.
 
 If `/status` shows `agents` as degraded with `worker_lost`, the agents
 container restarted during a run (the worker restarts it whenever it cannot
