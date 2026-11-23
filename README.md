@@ -59,6 +59,12 @@ For tailnet access, add the intended hostname or IP to `SB_ALLOWED_HOSTS`.
 For browser clients, set `SB_MCP_ALLOWED_ORIGINS` to the exact allowed
 HTTP(S) origins. Both settings accept comma-separated lists.
 
+## Finance ledger
+
+Grant `finance:read` to list accounts, balances, and movements. Grant
+`finance:write` to create or close accounts and record movements. Finance writes
+use an idempotency key. Correct a posted movement with a reversal.
+
 ## sb CLI
 
 Set `SB_MCP_URL` to the full endpoint URL, such as
