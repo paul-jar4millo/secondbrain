@@ -114,12 +114,7 @@ it("delegates over MCP with the selected role token and reports agent failures",
   await writeFile(
     credentialsFile,
     JSON.stringify([
-      {
-        roleId: "owner",
-        token: ownerToken,
-        scopes: scopes.filter((scope) => !scope.startsWith("runs:")),
-        gitAuthor,
-      },
+      { roleId: "owner", token: ownerToken, scopes, gitAuthor },
       {
         roleId: "agent",
         tokenSha256: sha256(agentToken),
@@ -590,6 +585,26 @@ it("refuses to start when a non-owner credential holds notes:sync", async () => 
     /notes:sync is reserved for the owner credential/,
   );
 });
+
+it.each(["delegate:run", "runs:read"])(
+  "refuses to start when the owner lacks the explicit %s scope",
+  async (missing) => {
+    await writeFile(
+      credentialsFile,
+      JSON.stringify([
+        {
+          roleId: "owner",
+          token: ownerToken,
+          scopes: scopes.filter((scope) => scope !== missing),
+          gitAuthor,
+        },
+      ]),
+    );
+    await expect(start().then(() => undefined)).rejects.toThrow(
+      /owner credential requires all scopes/,
+    );
+  },
+);
 
 it("reads, searches, paginates and writes notes with hash checks", async () => {
   await start();

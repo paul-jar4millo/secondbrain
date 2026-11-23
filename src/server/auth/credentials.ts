@@ -4,7 +4,7 @@ import { z } from "zod";
 import { ConfigError } from "../config.js";
 import type { GitIdentity } from "../notes/index.js";
 
-const stageOneAScopes = [
+export const scopes = [
   "notes:read",
   "notes:write",
   "tasks:read",
@@ -15,8 +15,9 @@ const stageOneAScopes = [
   "notes:sync",
   "finance:read",
   "finance:write",
+  "delegate:run",
+  "runs:read",
 ] as const;
-export const scopes = [...stageOneAScopes, "runs:write", "runs:read"] as const;
 
 export type Scope = (typeof scopes)[number];
 export interface Credential {
@@ -110,14 +111,10 @@ export function parseCredentials(input: unknown) {
         "Invalid SB_CREDENTIALS_FILE: notes:sync is reserved for the owner credential",
       );
     }
-    if (roleId === "owner") {
-      if (stageOneAScopes.some((scope) => !allowedScopes.has(scope))) {
-        throw new ConfigError(
-          "Invalid SB_CREDENTIALS_FILE: owner credential requires all Stage 1a scopes",
-        );
-      }
-      // Existing owner rosters already grant full access for their deployed stage.
-      for (const scope of scopes) allowedScopes.add(scope);
+    if (roleId === "owner" && allowedScopes.size !== scopes.length) {
+      throw new ConfigError(
+        "Invalid SB_CREDENTIALS_FILE: owner credential requires all scopes",
+      );
     }
     digests.add(key);
     roleIds.add(roleId);

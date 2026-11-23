@@ -1,7 +1,7 @@
 import type { SessionUpdate, ToolKind } from "@agentclientprotocol/sdk";
 import { messageLimit, type RunEvent } from "./store.js";
 
-const maxUpdates = 1000;
+const maxEvents = 1000;
 // Keep room for a split bearer token and redact before truncating text.
 const textBufferLimit = messageLimit + 1024;
 const redact = (text: string, token: string) =>
@@ -21,9 +21,27 @@ export function createEventRecorder(
   let truncated = false;
   const toolKinds = new Map<string, ToolKind>();
 
+  function record(event: RunEvent) {
+    if (count < maxEvents) {
+      append(event);
+    } else if (count === maxEvents) {
+      append({
+        kind: "error",
+        payload: {
+          code: "events_truncated",
+          message: "Additional agent updates were omitted",
+        },
+      });
+      toolKinds.clear();
+    } else {
+      return;
+    }
+    count += 1;
+  }
+
   function flush() {
     if (text)
-      append({
+      record({
         kind: "message",
         payload: { text: redact(text, token).slice(0, messageLimit) },
       });
@@ -33,20 +51,7 @@ export function createEventRecorder(
   return {
     flush,
     update(update: SessionUpdate) {
-      count += 1;
-      if (count > maxUpdates) {
-        if (count === maxUpdates + 1) {
-          flush();
-          append({
-            kind: "error",
-            payload: {
-              code: "events_truncated",
-              message: "Additional agent updates were omitted",
-            },
-          });
-        }
-        return;
-      }
+      if (count > maxEvents) return;
       if (
         update.sessionUpdate === "agent_message_chunk" &&
         update.content.type === "text"
@@ -61,13 +66,18 @@ export function createEventRecorder(
         update.sessionUpdate === "tool_call" ||
         update.sessionUpdate === "tool_call_update"
       ) {
-        flush();
-        truncated = false;
         const name = update.kind ?? toolKinds.get(update.toolCallId) ?? "other";
         const state =
           update.status ??
           (update.sessionUpdate === "tool_call" ? "pending" : undefined);
-        if (state) append({ kind: "tool", payload: { name, state } });
+        if (!state) {
+          if (update.kind && toolKinds.has(update.toolCallId))
+            toolKinds.set(update.toolCallId, update.kind);
+          return;
+        }
+        flush();
+        truncated = false;
+        record({ kind: "tool", payload: { name, state } });
         if (state === "completed" || state === "failed")
           toolKinds.delete(update.toolCallId);
         else toolKinds.set(update.toolCallId, name);

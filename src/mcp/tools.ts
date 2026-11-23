@@ -218,7 +218,7 @@ export function createTools({
         },
       ),
       delegate: tool(
-        "runs:write",
+        "delegate:run",
         "Start one agent on a task. Reuse the same start key to retry that request",
         delegateSchema,
         (input, { roleId }) => runner.delegate(input, roleId),

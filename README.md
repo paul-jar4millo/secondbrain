@@ -43,9 +43,8 @@ The credential file is a JSON array. Generate a distinct high-entropy token
 for each role, for example with `openssl rand -hex 32`. Each entry supplies
 either `token` or its 64-character SHA-256 hex digest as `tokenSha256`.
 Client configuration always uses the original token. The `owner` role must
-include all ten stage 1a scopes. It also receives `runs:read` and
-`runs:write`. `notes:sync` is reserved for the `owner` credential. For other
-roles, grant the scopes their work needs.
+explicitly list all the scopes shown below. `notes:sync` is reserved for the
+`owner` credential. Grant other roles the scopes their work needs.
 The server uses `gitAuthor` for note commits and rereads the file on restart.
 
 ```json
@@ -56,7 +55,7 @@ The server uses `gitAuthor` for note commits and rereads the file on restart.
     "scopes": [
       "notes:read", "notes:write", "tasks:read", "tasks:write",
       "projects:read", "projects:write", "status:read", "notes:sync",
-      "finance:read", "finance:write"
+      "finance:read", "finance:write", "delegate:run", "runs:read"
     ],
     "gitAuthor": { "name": "Owner", "email": "owner@example.invalid" }
   }
@@ -201,7 +200,7 @@ native sandbox and the container enforce what the agent can access directly.
 
 - Call `delegate` with `taskId`, `role` and a caller-generated `startKey`.
   Use the same key to retry that request. A second run returns `BUSY` while
-  the slot is occupied. The tool requires `runs:write`.
+  the slot is occupied. The tool requires `delegate:run`.
 - Use `run_get` with a `runId` or `taskId`, or with no filter for the latest run.
   Use `run_events` with `runId` and its returned cursor to follow events by
   sequence. Both tools require `runs:read`, which grants access to run history
@@ -209,9 +208,14 @@ native sandbox and the container enforce what the agent can access directly.
   contain the ACP tool kind and state.
 - `/status` shows agent activity and the latest actionable run failure.
   Startup has a 15-second limit and a prompt turn has a 30-minute limit.
-  Shutdown cancels an active turn and waits for the child to exit. On restart,
-  one server instance reconciles stale run records as `interrupted`. For
-  local runs, stop any surviving child before restarting after a forced exit.
+  Shutdown cancels an active turn and terminates the local process tree.
+  Boot reconciliation assumes a full restart of the server container, which
+  stops all of the previous container's local ACP processes. The new server
+  marks stale runs as `interrupted` before accepting delegation. For local
+  development outside Docker, stop any surviving agent and its descendants
+  before restarting after a forced server exit. Windows tree cleanup uses
+  `taskkill` and requires the agent process to still be alive to identify its
+  descendants.
 
 ### Sandbox deployment options
 

@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { writeFileSync } from "node:fs";
 import process from "node:process";
 import { Readable, Writable } from "node:stream";
 import {
@@ -7,24 +9,39 @@ import {
   PROTOCOL_VERSION,
   type RequestPermissionRequest,
   type RequestPermissionResponse,
+  type SessionConfigOption,
   type SessionUpdate,
 } from "@agentclientprotocol/sdk";
 import { ListToolsResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 
 const mode = process.argv[2];
+const sessionId = "fixture-session";
+let selectedModel: string | undefined;
+const modelOption: SessionConfigOption = {
+  id: "fixture-selector",
+  name: "Model",
+  category: "model",
+  type: "select",
+  currentValue: "default",
+  options: [
+    { value: "default", name: "Default" },
+    { value: "selected", name: "Selected" },
+  ],
+};
 let authorization: string;
 const { promise: cancelled, resolve: cancel } = Promise.withResolvers<void>();
 
 const app = agent()
   .onRequest("initialize", ({ params }) => {
+    if (mode === "protocol-error") throw new Error("Fixture ACP error");
     assert.equal(params.protocolVersion, PROTOCOL_VERSION);
     assert.equal(params.clientCapabilities?.terminal, false);
     assert.equal(params.clientCapabilities?.fs?.readTextFile, false);
     assert.equal(params.clientCapabilities?.fs?.writeTextFile, false);
     return {
       protocolVersion: PROTOCOL_VERSION,
-      agentCapabilities: { mcpCapabilities: { http: true } },
+      agentCapabilities: { mcpCapabilities: { http: mode !== "no-http" } },
     };
   })
   .onRequest("session/new", async ({ params }) => {
@@ -52,7 +69,24 @@ const app = agent()
         ["notes_list", "notes_read", "notes_search"],
       );
     }
-    return { sessionId: "fixture-session" };
+    return {
+      sessionId,
+      ...(mode === "model" && { configOptions: [modelOption] }),
+    };
+  })
+  .onRequest("session/set_config_option", async ({ client, params }) => {
+    assert.equal(params.sessionId, sessionId);
+    assert.equal(params.configId, modelOption.id);
+    assert.equal(params.value, "selected");
+    await client.notify("session/update", {
+      sessionId,
+      update: {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "Before running" },
+      },
+    });
+    selectedModel = params.value;
+    return { configOptions: [{ ...modelOption, currentValue: selectedModel }] };
   })
   .onNotification("session/cancel", () => cancel())
   .onRequest("session/prompt", async ({ client, params }) => {
@@ -70,8 +104,29 @@ const app = agent()
         sessionUpdate: "agent_message_chunk",
         content: { type: "text", text },
       });
+    if (mode === "model") assert.equal(selectedModel, "selected");
     await message("First message");
     if (mode === "crash") process.exit(7);
+    if (mode === "incomplete") return { stopReason: "max_tokens" };
+    if (mode === "uncooperative") {
+      // The grandchild shares the process group and ignores graceful termination.
+      if (process.platform !== "win32") process.on("SIGTERM", () => {});
+      const grandchild = spawn(
+        process.execPath,
+        [
+          "-e",
+          `if (process.platform !== "win32") process.on("SIGTERM", () => {});
+           require("node:fs").writeFileSync("grandchild.pid", String(process.pid));
+           setInterval(() => {}, 1000)`,
+        ],
+        { stdio: "ignore", windowsHide: true },
+      );
+      grandchild.once("spawn", () =>
+        writeFileSync("agent.pid", String(process.pid)),
+      );
+      setInterval(() => {}, 1000);
+      return new Promise<never>(() => {});
+    }
     if (mode === "hang") {
       const keepAlive = setInterval(() => {}, 1000);
       try {

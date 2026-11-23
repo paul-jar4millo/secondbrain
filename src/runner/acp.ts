@@ -25,6 +25,8 @@ const failures = {
 } as const;
 type FailureCode = keyof typeof failures;
 
+export class AgentCleanupError extends Error {}
+
 function failed(code: FailureCode, exitCode: number | null): RunResult {
   return {
     status: "failed",
@@ -68,7 +70,7 @@ export async function runAcp({
   const recorder = createEventRecorder(token, append);
   let sessionId: string | undefined;
   let recordingFailed = false;
-  let acceptUpdates = true;
+  let acceptUpdates = false;
   const connection = client()
     .onRequest("session/request_permission", ({ params }) => {
       if (shutdown.aborted || params.sessionId !== sessionId)
@@ -114,7 +116,6 @@ export async function runAcp({
   let failure: FailureCode | undefined;
   let reason: StopReason | undefined;
   let promptTimeout: AbortSignal | undefined;
-  let exit: Awaited<ReturnType<typeof child.stop>>;
   try {
     const initialized = await connection.agent.request(
       "initialize",
@@ -161,6 +162,7 @@ export async function runAcp({
           recordingFailed = true;
         }
         if (!recordingFailed) {
+          acceptUpdates = true;
           promptTimeout = AbortSignal.timeout(30 * 60_000);
           const prompt =
             "Complete the task below in the configured workspace. Use Second Brain MCP for vault access. Report the outcome or any blocker.";
@@ -187,27 +189,32 @@ export async function runAcp({
         }
       }
     }
-  } catch {
-    failure = (promptTimeout ?? startupTimeout).aborted
-      ? "acp_timeout"
-      : "acp_failed";
+  } catch (error) {
+    if ((promptTimeout ?? startupTimeout).aborted) failure = "acp_timeout";
+    // A peer disconnect can be the first sign of a crash. Classify it once
+    // the launcher has the real exit status.
+    else if (!connection.signal.aborted || error !== connection.signal.reason)
+      failure = "acp_failed";
   } finally {
     shutdown.removeEventListener("abort", cancel);
     clearTimeout(cancelTimer);
-    try {
-      exit = await child.stop();
-    } finally {
-      acceptUpdates = false;
-      connection.close();
-    }
+    acceptUpdates = false;
+    connection.close();
+  }
+  let exit: Awaited<ReturnType<typeof child.stop>>;
+  try {
+    exit = await child.stop();
+  } catch {
+    throw new AgentCleanupError("Could not stop the ACP process tree");
   }
   if (recordingFailed) throw new Error("Could not persist ACP events");
   recorder.flush();
   if (shutdown.aborted) return { status: "interrupted", exitCode: exit.code };
   if (exit.spawnFailed) return failed("spawn_failed", null);
-  if ((exit.code !== null && exit.code !== 0) || (exit.signal && !exit.stopped))
-    return failed("agent_exited", exit.code);
   if (failure) return failed(failure, exit.code);
+  if (!exit.stopped && ((exit.code !== null && exit.code !== 0) || exit.signal))
+    return failed("agent_exited", exit.code);
+  if (reason === undefined) return failed("acp_failed", exit.code);
   if (reason === "cancelled")
     return {
       status: "interrupted",

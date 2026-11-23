@@ -175,25 +175,29 @@ export class RunStore {
       ...row,
       ...event.parse({ kind, payload }),
     }));
-    const last = items.at(-1);
+    const position = items.at(-1)?.seq ?? after;
     const mayHaveMore =
       rows.length > limit ||
       run.status === "starting" ||
       run.status === "running";
     return {
       items,
-      nextCursor: last && mayHaveMore ? encodeCursor(scope, last.seq) : null,
+      nextCursor:
+        position > 0 && mayHaveMore ? encodeCursor(scope, position) : null,
     };
   }
 
   started(id: number) {
-    this.db.transaction((tx) => {
-      tx.update(agentRuns)
-        .set({ status: "running", startedAt: Date.now() })
-        .where(eq(agentRuns.id, id))
-        .run();
-      this.append(tx, id, { kind: "state", payload: { status: "running" } });
-    });
+    this.db.transaction(
+      (tx) => {
+        tx.update(agentRuns)
+          .set({ status: "running", startedAt: Date.now() })
+          .where(eq(agentRuns.id, id))
+          .run();
+        this.append(tx, id, { kind: "state", payload: { status: "running" } });
+      },
+      { behavior: "immediate" },
+    );
   }
 
   record(id: number, input: RunEvent) {
@@ -201,23 +205,26 @@ export class RunStore {
   }
 
   finish(id: number, result: RunResult) {
-    this.db.transaction((tx) => this.finishIn(tx, id, result));
+    this.db.transaction((tx) => this.finishIn(tx, id, result), {
+      behavior: "immediate",
+    });
   }
 
   reconcile(failure: RunFailure) {
-    this.db.transaction(
+    return this.db.transaction(
       (tx) => {
         const run = tx
           .select({ id: agentRuns.id })
           .from(agentRuns)
           .where(active)
           .get();
-        if (run)
-          this.finishIn(tx, run.id, {
-            status: "interrupted",
-            exitCode: null,
-            failure,
-          });
+        if (!run) return false;
+        this.finishIn(tx, run.id, {
+          status: "interrupted",
+          exitCode: null,
+          failure,
+        });
+        return true;
       },
       { behavior: "immediate" },
     );
