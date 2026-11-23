@@ -1,0 +1,14 @@
+# Keep the build context small and free of local data and secrets.
+.git
+node_modules
+dist
+coverage
+.env
+.env.*
+data
+*.sqlite
+*.sqlite-*
+*.db
+*.pem
+*.key
+.claude
