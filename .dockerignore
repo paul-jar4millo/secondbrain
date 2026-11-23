@@ -1,0 +1,38 @@
+# Version control and CI
+.git
+.github
+.githooks
+
+# Dependencies and build output are rebuilt inside the image
+node_modules
+dist
+coverage
+
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials*.json
+
+# Data never enters an image
+data
+*.sqlite
+*.sqlite-*
+*.db
+
+# Not needed to build
+tests
+docs
+*.md
+!README.md
+.claude
+CLAUDE.md
+.vscode
+.idea
+.DS_Store
+Thumbs.db
+Dockerfile
+compose*.yml
+.dockerignore
