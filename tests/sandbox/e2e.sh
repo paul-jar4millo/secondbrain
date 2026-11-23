@@ -97,9 +97,9 @@ fi
 echo "== delegate a task over MCP"
 docker compose exec -T \
   -e SB_E2E_OWNER_TOKEN="$owner_token" \
-  -e SB_E2E_EXPECT="uid=10001 gid=10001 hostname=$agents_host cwd=/workspace/e2e-writer" \
+  -e SB_E2E_EXPECT="uid=10001 gid=10001 hostname=$agents_host cwd=/workspace/e2e-writer npm_cache=/home/agent/.cache/npm" \
   server node --input-type=module - < tests/sandbox/e2e-client.mjs
-echo "PASS: the fake agent ran as 10001:10001 in the agents container ($agents_host, server is $server_host) and wrote sandbox-e2e.md through MCP"
+echo "PASS: the fake agent ran as 10001:10001 with the npm cache in the agents container ($agents_host, server is $server_host) and wrote sandbox-e2e.md through MCP"
 
 echo "== check.sh against the combined stack"
 bash tests/sandbox/check.sh

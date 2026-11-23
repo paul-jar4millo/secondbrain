@@ -55,7 +55,9 @@ agent_image="$(docker inspect -f '{{.Config.Image}}' "$container_id")"
 proxy_id="$(docker compose ps -q egress-proxy || true)"
 
 # 1. Fixed non-root identities: apart from the init (PID 1), every process runs
-# as the agent (10001:10001) or worker (10002:10003) user with no capabilities.
+# as the worker (10002:10003, no capability), the launcher (10004:10004, only
+# CAP_SETUID, CAP_SETGID and CAP_KILL) or an agent (10001:10001, no
+# capability). Real, effective, saved and filesystem IDs must all match.
 # Agent-side checks below run as the agent user, like every agent process.
 proc_table="$(docker exec -u "$AGENT_USER" "$container_id" node -e '
 const fs = require("fs");
@@ -64,31 +66,60 @@ const pids = fs.readdirSync("/proc").filter((name) => /^\d+$/.test(name) && name
 for (const pid of pids) {
   try {
     const status = fs.readFileSync(`/proc/${pid}/status`, "utf8");
-    const field = (name) => status.split("\n").find((line) => line.startsWith(`${name}:`)).split(/\s+/)[1];
+    const field = (name) => status.split("\n").find((line) => line.startsWith(`${name}:`)).split(/\s+/).slice(1).filter(Boolean).join(",");
     const cmd = fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").replace(/[\s\0]+/g, " ").trim();
-    console.log([pid, field("Uid"), field("Gid"), field("CapEff"), cmd].join(" "));
+    console.log([pid, field("Uid"), field("Gid"), field("CapPrm"), field("CapEff"), field("CapAmb"), cmd].join(" "));
   } catch {}
 }' 2>/dev/null || true)"
 no_caps="0000000000000000"
-worker_ids="$(printf '%s\n' "$proc_table" | awk '/worker\.js serve/ {print $2 ":" $3 ":" $4; exit}')"
-launcher_ids="$(printf '%s\n' "$proc_table" | awk '/worker\.js launch/ {print $2 ":" $3 ":" $4; exit}')"
-if [ "$worker_ids" = "10002:10003:$no_caps" ]; then
-  pass "worker runs as 10002:10003 without capabilities"
+# CAP_KILL (5), CAP_SETGID (6) and CAP_SETUID (7).
+launcher_caps="00000000000000e0"
+ids() { printf '%s,%s,%s,%s' "$1" "$1" "$1" "$1"; }
+worker_ids="$(printf '%s\n' "$proc_table" | awk '/worker\.js serve/ {print $2 ":" $3 ":" $4 ":" $5 ":" $6; exit}')"
+launcher_ids="$(printf '%s\n' "$proc_table" | awk '/worker\.js launch/ {print $2 ":" $3 ":" $4 ":" $5 ":" $6; exit}')"
+if [ "$worker_ids" = "$(ids 10002):$(ids 10003):$no_caps:$no_caps:$no_caps" ]; then
+  pass "worker runs as 10002:10003 (real, effective, saved, fs) without capabilities"
 else
   fail "expected the worker as 10002:10003 without capabilities, got '${worker_ids:-missing}'"
 fi
-if [ "$launcher_ids" = "${EXPECTED_UID}:${EXPECTED_GID}:$no_caps" ]; then
-  pass "agent launcher runs as ${EXPECTED_UID}:${EXPECTED_GID} without capabilities"
+if [ "$launcher_ids" = "$(ids 10004):$(ids 10004):$launcher_caps:$launcher_caps:$launcher_caps" ]; then
+  pass "agent launcher runs as 10004:10004, apart from agents, with only CAP_SETUID, CAP_SETGID and CAP_KILL"
 else
-  fail "expected the agent launcher as ${EXPECTED_UID}:${EXPECTED_GID} without capabilities, got '${launcher_ids:-missing}'"
+  fail "expected the agent launcher as 10004:10004 with capabilities $launcher_caps, got '${launcher_ids:-missing}'"
 fi
-privileged="$(printf '%s\n' "$proc_table" | awk -v caps="$no_caps" -v agent="$EXPECTED_UID" \
-  'NF && $1 != 1 && ($4 != caps || ($2 != agent && $2 != 10002))')"
+privileged="$(printf '%s\n' "$proc_table" | awk -v none="$no_caps" -v launch="$launcher_caps" \
+  -v agent="$(ids "$EXPECTED_UID"):$(ids "$EXPECTED_GID")" \
+  -v worker="$(ids 10002):$(ids 10003)" -v launcher="$(ids 10004):$(ids 10004)" '
+  NF && $1 != 1 {
+    who = $2 ":" $3
+    if ((who == agent || who == worker) && $4 == none && $5 == none && $6 == none) next
+    if (who == launcher && $4 == launch && $5 == launch && $6 == launch && /worker\.js launch/) next
+    print
+  }')"
 if [ -n "$proc_table" ] && [ -z "$privileged" ]; then
-  pass "no process other than the init keeps root or a capability"
+  pass "no process other than the init and the launcher keeps root or a capability"
 else
   fail "unexpected privileged processes: ${privileged:-process table unreadable}"
 fi
+launcher_pid="$(printf '%s\n' "$proc_table" | awk '/worker\.js launch/ {print $1; exit}')"
+signal_out="$(docker exec -u "$AGENT_USER" "$container_id" sh -c '
+  kill -0 "$1" 2>/dev/null && echo SIGNAL_LEAK || echo SIGNAL_DENIED
+  kill -STOP "$1" 2>/dev/null && { kill -CONT "$1"; echo STOP_LEAK; } || echo STOP_DENIED
+  cat "/proc/$1/environ" >/dev/null 2>&1 && echo ENVIRON_LEAK || echo ENVIRON_DENIED
+' _ "${launcher_pid:-0}" 2>&1 || true)"
+if [ -n "$launcher_pid" ] && [ "$(printf '%s' "$signal_out" | paste -sd ' ')" = "SIGNAL_DENIED STOP_DENIED ENVIRON_DENIED" ]; then
+  pass "the agent user cannot signal, stop or inspect the launcher"
+else
+  fail "the agent user reached the launcher (pid ${launcher_pid:-missing}): $signal_out"
+fi
+for mode in serve launch; do
+  cmdline="$(printf '%s\n' "$proc_table" | awk -v mode="worker\.js $mode" '$0 ~ mode {for (i = 7; i <= NF; i++) printf "%s ", $i; exit}')"
+  if printf '%s' "$cmdline" | grep -q -- '--disable-sigusr1' && ! printf '%s' "$cmdline" | grep -q -- '--inspect'; then
+    pass "worker.js $mode runs without a SIGUSR1 inspector handler"
+  else
+    fail "worker.js $mode may open an inspector (command line: ${cmdline:-missing})"
+  fi
+done
 uid="$(docker exec -u "$AGENT_USER" "$container_id" id -u)"
 gid="$(docker exec -u "$AGENT_USER" "$container_id" id -g)"
 uname="$(docker exec -u "$AGENT_USER" "$container_id" id -un)"
@@ -148,6 +179,13 @@ if printf '%s' "$cap_drop" | grep -q '"ALL"'; then
   pass "all Linux capabilities dropped (CapDrop=$cap_drop)"
 else
   fail "expected CapDrop to include ALL, got $cap_drop"
+fi
+
+cap_add="$(docker inspect -f '{{range .HostConfig.CapAdd}}{{.}}{{"\n"}}{{end}}' "$container_id" | sed 's/^CAP_//' | grep . | sort | paste -sd ' ')"
+if [ "$cap_add" = "KILL SETGID SETUID" ]; then
+  pass "only SETUID, SETGID and KILL added back for the launcher (CapAdd=$cap_add)"
+else
+  fail "expected CapAdd to be exactly KILL, SETGID and SETUID, got '$cap_add'"
 fi
 
 sec_opt="$(docker inspect -f '{{json .HostConfig.SecurityOpt}}' "$container_id")"
@@ -802,13 +840,36 @@ else
 fi
 
 # 9. Provider login volume isolation (synthetic credentials; D4: Claude only in v0.1-v0.2)
-provider_dir="/home/agent/.agent-logins/claude"
-if docker exec -u "$AGENT_USER" "$container_id" sh -c 'touch "$1/.sbx-should-fail"' _ "$provider_dir" >/dev/null 2>&1; then
-  fail "base agents container unexpectedly allowed writes to unmounted provider dir ($provider_dir)"
-elif [ -n "$(docker exec -u "$AGENT_USER" "$container_id" ls -A "$provider_dir" 2>/dev/null || true)" ]; then
-  fail "base agents container unexpectedly has files in unmounted provider dir ($provider_dir)"
+# A deployed stack mounts at most one provider overlay (deploy/agents/provider-*.yml).
+# Its login volume holds the owner's real login, so it is only inspected, never written.
+mount_targets="$(docker inspect -f '{{range .Mounts}}{{.Destination}}{{"\n"}}{{end}}' "$container_id")"
+login_mounts="$(printf '%s\n' "$mount_targets" | grep '^/home/agent/\.agent-logins/' || true)"
+login_count="$(printf '%s' "$login_mounts" | grep -c . || true)"
+if [ "$login_count" -le 1 ]; then
+  pass "at most one provider login volume mounted (${login_mounts:-none})"
 else
-  pass "base agents container keeps unmounted provider dir empty and read-only ($provider_dir)"
+  fail "more than one provider login volume mounted: $(printf '%s' "$login_mounts" | tr '\n' ' ')"
+fi
+forbidden_mounts="$(printf '%s\n' "$mount_targets" | grep -E '^/(data|notes|run/secrets|run/runner)(/|$)' || true)"
+if [ -z "$forbidden_mounts" ]; then
+  pass "no SQLite, notes, secrets or runner token mounts in agents"
+else
+  fail "agents mounts server-only paths: $(printf '%s' "$forbidden_mounts" | tr '\n' ' ')"
+fi
+provider_dir="/home/agent/.agent-logins/claude"
+if printf '%s\n' "$login_mounts" | grep -qx "$provider_dir"; then
+  owner_mode="$(docker exec -u "$AGENT_USER" "$container_id" stat -c '%u:%g %a' "$provider_dir" 2>&1 || true)"
+  if [ "$owner_mode" = "${EXPECTED_UID}:${EXPECTED_GID} 700" ]; then
+    pass "mounted provider login volume is private to the agent user ($provider_dir, $owner_mode; contents left untouched)"
+  else
+    fail "mounted provider login volume has unexpected ownership or mode ($provider_dir: $owner_mode)"
+  fi
+elif docker exec -u "$AGENT_USER" "$container_id" sh -c 'touch "$1/.sbx-should-fail" && rm -f "$1/.sbx-should-fail"' _ "$provider_dir" >/dev/null 2>&1; then
+  fail "agents container unexpectedly allowed writes to unmounted provider dir ($provider_dir)"
+elif [ -n "$(docker exec -u "$AGENT_USER" "$container_id" ls -A "$provider_dir" 2>/dev/null || true)" ]; then
+  fail "agents container unexpectedly has files in unmounted provider dir ($provider_dir)"
+else
+  pass "agents container keeps unmounted provider dir empty and read-only ($provider_dir)"
 fi
 
 if [ -f "deploy/agents/provider-claude.yml" ]; then
@@ -926,6 +987,30 @@ if [ "$agent_connect" = "EACCES" ]; then
   pass "agent user cannot connect to the worker control socket (EACCES)"
 else
   fail "agent user reached the worker control socket (result: $agent_connect)"
+fi
+
+if docker exec -u "$WORKER_USER" "$container_id" node /opt/secondbrain/runner/worker.js health >/dev/null 2>&1; then
+  pass "worker health probe confirms the launcher answers"
+else
+  fail "worker health probe failed"
+fi
+
+# Each agent enters its workspace as the agent user and refuses one that a
+# symlink in the shared /workspace moves elsewhere. Probe paths are removed.
+probe="sbx-probe-$$"
+workspace_out="$(docker exec -u "$AGENT_USER" "$container_id" sh -c '
+  probe="$1"
+  mkdir -p "/tmp/$probe-outside" && ln -s "/tmp/$probe-outside" "/workspace/$probe-link"
+  inside="$(node /opt/secondbrain/runner/worker.js agent /workspace "/workspace/$probe-ok/role" pwd 2>/dev/null)"
+  [ "$inside" = "/workspace/$probe-ok/role" ] && echo INSIDE_OK || echo "INSIDE_FAILED:$inside"
+  node /opt/secondbrain/runner/worker.js agent /workspace "/workspace/$probe-link/role" pwd >/dev/null 2>&1
+  [ "$?" = 126 ] && echo ESCAPE_REFUSED || echo ESCAPE_ALLOWED
+  rm -rf "/workspace/$probe-ok" "/workspace/$probe-link" "/tmp/$probe-outside"
+' _ "$probe" 2>&1 || true)"
+if [ "$(printf '%s' "$workspace_out" | paste -sd ' ')" = "INSIDE_OK ESCAPE_REFUSED" ]; then
+  pass "agents start only in a workspace that resolves under /workspace"
+else
+  fail "workspace containment check failed: $workspace_out"
 fi
 
 server_id="$(docker compose ps -q server 2>/dev/null || true)"

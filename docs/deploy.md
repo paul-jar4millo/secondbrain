@@ -196,8 +196,9 @@ reach it only through MCP with their role's token. How the isolation works and
 what verifies it: [deploy/agents/README.md](../deploy/agents/README.md).
 
 The agents image is built locally, so this part runs from a checkout of this
-repository. Keep `.env`, the secret files and the runner directory outside the
-checkout (`SB_CREDENTIALS_HOST_FILE`, `SB_GIT_CREDENTIALS_HOST_FILE`,
+repository. `.env` lives in the checkout (Git and Docker ignore it); the
+secret files and the runner directory it points to stay outside the checkout
+(`SB_CREDENTIALS_HOST_FILE`, `SB_GIT_CREDENTIALS_HOST_FILE`,
 `SB_RUNNER_HOST_DIR`).
 
 1. **Runner role.** Add a credential for the role, for example `writer`, to
@@ -270,7 +271,13 @@ checkout (`SB_CREDENTIALS_HOST_FILE`, `SB_GIT_CREDENTIALS_HOST_FILE`,
 
 6. **Verify the isolation on this host** with the stack running:
    `bash tests/sandbox/check.sh` (it reads `COMPOSE_FILE` from the
-   environment, so export the same value first).
+   environment, so export the same value first). It only inspects the
+   mounted provider login volume and never writes into it.
+
+If `/status` shows `agents` as degraded with `worker_lost`, the agents
+container restarted during a run (the worker restarts it whenever it cannot
+vouch for an agent). That run is finished as failed; delegate again once the
+container is healthy.
 
 To upgrade: `docker compose pull server && docker compose build --pull agents
 && docker compose up -d`. If the agents container keeps restarting with a
