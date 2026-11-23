@@ -18,8 +18,8 @@ services:
       HTTPS_PROXY: http://egress-proxy:3128
       http_proxy: http://egress-proxy:3128
       https_proxy: http://egress-proxy:3128
-      NO_PROXY: localhost,127.0.0.1
-      no_proxy: localhost,127.0.0.1
+      NO_PROXY: localhost,127.0.0.1,::1
+      no_proxy: localhost,127.0.0.1,::1
     tmpfs:
       - /tmp:rw,nosuid,nodev,mode=1777,size=512m
       - /home/agent/.cache:rw,nosuid,nodev,uid=10001,gid=10001,mode=0700,size=256m

@@ -4,7 +4,7 @@
 #   .example.com  matches example.com and all of its subdomains
 #
 # Reload Squid after edits:
-#   docker compose -f compose.agents.yml exec egress-proxy squid -k reconfigure
+#   docker compose -f compose.agents.yml exec egress-proxy squid -k reconfigure -f /etc/squid/squid.conf
 
 # Anthropic (Claude Code / Claude Agent SDK)
 api.anthropic.com

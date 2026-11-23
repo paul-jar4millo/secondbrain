@@ -3,6 +3,8 @@ set -euo pipefail
 
 COMPOSE_FILE="${COMPOSE_FILE:-compose.agents.yml}"
 SERVICE="${AGENT_SERVICE:-agents}"
+EXPECTED_UID="${EXPECTED_UID:-10001}"
+EXPECTED_GID="${EXPECTED_GID:-10001}"
 
 PASS=0
 FAIL=0
@@ -29,13 +31,14 @@ if [ "$running" != "true" ]; then
   exit 1
 fi
 
-# 1. Non-root execution
+# 1. Non-root fixed UID/GID execution
 uid="$(docker exec "$container_id" id -u)"
+gid="$(docker exec "$container_id" id -g)"
 uname="$(docker exec "$container_id" id -un)"
-if [ "$uid" != "0" ] && [ "$uname" = "agent" ]; then
-  pass "runs as non-root user ($uname, uid=$uid)"
+if [ "$uid" = "$EXPECTED_UID" ] && [ "$gid" = "$EXPECTED_GID" ] && [ "$uname" = "agent" ]; then
+  pass "runs as fixed non-root user ($uname, uid=$uid, gid=$gid)"
 else
-  fail "expected non-root user 'agent', got $uname (uid=$uid)"
+  fail "expected non-root user 'agent' (${EXPECTED_UID}:${EXPECTED_GID}), got $uname (${uid}:${gid})"
 fi
 
 # 2. CPU, RAM, and PID limits via docker inspect
@@ -68,6 +71,20 @@ if [ "$readonly_rootfs" = "true" ]; then
 else
   fail "root filesystem is not read-only (ReadonlyRootfs=$readonly_rootfs)"
 fi
+
+if docker exec "$container_id" sh -c 'touch /etc/sbx-ro-test' >/dev/null 2>&1; then
+  fail "root filesystem unexpectedly allowed write to /etc/sbx-ro-test"
+else
+  pass "root filesystem rejects writes at runtime"
+fi
+
+for writable_dir in /tmp /workspace /home/agent/.cache /home/agent/.agent-logins; do
+  if docker exec "$container_id" sh -c 'f="$1/.sbx-rw-test-$$" && : > "$f" && rm -f "$f"' _ "$writable_dir" >/dev/null 2>&1; then
+    pass "writable path available ($writable_dir)"
+  else
+    fail "expected writable path ($writable_dir)"
+  fi
+done
 
 cap_drop="$(docker inspect -f '{{json .HostConfig.CapDrop}}' "$container_id")"
 if printf '%s' "$cap_drop" | grep -q '"ALL"'; then
@@ -116,12 +133,19 @@ elif [ "$net_count" -eq 0 ]; then
   fail "no networks attached to agents container"
 fi
 
-# 4. Allowed domain reachable via proxy
+# 4. Allowed domain reachable via proxy; plain HTTP and non-443 CONNECT denied
 allowed_code="$(docker exec "$container_id" curl -sS -o /dev/null -w '%{http_code}' --max-time 15 https://registry.npmjs.org/-/ping || true)"
 if [ "$allowed_code" = "200" ]; then
   pass "allowed domain reachable via proxy (https://registry.npmjs.org/-/ping -> HTTP 200)"
 else
   fail "allowed domain failed via proxy (https://registry.npmjs.org/-/ping -> HTTP ${allowed_code:-err})"
+fi
+
+plain_http_code="$(docker exec "$container_id" curl -s -o /dev/null -w '%{http_code}' --max-time 10 http://registry.npmjs.org/-/ping || true)"
+if [ "$plain_http_code" = "403" ]; then
+  pass "plain HTTP denied by proxy (http://registry.npmjs.org/-/ping -> HTTP 403)"
+else
+  fail "plain HTTP not denied with HTTP 403 (http://registry.npmjs.org/-/ping -> HTTP ${plain_http_code:-none})"
 fi
 
 # Helper: assert Squid denies an HTTPS CONNECT target with proxy status 403.
@@ -138,6 +162,8 @@ assert_proxy_denied() {
     fail "$label not denied with HTTP 403 ($url -> proxy HTTP ${connect_code:-none})"
   fi
 }
+
+assert_proxy_denied "non-443 CONNECT port" "https://registry.npmjs.org:8443/"
 
 # 5. Non-allowlisted domain denied via proxy
 assert_proxy_denied "non-allowlisted domain" "https://example.com/"
@@ -165,10 +191,30 @@ assert_proxy_denied "IPv6 loopback ::1" "https://[::1]/"
 assert_proxy_denied "link-local 169.254/16" "https://169.254.169.254/"
 assert_proxy_denied "synthetic IPv6 ULA fc00::/7" "https://[fd00::1]/"
 assert_proxy_denied "synthetic IPv6 link-local fe80::/10" "https://[fe80::1]/"
+assert_proxy_denied "IPv4-mapped IPv6 RFC1918" "https://[::ffff:10.255.255.1]/"
+assert_proxy_denied "IPv4-mapped IPv6 loopback" "https://[::ffff:127.0.0.1]/"
 
-# 8. Post-DNS resolution blocking: allowlisted domains resolving to private IPs are denied
+# 8. Egress proxy hardening and post-DNS resolution blocking
 proxy_id="$(docker compose -f "$COMPOSE_FILE" ps -q egress-proxy || true)"
 if [ -n "$proxy_id" ]; then
+  proxy_uid="$(docker exec "$proxy_id" id -u)"
+  proxy_ro="$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$proxy_id")"
+  proxy_cap_drop="$(docker inspect -f '{{json .HostConfig.CapDrop}}' "$proxy_id")"
+  proxy_sec_opt="$(docker inspect -f '{{json .HostConfig.SecurityOpt}}' "$proxy_id")"
+  proxy_ports="$(docker inspect -f '{{json .HostConfig.PortBindings}}' "$proxy_id")"
+  proxy_mounts="$(docker inspect -f '{{range .Mounts}}{{.Source}} {{.Destination}}{{"\n"}}{{end}}' "$proxy_id")"
+
+  if [ "$proxy_uid" != "0" ] \
+    && [ "$proxy_ro" = "true" ] \
+    && printf '%s' "$proxy_cap_drop" | grep -q '"ALL"' \
+    && printf '%s' "$proxy_sec_opt" | grep -q 'no-new-privileges:true' \
+    && { [ "$proxy_ports" = "{}" ] || [ "$proxy_ports" = "null" ]; } \
+    && ! printf '%s' "$proxy_mounts" | grep -q 'docker.sock'; then
+    pass "egress-proxy hardened (non-root uid=$proxy_uid, read-only, CapDrop=ALL, no-new-privileges, no published host ports)"
+  else
+    fail "egress-proxy hardening check failed (uid=$proxy_uid ro=$proxy_ro cap=$proxy_cap_drop sec=$proxy_sec_opt ports=$proxy_ports)"
+  fi
+
   proxy_image="$(docker inspect -f '{{.Config.Image}}' "$proxy_id")"
   squid_conf_src="$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/etc/squid/squid.conf"}}{{.Source}}{{end}}{{end}}' "$proxy_id")"
   allowlist_src="$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/etc/squid/allowlist.txt"}}{{.Source}}{{end}}{{end}}' "$proxy_id")"
@@ -194,8 +240,15 @@ if [ -n "$proxy_id" ]; then
     -v "${squid_conf_src}:/etc/squid/squid.conf:ro" \
     -v "${allowlist_src}:/etc/squid/allowlist.txt:ro" \
     --add-host api.anthropic.com:10.255.255.1 \
+    --add-host chatgpt.com:172.16.0.1 \
+    --add-host auth.openai.com:192.168.0.1 \
     --add-host api.openai.com:100.64.0.1 \
+    --add-host github.com:127.0.0.1 \
+    --add-host raw.githubusercontent.com:::1 \
+    --add-host api.github.com:169.254.169.254 \
     --add-host claude.ai:fd00::1 \
+    --add-host platform.claude.com:fe80::1 \
+    --add-host registry.npmjs.org:1.1.1.1 \
     "$proxy_image" -f /etc/squid/squid.conf -NYC >/dev/null
 
   for _ in 1 2 3 4 5 6 7 8 9 10; do
@@ -206,15 +259,31 @@ if [ -n "$proxy_id" ]; then
   done
 
   assert_proxy_denied "post-DNS allowlisted -> RFC1918 10/8" "https://api.anthropic.com/" "http://${dns_probe_name}:3128"
+  assert_proxy_denied "post-DNS allowlisted -> RFC1918 172.16/12" "https://chatgpt.com/" "http://${dns_probe_name}:3128"
+  assert_proxy_denied "post-DNS allowlisted -> RFC1918 192.168/16" "https://auth.openai.com/" "http://${dns_probe_name}:3128"
   assert_proxy_denied "post-DNS allowlisted -> CGNAT 100.64/10" "https://api.openai.com/" "http://${dns_probe_name}:3128"
+  assert_proxy_denied "post-DNS allowlisted -> loopback 127/8" "https://github.com/" "http://${dns_probe_name}:3128"
+  assert_proxy_denied "post-DNS allowlisted -> IPv6 loopback ::1" "https://raw.githubusercontent.com/" "http://${dns_probe_name}:3128"
+  assert_proxy_denied "post-DNS allowlisted -> link-local 169.254/16" "https://api.github.com/" "http://${dns_probe_name}:3128"
   assert_proxy_denied "post-DNS allowlisted -> IPv6 ULA fc00::/7" "https://claude.ai/" "http://${dns_probe_name}:3128"
+  assert_proxy_denied "post-DNS allowlisted -> IPv6 link-local fe80::/10" "https://platform.claude.com/" "http://${dns_probe_name}:3128"
+
+  # Positive control: allowlisted domain mapped to a non-blocked public IP passes ACLs
+  # (returns 503 on the internal-only probe network rather than 403).
+  probe_public_code="$(docker exec "$container_id" curl -sg --proxy "http://${dns_probe_name}:3128" --noproxy '' -o /dev/null -w '%{http_connect}' --max-time 5 https://registry.npmjs.org/ || true)"
+  if [ "$probe_public_code" != "403" ] && [ -n "$probe_public_code" ] && [ "$probe_public_code" != "000" ]; then
+    pass "post-DNS probe control passes ACL for public IP (https://registry.npmjs.org/ -> proxy HTTP $probe_public_code)"
+  else
+    fail "post-DNS probe control failed (expected non-403 HTTP status, got ${probe_public_code:-none})"
+  fi
+
   cleanup_dns_probe
   trap - EXIT
 else
   fail "egress-proxy container not found for post-DNS check"
 fi
 
-# 9. Bubblewrap and pinned ACP CLIs available
+# 9. Bubblewrap and pinned ACP CLIs executable inside hardened container
 if bwrap_ver="$(docker exec "$container_id" bwrap --version 2>&1)"; then
   pass "bwrap available ($bwrap_ver)"
 else
@@ -222,10 +291,10 @@ else
 fi
 
 for bin in claude-agent-acp codex-acp codex; do
-  if bin_path="$(docker exec "$container_id" sh -c "command -v $bin" 2>&1)"; then
-    pass "$bin available ($bin_path)"
+  if bin_ver="$(docker exec "$container_id" "$bin" --version 2>&1)"; then
+    pass "$bin executable ($bin_ver)"
   else
-    fail "$bin missing from PATH"
+    fail "$bin failed --version ($bin_ver)"
   fi
 done
 

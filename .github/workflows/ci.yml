@@ -49,6 +49,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Validate compose.agents.yml
+        run: docker compose -f compose.agents.yml config -q
+
       - name: Build Dockerfile.agents
         run: docker build --file Dockerfile.agents --tag secondbrain-mcp-agents:ci .
 
