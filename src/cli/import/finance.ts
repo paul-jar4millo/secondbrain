@@ -1,5 +1,5 @@
 /** Offline legacy finance importer entrypoint. */
-import { applyFinanceImport } from "./finance-apply.js";
+import { applyFinanceImport, loadExpectedBalances } from "./finance-apply.js";
 import {
   buildFinanceImportReport,
   formatFinanceImportReport,
@@ -11,12 +11,16 @@ import { ImportError } from "./types.js";
 export interface RunFinanceImportOptions {
   source: string;
   apply: boolean;
+  expectedBalances?: string;
   env: NodeJS.ProcessEnv;
 }
 
 export async function runFinanceImport(
   options: RunFinanceImportOptions,
 ): Promise<FinanceImportReport> {
+  const expectedBalances = options.expectedBalances
+    ? await loadExpectedBalances(options.expectedBalances)
+    : undefined;
   const plan = await scanLegacyFinance(options.source);
   if (!options.apply || plan.errors.length > 0) {
     return buildFinanceImportReport(plan);
@@ -34,6 +38,7 @@ export async function runFinanceImport(
   const summary = await applyFinanceImport(plan, {
     dataDir,
     stateDir,
+    expectedBalances,
   });
 
   return buildFinanceImportReport(plan, summary);

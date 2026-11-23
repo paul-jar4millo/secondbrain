@@ -33,15 +33,9 @@ export function buildFinanceImportReport(
   const legacyAccounts = plan.accounts.filter(
     (account) => account.role === "legacy",
   ).length;
-  const contraAccounts = plan.accounts.length - legacyAccounts;
   const openingMovements = plan.movements.filter(
     (movement) => movement.kind === "opening",
   ).length;
-  const regularMovements = plan.movements.length - openingMovements;
-  const accountsToClose = plan.accounts.filter(
-    (account) => account.closed,
-  ).length;
-
   const exclusionsByCategory: Partial<
     Record<FinanceExclusionCategory, number>
   > = {};
@@ -54,26 +48,27 @@ export function buildFinanceImportReport(
   let failureSummary: string | undefined;
   if (plan.errors.length > 0) {
     failureSummary = `Finance import found ${plan.errors.length} blocking error(s). Fix or narrow --source before applying.`;
-  } else if (applySummary && !applySummary.reconciliation.ok) {
+  } else if (applySummary?.reconciliation && !applySummary.reconciliation.ok) {
     ok = false;
-    failureSummary = `Reconciliation failed: ${applySummary.reconciliation.mismatchedAccounts} of ${applySummary.reconciliation.checkedAccounts} account(s) did not match legacy closing balances.`;
+    failureSummary = `Reconciliation failed: ${applySummary.reconciliation.mismatchedAccounts} of ${applySummary.reconciliation.checkedAccounts} account(s) did not match expected balances. All ledger writes were rolled back.`;
   }
 
   return {
     ok,
     mode: applySummary ? "apply" : "dry-run",
     source: plan.sourceRoot,
+    defaultCurrency: plan.defaultCurrency,
     snapshotDigest: plan.snapshotDigest,
     ...(failureSummary !== undefined && { failureSummary }),
     counts: {
       sources: plan.sources.length,
       legacyAccounts,
-      contraAccounts,
+      contraAccounts: plan.accounts.length - legacyAccounts,
       totalAccounts: plan.accounts.length,
       openingMovements,
-      regularMovements,
+      regularMovements: plan.movements.length - openingMovements,
       totalMovements: plan.movements.length,
-      accountsToClose,
+      accountsToClose: plan.accounts.filter((account) => account.closed).length,
       exclusions: plan.exclusions.length,
       exclusionsByCategory,
       warnings: plan.warnings.length,
@@ -81,59 +76,16 @@ export function buildFinanceImportReport(
     },
     sources: plan.sources,
     accounts: plan.accounts.map(
-      ({
-        legacyId,
-        role,
-        sourceKind,
-        sourcePath,
-        name,
-        kind,
-        currency,
-        expectedClosingMinor,
-        openingDate,
-        openingMinor,
-        asOf,
-        closed,
-      }) => ({
-        legacyId,
-        role,
-        sourceKind,
-        sourcePath,
-        name,
-        kind,
-        currency,
-        expectedClosingMinor,
-        openingDate,
-        openingMinor,
-        asOf,
-        closed,
-      }),
+      ({ ref: _, idempotencyKey: _k, closeIdempotencyKey: _c, ...rest }) =>
+        rest,
     ),
     movements: plan.movements.map(
-      ({
-        legacyId,
-        sourceKind,
-        sourcePath,
-        kind,
-        debitAccountRef,
-        creditAccountRef,
-        currency,
-        amountMinor,
-        effectiveOn,
-        memo,
-      }) => ({
-        legacyId,
-        sourceKind,
-        sourcePath,
-        kind,
+      ({ idempotencyKey: _, debitAccountRef, creditAccountRef, ...rest }) => ({
+        ...rest,
         debitAccountName:
           accountNamesByRef.get(debitAccountRef) ?? debitAccountRef,
         creditAccountName:
           accountNamesByRef.get(creditAccountRef) ?? creditAccountRef,
-        currency,
-        amountMinor,
-        effectiveOn,
-        memo,
       }),
     ),
     exclusions: plan.exclusions,
@@ -143,54 +95,56 @@ export function buildFinanceImportReport(
   };
 }
 
-export function formatFinanceImportReport(report: FinanceImportReport): string {
-  const lines: string[] = [];
+function appendBulletSection(
+  lines: string[],
+  title: string,
+  items: { tag: string; sourcePath: string; legacyId?: string; text: string }[],
+) {
+  if (items.length === 0) return;
+  lines.push("", title);
+  for (const item of items) {
+    const idPart = item.legacyId ? ` (${terminalMessage(item.legacyId)})` : "";
+    lines.push(
+      `  - [${item.tag}] ${terminalMessage(item.sourcePath)}${idPart}: ${terminalMessage(item.text)}`,
+    );
+  }
+}
 
+export function formatFinanceImportReport(report: FinanceImportReport): string {
   const header =
     report.mode === "apply"
       ? !report.ok
-        ? "Finance import (apply — reconciliation mismatch)"
+        ? "Finance import (apply — reconciliation mismatch, rolled back)"
         : report.apply?.alreadyCompleted
           ? "Finance import (apply — already completed, no changes)"
-          : report.apply?.resumed
-            ? "Finance import (apply — resumed)"
-            : "Finance import (apply)"
+          : "Finance import (apply)"
       : report.ok
         ? "Finance import (dry-run — no changes written)"
         : "Finance import (dry-run — blocked by errors)";
 
-  lines.push(header);
-  lines.push(`Source: ${terminalMessage(report.source)}`);
-  lines.push(`Snapshot: ${report.snapshotDigest.slice(0, 16)}`);
-  lines.push("");
-  lines.push("Summary:");
-  lines.push(`  Finance sources discovered: ${report.counts.sources}`);
-  lines.push(
+  const lines: string[] = [
+    header,
+    `Source: ${terminalMessage(report.source)}`,
+    `Snapshot: ${report.snapshotDigest.slice(0, 16)}`,
+    `Default currency: ${report.defaultCurrency}`,
+    "",
+    "Summary:",
+    `  Finance sources discovered: ${report.counts.sources}`,
     `  Accounts: ${report.counts.totalAccounts} (${report.counts.legacyAccounts} legacy, ${report.counts.contraAccounts} ledger contra)`,
-  );
-  lines.push(
     `  Movements: ${report.counts.totalMovements} (${report.counts.openingMovements} opening, ${report.counts.regularMovements} regular)`,
-  );
+  ];
   if (report.counts.accountsToClose > 0) {
     lines.push(`  Accounts to close: ${report.counts.accountsToClose}`);
   }
-  lines.push(`  Excluded items: ${report.counts.exclusions}`);
-  lines.push(`  Warnings: ${report.counts.warnings}`);
-  lines.push(`  Errors: ${report.counts.errors}`);
+  lines.push(
+    `  Excluded items: ${report.counts.exclusions}`,
+    `  Warnings: ${report.counts.warnings}`,
+    `  Errors: ${report.counts.errors}`,
+  );
 
   const legacyAccounts = report.accounts.filter((a) => a.role === "legacy");
   if (legacyAccounts.length > 0 && report.mode === "dry-run") {
-    lines.push("");
-    lines.push("Legacy accounts (planned):");
-    const rows = legacyAccounts.map((account) => [
-      terminalMessage(account.name),
-      account.kind,
-      account.currency,
-      account.openingDate ?? "-",
-      account.openingMinor ?? "-",
-      account.expectedClosingMinor ?? "-",
-      account.asOf ?? "-",
-    ]);
+    lines.push("", "Legacy accounts (planned):");
     for (const row of table(
       [
         "Account",
@@ -201,113 +155,179 @@ export function formatFinanceImportReport(report: FinanceImportReport): string {
         "Closing (minor)",
         "As Of",
       ],
-      rows,
+      legacyAccounts.map((a) => [
+        terminalMessage(a.name),
+        a.kind,
+        a.currency,
+        a.openingDate ?? "-",
+        a.openingMinor ?? "-",
+        a.expectedClosingMinor ?? "-",
+        a.asOf ?? "-",
+      ]),
     )) {
       lines.push(`  ${row}`);
+    }
+
+    const plugs = legacyAccounts.filter(
+      (a) =>
+        a.sourceKind === "structured-card" &&
+        a.openingMinor !== null &&
+        a.openingMinor !== "0",
+    );
+    if (plugs.length > 0) {
+      lines.push("", "Derived opening balances (plugs):");
+      for (const row of table(
+        [
+          "Account",
+          "Opening Date",
+          "Plug (minor)",
+          "Posted Txs (minor)",
+          "Stated Closing (minor)",
+        ],
+        plugs.map((a) => [
+          terminalMessage(a.name),
+          a.openingDate ?? "-",
+          a.openingMinor ?? "0",
+          a.postedDeltaMinor ?? "0",
+          a.expectedClosingMinor ?? "-",
+        ]),
+      )) {
+        lines.push(`  ${row}`);
+      }
+      lines.push(
+        "  Plugs equal stated card closing minus imported posted transactions; verify against prior statements.",
+      );
+    }
+
+    const decisions: string[] = [];
+    if ((report.counts.exclusionsByCategory["cash-flow-projection"] ?? 0) > 0) {
+      decisions.push(
+        "finance.cash[] rows are excluded as projections, not asset balances (owner option: add real cash balances explicitly).",
+      );
+    }
+    if (
+      (report.counts.exclusionsByCategory["unfunded-card-payment"] ?? 0) > 0
+    ) {
+      decisions.push(
+        "Structured card payments are skipped because legacy notes omit the funding bank account and closing balances already reflect them (owner option: map each card to a funding account).",
+      );
+    }
+    if (
+      report.movements.some(
+        (m) => m.sourceKind === "structured-tx" && m.kind === "refund",
+      )
+    ) {
+      decisions.push(
+        "Structured cashback/reversals are booked as refund movements crediting Expense:<category> because ledger income only debits asset accounts (owner option: extend ledger income to liabilities).",
+      );
+    }
+    if (decisions.length > 0) {
+      lines.push("", "Owner decisions (defaults applied):");
+      for (const decision of decisions) lines.push(`  - ${decision}`);
     }
   }
 
   if (report.apply) {
-    lines.push("");
-    lines.push("Apply result:");
-    lines.push(`  Database: ${terminalMessage(report.apply.databasePath)}`);
-    lines.push(`  Manifest: ${terminalMessage(report.apply.manifestPath)}`);
     lines.push(
-      `  Accounts: ${report.apply.accountsCreated} created, ${report.apply.accountsExisting} already present`,
+      "",
+      "Apply result:",
+      `  Database: ${terminalMessage(report.apply.databasePath)}`,
+      `  Manifest: ${terminalMessage(report.apply.manifestPath)}`,
     );
-    lines.push(
-      `  Movements: ${report.apply.movementsCreated} created, ${report.apply.movementsExisting} already present`,
-    );
-    if (
-      report.apply.accountsClosed > 0 ||
-      report.apply.accountsAlreadyClosed > 0
-    ) {
+    if (report.apply.alreadyCompleted) {
       lines.push(
-        `  Account closures: ${report.apply.accountsClosed} closed, ${report.apply.accountsAlreadyClosed} already closed`,
+        "  Status: already completed (no writes performed; post-cutover balances not re-reconciled).",
       );
+    } else {
+      lines.push(
+        `  Accounts created: ${report.apply.accountsCreated}`,
+        `  Movements created: ${report.apply.movementsCreated}`,
+      );
+      if (report.apply.accountsClosed > 0) {
+        lines.push(`  Accounts closed: ${report.apply.accountsClosed}`);
+      }
+      if (report.apply.rolledBack) {
+        lines.push(
+          "  Status: rolled back (zero ledger rows committed; manifest not written).",
+        );
+      }
     }
 
-    lines.push("");
-    lines.push(
-      `Reconciliation (${report.apply.reconciliation.ok ? "OK" : "MISMATCH"}):`,
-    );
-    if (report.apply.reconciliation.accounts.length === 0) {
-      lines.push("  No legacy accounts to reconcile.");
-    } else {
-      const rows = report.apply.reconciliation.accounts.map((row) => [
-        terminalMessage(row.name),
-        row.kind,
-        row.currency,
-        row.legacyClosingMinor,
-        row.ledgerBalanceMinor ?? "missing",
-        row.differenceMinor ?? "-",
-        row.matched ? "OK" : "MISMATCH",
-      ]);
-      for (const row of table(
-        [
-          "Account",
-          "Kind",
-          "Currency",
-          "Legacy Closing",
-          "Ledger Balance",
-          "Diff",
-          "Status",
-        ],
-        rows,
-      )) {
-        lines.push(`  ${row}`);
+    const rec = report.apply.reconciliation;
+    if (rec) {
+      const scope =
+        rec.oracle === "expected-balances"
+          ? `verified against --expected-balances ${terminalMessage(rec.oraclePath ?? "")}`
+          : "engine consistency check only: stated card closing / movement sum vs SQLite ledger; pass --expected-balances <file> for an independent check";
+      lines.push(
+        "",
+        `Reconciliation (${rec.ok ? "OK" : "MISMATCH"} — ${scope}):`,
+      );
+      if (rec.accounts.length === 0) {
+        lines.push("  No accounts to reconcile.");
+      } else {
+        for (const row of table(
+          [
+            "Account",
+            "Kind",
+            "Currency",
+            "Expected Closing",
+            "Ledger Balance",
+            "Diff",
+            "Status",
+          ],
+          rec.accounts.map((r) => [
+            terminalMessage(r.name),
+            r.kind ?? "-",
+            r.currency ?? "-",
+            r.expectedClosingMinor,
+            r.ledgerBalanceMinor ?? "missing",
+            r.differenceMinor ?? "-",
+            r.matched ? "OK" : "MISMATCH",
+          ]),
+        )) {
+          lines.push(`  ${row}`);
+        }
       }
     }
   }
 
-  if (report.exclusions.length > 0) {
-    lines.push("");
-    lines.push("Excluded non-representable items:");
-    for (const exclusion of report.exclusions) {
-      const idPart = exclusion.legacyId
-        ? ` (${terminalMessage(exclusion.legacyId)})`
-        : "";
-      const labelPart = exclusion.label
-        ? ` ${terminalMessage(exclusion.label)}:`
-        : ":";
-      lines.push(
-        `  - [${exclusion.category}] ${terminalMessage(exclusion.sourcePath)}${idPart}${labelPart} ${terminalMessage(exclusion.detail)}`,
-      );
-    }
-  }
-
-  if (report.warnings.length > 0) {
-    lines.push("");
-    lines.push("Warnings:");
-    for (const warning of report.warnings) {
-      const idPart = warning.legacyId
-        ? ` (${terminalMessage(warning.legacyId)})`
-        : "";
-      lines.push(
-        `  - [${warning.code}] ${terminalMessage(warning.sourcePath)}${idPart}: ${terminalMessage(warning.message)}`,
-      );
-    }
-  }
-
-  if (report.errors.length > 0) {
-    lines.push("");
-    lines.push("Blocking errors:");
-    for (const error of report.errors) {
-      const idPart = error.legacyId
-        ? ` (${terminalMessage(error.legacyId)})`
-        : "";
-      lines.push(
-        `  - [${error.code}] ${terminalMessage(error.sourcePath)}${idPart}: ${terminalMessage(error.message)}`,
-      );
-    }
-  }
+  appendBulletSection(
+    lines,
+    "Excluded items:",
+    report.exclusions.map((e) => ({
+      tag: e.category,
+      sourcePath: e.sourcePath,
+      legacyId: e.legacyId,
+      text: e.label ? `${e.label}: ${e.detail}` : e.detail,
+    })),
+  );
+  appendBulletSection(
+    lines,
+    "Warnings:",
+    report.warnings.map((w) => ({
+      tag: w.code,
+      sourcePath: w.sourcePath,
+      legacyId: w.legacyId,
+      text: w.message,
+    })),
+  );
+  appendBulletSection(
+    lines,
+    "Blocking errors:",
+    report.errors.map((e) => ({
+      tag: e.code,
+      sourcePath: e.sourcePath,
+      legacyId: e.legacyId,
+      text: e.message,
+    })),
+  );
 
   if (report.mode === "dry-run" && report.ok) {
-    lines.push("");
     lines.push(
+      "",
       "Re-run with --apply and SB_DATA_DIR set when ready to write to SQLite.",
     );
   }
-
   return `${lines.join("\n")}\n`;
 }

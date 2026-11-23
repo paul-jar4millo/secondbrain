@@ -39,6 +39,7 @@ const options = {
   "due-before": stringOption,
   source: stringOption,
   apply: { type: "boolean" },
+  "expected-balances": stringOption,
 } as const;
 
 function parseOptions(args: string[]) {
@@ -115,6 +116,11 @@ const importVaultSchema = z.strictObject({
 const importFinanceSchema = z.strictObject({
   source: z.string().trim().min(1, "--source must be a nonblank path"),
   apply: z.boolean().default(false),
+  expectedBalances: z
+    .string()
+    .trim()
+    .min(1, "--expected-balances must be a nonblank file path")
+    .optional(),
 });
 
 const commands: Record<string, Command> = {
@@ -235,11 +241,14 @@ const commands: Record<string, Command> = {
   "import finance": {
     offline: "import-finance",
     schema: importFinanceSchema,
-    flags: ["source", "apply"],
-    usage: "--source <path> [--apply]",
+    flags: ["source", "apply", "expected-balances"],
+    usage: "--source <path> [--apply] [--expected-balances <file>]",
     input: (values) => ({
       source: values.source,
       apply: values.apply ?? false,
+      ...(values["expected-balances"] !== undefined && {
+        expectedBalances: values["expected-balances"],
+      }),
     }),
   },
 };
@@ -282,6 +291,7 @@ const flagByField: Record<string, string> = {
   dueOn: "--due-on",
   plannedOn: "--planned-on",
   dueBefore: "--due-before",
+  expectedBalances: "--expected-balances",
 };
 
 function validationMessage(error: z.ZodError, operand: string | undefined) {
@@ -318,6 +328,7 @@ type ParsedCommand =
       kind: "import-finance";
       source: string;
       apply: boolean;
+      expectedBalances?: string;
       json: boolean;
     };
 
@@ -363,6 +374,17 @@ export function parseCommand(argv: string[]): ParsedCommand {
   );
   if (!data.success)
     throw new Error(validationMessage(data.error, command.operand));
+  if (command.offline === "import-finance") {
+    return {
+      kind: "import-finance",
+      source: String(data.data.source),
+      apply: Boolean(data.data.apply),
+      ...(data.data.expectedBalances !== undefined && {
+        expectedBalances: String(data.data.expectedBalances),
+      }),
+      json: values.json ?? false,
+    };
+  }
   if (command.offline) {
     return {
       kind: command.offline,

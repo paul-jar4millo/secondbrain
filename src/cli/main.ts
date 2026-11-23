@@ -154,6 +154,7 @@ export async function main(
       const report = await runFinanceImport({
         source: invocation.source,
         apply: invocation.apply,
+        expectedBalances: invocation.expectedBalances,
         env: io.env,
       });
       const output = renderFinanceImportReport(report, invocation.json);
