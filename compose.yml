@@ -1,5 +1,6 @@
-# Deployment: copy this file next to a `.env` (see .env.example) and a
-# credentials file, both kept outside the repository. See docs/deploy.md.
+# Deployment: copy this file next to `.env` (see .env.example), a credentials
+# file and a git-credentials file, all kept outside the repository. See
+# docs/deploy.md.
 name: secondbrain
 
 services:
@@ -8,7 +9,7 @@ services:
     # Fallback for a host that cannot pull: `docker compose up -d --build`.
     build: .
     # Settings and secrets come from the host. `.env` is also what Compose
-    # reads to fill ${SB_BIND_ADDR} below.
+    # reads to fill ${SB_BIND_ADDR} and the host secret paths below.
     env_file: .env
     environment:
       # Fixed wiring inside the container; these override `.env`.
@@ -17,8 +18,13 @@ services:
       SB_DATA_DIR: /data
       SB_NOTES_DIR: /notes
       SB_CREDENTIALS_FILE: /run/secrets/credentials
+      SB_GIT_CREDENTIALS_FILE: /run/secrets/git-credentials
+      # Comma-separated Host header allowlist for /mcp and /status
+      # (defaults to localhost,127.0.0.1,[::1] when empty).
+      SB_ALLOWED_HOSTS: ${SB_ALLOWED_HOSTS:-}
     secrets:
       - credentials
+      - git-credentials
     volumes:
       - sb-data:/data # SQLite
       - sb-notes:/notes # notes Git checkout
@@ -41,6 +47,8 @@ services:
 secrets:
   credentials:
     file: ${SB_CREDENTIALS_HOST_FILE:-./credentials.json}
+  git-credentials:
+    file: ${SB_GIT_CREDENTIALS_HOST_FILE:-./git-credentials}
 
 volumes:
   sb-data:

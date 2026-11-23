@@ -14,7 +14,9 @@ coverage
 !.env.example
 *.pem
 *.key
+*.token
 credentials*.json
+git-credentials
 
 # Data never enters an image
 data
