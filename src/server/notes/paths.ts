@@ -15,7 +15,7 @@ export function isMissing(error: unknown): boolean {
   return error instanceof Error && "code" in error && error.code === "ENOENT";
 }
 
-function isSafeSegment(segment: string): boolean {
+export function isSafeSegment(segment: string): boolean {
   if (segment === ".." || /^\.git$/i.test(segment) || /[\0\\]/.test(segment))
     return false;
   if (process.platform !== "win32") return true;
@@ -27,7 +27,7 @@ function isSafeSegment(segment: string): boolean {
   );
 }
 
-function normalize(input: string): string {
+export function normalizePath(input: string): string {
   const path = input.replaceAll("\\", "/");
   const segments = path
     .split("/")
@@ -47,7 +47,7 @@ function isMarkdown(path: string): boolean {
 }
 
 export function normalizeNotePath(input: string): string {
-  const path = normalize(input);
+  const path = normalizePath(input);
   if (!isMarkdown(path)) throw new InvalidNotePathError(input);
   return path;
 }
@@ -96,7 +96,7 @@ export async function listNotes(
   root: string,
   input: string,
 ): Promise<string[]> {
-  const normalized = normalize(input);
+  const normalized = normalizePath(input);
   const prefix =
     normalized && /[/\\]$/.test(input) ? `${normalized}/` : normalized;
   const notes: string[] = [];

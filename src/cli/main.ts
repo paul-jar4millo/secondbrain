@@ -15,6 +15,13 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { VERSION } from "../index.js";
 import { parseCommand } from "./commands.js";
+import {
+  ImportConfigError,
+  ImportExecutionError,
+  ImportUsageError,
+  renderVaultImportReport,
+  runVaultImport,
+} from "./import/index.js";
 import { formatResult, terminalMessage } from "./output.js";
 
 type ExitCode = 0 | 1 | 2 | 3;
@@ -120,6 +127,35 @@ export async function main(
   if (invocation.help !== undefined) {
     io.stdout.write(invocation.help);
     return 0;
+  }
+  if (invocation.kind === "import-vault") {
+    try {
+      const report = await runVaultImport({
+        source: invocation.source,
+        apply: invocation.apply,
+        env: io.env,
+      });
+      const output = renderVaultImportReport(report, invocation.json);
+      io.stdout.write(output.endsWith("\n") ? output : `${output}\n`);
+      return 0;
+    } catch (error) {
+      if (error instanceof ImportUsageError) {
+        return fail(
+          2,
+          `${error.message}\nSee sb import vault --help for usage.`,
+        );
+      }
+      if (error instanceof ImportConfigError) {
+        return fail(3, error.message);
+      }
+      if (error instanceof ImportExecutionError) {
+        return fail(1, error.message);
+      }
+      return fail(
+        1,
+        error instanceof Error ? error.message : "Vault import failed.",
+      );
+    }
   }
   const { tool, args, json, file } = invocation;
   if (tool === "notes_write") {
