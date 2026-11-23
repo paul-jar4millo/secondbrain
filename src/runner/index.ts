@@ -35,7 +35,8 @@ export class AgentRunner {
     this.store = new RunStore(db);
     // A local ACP process tree dies with the server container. A sandboxed
     // one is stopped by the agents worker as soon as its connection closes,
-    // and the worker only starts a new agent after earlier ones have exited.
+    // the worker only starts a new agent after earlier ones have exited, and
+    // it restarts its container when it cannot stop one.
     const reconciled = this.store.reconcile({
       code: "server_restarted",
       message: "The server restarted during an agent run",
@@ -89,7 +90,7 @@ export class AgentRunner {
           this.failure = {
             code: "agent_cleanup_failed",
             message:
-              "Could not stop the ACP process tree. Restart the server container.",
+              "Could not stop the ACP process tree. Restart the agents container (when sandboxed), then the server container.",
           };
           this.report();
           return;

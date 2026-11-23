@@ -5,15 +5,28 @@ import {
   WritableStream,
 } from "node:stream/web";
 import type { AgentExit, AgentLauncher } from "./launcher.js";
-import { encode, isBase64, isExit, readMessages } from "./protocol.js";
+import {
+  dataChunks,
+  drained,
+  encode,
+  isData,
+  isExit,
+  readMessages,
+} from "./protocol.js";
 
 /**
  * Starts agents through the agents worker's control socket instead of as
- * local processes. Each launch uses its own connection (see protocol.ts).
+ * local processes. Each launch uses its own connection (see protocol.ts), so
+ * a launch after an agents container restart simply connects again.
+ *
+ * The worker restarts its container whenever it cannot confirm that an agent
+ * stopped, so a connection that ends without an exit reports `workerLost`
+ * instead of failing the cleanup. `stopTimeoutMs` covers a worker that stays
+ * connected but never answers; it is longer than the worker's own deadlines.
  */
 export function createSocketLauncher(
   socketPath: string,
-  { stopTimeoutMs = 10_000 }: { stopTimeoutMs?: number } = {},
+  { stopTimeoutMs = 15_000 }: { stopTimeoutMs?: number } = {},
 ): AgentLauncher {
   return ({ role, provider, cwd }) => {
     if (provider === undefined)
@@ -31,6 +44,7 @@ export function createSocketLauncher(
     // stop() observes the rejection; keep it from being reported as unhandled.
     exited.promise.catch(() => {});
     const finish = (result: AgentExit) => {
+      if (exit) return;
       exit = result;
       closeStdout();
       exited.resolve(result);
@@ -44,19 +58,19 @@ export function createSocketLauncher(
     socket.on("error", () => {});
     socket.once("close", () => {
       closeStdout();
-      if (exit) return;
-      // An unreachable worker never started the agent.
-      if (!connected)
-        finish({ code: null, signal: null, spawnFailed: true, stopped: false });
-      else
-        exited.reject(
-          new Error("The agents worker disconnected before the agent exited"),
-        );
+      finish({
+        code: null,
+        signal: null,
+        // An unreachable worker never started the agent.
+        spawnFailed: !connected,
+        stopped: false,
+        ...(connected && { workerLost: true }),
+      });
     });
     readMessages(
       socket,
       (message) => {
-        if (message.type === "stdout" && isBase64(message.data)) {
+        if (message.type === "stdout" && isData(message.data)) {
           if (stdoutOpen) stdout?.enqueue(Buffer.from(message.data, "base64"));
         } else if (message.type === "stdout_end") {
           closeStdout();
@@ -69,7 +83,8 @@ export function createSocketLauncher(
           });
           socket.end();
         } else {
-          // "stop_failed" or a protocol violation: the exit stays unconfirmed.
+          // "stop_failed" or a protocol violation: the exit stays unconfirmed
+          // and the worker restarts its container.
           socket.destroy();
         }
       },
@@ -79,14 +94,14 @@ export function createSocketLauncher(
 
     return {
       stdin: new WritableStream<Uint8Array>({
-        write(chunk) {
-          if (socket.writable)
-            socket.write(
-              encode({
-                type: "stdin",
-                data: Buffer.from(chunk).toString("base64"),
-              }),
-            );
+        // Resolving only once the socket drains gives the ACP connection
+        // backpressure; frames stay below the protocol's line limit.
+        async write(chunk) {
+          for (const data of dataChunks(chunk)) {
+            if (!socket.writable) return;
+            if (!socket.write(encode({ type: "stdin", data })))
+              await drained(socket);
+          }
         },
       }),
       stdout: new ReadableStream<Uint8Array>({
