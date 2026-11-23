@@ -659,6 +659,31 @@ describe("legacy vault importer", () => {
     );
   });
 
+  it("rehashes notes on retry even when the stale index entry is not racy", async () => {
+    const source = await createTempDir("sb-import-stale-source-");
+    const target = await createTempDir("sb-import-stale-target-");
+    const notesDir = path.join(target, "notes");
+    const dataDir = path.join(target, "data");
+    const bytes = Buffer.from("# Note\r\n");
+    await writeFixture(source, "note.md", bytes);
+    await initNotesRepo(notesDir);
+    const attributes = path.join(notesDir, ".git", "info", "attributes");
+    await writeFixture(notesDir, ".git/info/attributes", "*.md text eol=lf\n");
+    const plan = await scanLegacyVault(source);
+    await expect(applyVaultImport(plan, { notesDir, dataDir })).rejects.toThrow(
+      'Git blob differs for "note.md"',
+    );
+    // Make the index strictly newer than the file so Git trusts the stale stat data.
+    const { mtime } = await fs.stat(path.join(notesDir, "note.md"));
+    const later = new Date(mtime.getTime() + 60_000);
+    await utimes(path.join(notesDir, ".git", "index"), later, later);
+    await rm(attributes);
+    await applyVaultImport(plan, { notesDir, dataDir });
+    expect(gitBuffer(notesDir, "cat-file", "blob", "HEAD:note.md")).toEqual(
+      bytes,
+    );
+  });
+
   it.skipIf(process.platform === "darwin")(
     "rejects Unicode aliases before applying",
     async () => {
