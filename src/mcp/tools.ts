@@ -38,7 +38,7 @@ export interface ToolDependencies {
   getStatus: () => StatusSnapshot & { version: string; uptime: number };
 }
 
-function tool<Input>(
+export function tool<Input>(
   scope: Scope,
   description: string,
   schema: z.ZodType<Input>,

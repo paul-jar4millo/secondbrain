@@ -13,6 +13,8 @@ export const scopes = [
   "projects:write",
   "status:read",
   "notes:sync",
+  "finance:read",
+  "finance:write",
 ] as const;
 
 export type Scope = (typeof scopes)[number];
