@@ -12,7 +12,7 @@ import {
   updateProject,
   updateProjectSchema,
 } from "../server/data/projects.js";
-import { DataError, pagingShape, parseInput } from "../server/data/shared.js";
+import { DataError, parseInput } from "../server/data/shared.js";
 import {
   createTask,
   createTaskSchema,
@@ -25,6 +25,12 @@ import {
 } from "../server/data/tasks.js";
 import type { NotesStore } from "../server/notes/index.js";
 import type { StatusSnapshot } from "../server/status.js";
+import {
+  notesListSchema,
+  notesReadSchema,
+  notesSearchSchema,
+  notesWriteSchema,
+} from "./note-inputs.js";
 
 export interface ToolDependencies {
   db: Database;
@@ -53,15 +59,7 @@ function tool<Input>(
   };
 }
 
-const notePath = z.string().min(1).max(4096);
-const noteRevision = z.string().regex(/^[0-9a-f]{64}$/);
 const noArguments = z.strictObject({});
-
-const notesPaging = z.strictObject({
-  ...pagingShape,
-  prefix: z.string().max(4096).default(""),
-  cursor: z.string().min(1).max(131_072).optional(),
-});
 
 function decodeNoteCursor(cursor: string | undefined, prefix: string) {
   if (!cursor) return "";
@@ -88,7 +86,7 @@ export function createTools({ db, notes, getStatus }: ToolDependencies) {
       notes_list: tool(
         "notes:read",
         "List Markdown note paths",
-        notesPaging,
+        notesListSchema,
         async ({ prefix, cursor, limit }) => {
           const after = decodeNoteCursor(cursor, prefix);
           const paths = (await notes.list(prefix)).filter(
@@ -109,7 +107,7 @@ export function createTools({ db, notes, getStatus }: ToolDependencies) {
       notes_read: tool(
         "notes:read",
         "Read a note and its content hash",
-        z.strictObject({ path: notePath }),
+        notesReadSchema,
         async ({ path }) => {
           const note = await notes.read(path);
           return {
@@ -122,10 +120,7 @@ export function createTools({ db, notes, getStatus }: ToolDependencies) {
       notes_search: tool(
         "notes:read",
         "Search note contents for a literal query",
-        z.strictObject({
-          query: z.string().max(200).trim().min(1),
-          limit: pagingShape.limit,
-        }),
+        notesSearchSchema,
         async ({ query, limit }) => {
           const matches = await notes.search(query, limit + 1);
           return {
@@ -137,11 +132,7 @@ export function createTools({ db, notes, getStatus }: ToolDependencies) {
       notes_write: tool(
         "notes:write",
         "Write a note using its current hash, or null to create it",
-        z.strictObject({
-          path: notePath,
-          markdown: z.string(),
-          expectedHash: noteRevision.nullable(),
-        }),
+        notesWriteSchema,
         async ({ path, markdown, expectedHash }, { gitAuthor }) => {
           const note = await notes.writeWithCommit(path, markdown, {
             author: gitAuthor,
