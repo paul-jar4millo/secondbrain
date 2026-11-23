@@ -344,14 +344,14 @@ it("negotiates the protocol and enforces composable scopes on discovery and call
     "tasks_update",
     "status_get",
     "notes_sync_resume",
+    "delegate",
+    "run_get",
+    "run_events",
     "finance_accounts",
     "finance_create_account",
     "finance_close_account",
     "finance_movements",
     "finance_record_movement",
-    "delegate",
-    "run_get",
-    "run_events",
   ]);
   expect((await reader.listTools()).tools.map(({ name }) => name)).toEqual([
     "notes_list",
