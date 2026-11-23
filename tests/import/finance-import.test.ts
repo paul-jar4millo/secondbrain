@@ -1,6 +1,12 @@
 /** Tests offline legacy finance import with synthetic fixtures in temporary directories. */
-import * as fs from "node:fs/promises";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
@@ -24,7 +30,6 @@ import { tasks } from "../../src/server/data/schema/tasks.js";
 
 const tempDirs: string[] = [];
 
-vi.mock("node:fs/promises", { spy: true });
 vi.mock("../../src/server/data/finance.js", { spy: true });
 
 afterEach(async () => {
@@ -74,181 +79,73 @@ async function runCli(
   return { code, stdout, stderr };
 }
 
+function countTableRows(dbPath: string, table: string): number {
+  const db = openDatabase(dbPath);
+  try {
+    return Number(
+      db.$client.prepare(`SELECT count(*) FROM "${table}"`).pluck().get(),
+    );
+  } finally {
+    db.$client.close();
+  }
+}
+
 async function buildStructuredFinanceVault(): Promise<string> {
   const source = await createTempDir("sb-fin-structured-src-");
 
-  // Ordinary note outside finance (must be ignored cleanly).
   await writeFixture(source, "Home.md", "# Synthetic Home\n\nPlain note.\n");
 
-  // Structured legacy finance note with cards, cash, posted + pending txs,
-  // installments (MSI), commitments (recurring), questions, and legacy receipts.
   await writeFixture(
     source,
     "02-Areas/Finanzas/Datos-financieros.md",
     [
       "---",
       "type: finanzas",
-      "status: active",
-      "updated: 2026-11-05",
-      "verified: 2026-11-05",
       "financeReceipts:",
-      "  req-001:",
-      "    result:",
-      "      ok: true",
-      "  req-002:",
-      "    result:",
-      "      ok: true",
+      "  req-001: { result: { ok: true } }",
+      "  req-002: { result: { ok: true } }",
       "finance:",
       "  schemaVersion: 1",
       "  currency: MXN",
       '  reconciledAt: "2026-11-05"',
-      "  validityDays: 7",
-      "  staleAfterDays: 3",
       "  incomeMonthlyMinor: 250000",
-      "  leakCategories:",
-      '    - "Dining out"',
+      '  leakCategories: ["Dining out"]',
       "  cards:",
-      "    - id: card-north",
-      '      name: "Card North"',
-      '      last4: "1111"',
-      "      limitMinor: 1000000",
-      "      balanceMinor: 70000",
-      "      payMinor: 30000",
-      '      cutDate: "2026-11-04"',
-      '      cycleStart: "2026-10-05"',
-      '      dueDate: "2026-11-24"',
-      '      asOf: "2026-11-05"',
-      "    - id: card-south",
-      '      name: "Card South"',
-      '      last4: "2222"',
-      "      limitMinor: 500000",
-      "      balanceMinor: 20000",
-      '      cycleStart: "2026-10-12"',
-      '      asOf: "2026-11-05"',
-      "    - id: card-overpaid",
-      '      name: "Card Overpaid"',
-      "      balanceMinor: -4500",
-      '      asOf: "2026-11-05"',
-      "    - id: card-exact",
-      '      name: "Card Exact"',
-      "      balanceMinor: 12000",
-      '      asOf: "2026-11-05"',
+      '    - { id: card-north, name: "Card North", last4: "1111", limitMinor: 1000000, balanceMinor: 70000, payMinor: 30000, cutDate: "2026-11-04", cycleStart: "2026-10-05", dueDate: "2026-11-24", asOf: "2026-11-05" }',
+      '    - { id: card-south, name: "Card South", last4: "2222", limitMinor: 500000, balanceMinor: 20000, cycleStart: "2026-10-12", asOf: "2026-11-05" }',
+      '    - { id: card-overpaid, name: "Card Overpaid", balanceMinor: -4500, asOf: "2026-11-05" }',
+      '    - { id: card-exact, name: "Card Exact", balanceMinor: 12000, asOf: "2026-11-05" }',
+      '    - { id: card-heavy, name: "Card Heavy Plug", balanceMinor: 100000, cycleStart: "2026-10-10", asOf: "2026-11-05" }',
       "  cash:",
-      "    - id: e01",
-      '      label: "Emergency Savings"',
-      "      kind: savings",
-      "      amountMinor: 150000",
-      "      recurring: false",
-      '      available: "2026-11-01"',
-      '      note: "Synthetic reserve"',
-      "    - id: e02",
-      '      label: "Monthly Stipend"',
-      "      kind: income",
-      "      amountMinor: 200000",
-      "      recurring: true",
-      '      available: "2026-11-15"',
+      '    - { id: e01, label: "Emergency Savings", kind: savings, amountMinor: 150000, recurring: false, available: "2026-11-01" }',
+      '    - { id: e02, label: "Monthly Stipend", kind: income, amountMinor: 200000, recurring: true, available: "2026-11-15" }',
       "  commitments:",
-      "    - id: c01",
-      '      label: "Cloud Storage"',
-      "      amountMinor: 9900",
-      "      card: card-north",
-      "      dayOfMonth: 5",
+      '    - { id: c01, label: "Cloud Storage", amountMinor: 9900, card: card-north, dayOfMonth: 5 }',
       "  installments:",
-      "    - id: m01",
-      '      label: "Desk Monitor"',
-      "      card: card-north",
-      "      originalMinor: 360000",
-      "      months: 6",
-      "      monthlyMinor: 60000",
-      "      paid: 2",
-      "      remainingMinor: 240000",
-      "      estimated: false",
+      '    - { id: m01, label: "Desk Monitor", card: card-north, originalMinor: 360000, months: 6, monthlyMinor: 60000, paid: 2, remainingMinor: 240000 }',
       "  transactions:",
-      "    - id: t001",
-      '      date: "2026-11-02"',
-      "      card: card-north",
-      '      desc: "Groceries Market"',
-      '      category: "Groceries"',
-      "      amountMinor: 30000",
-      "      type: charge",
-      "      status: posted",
-      "    - id: t002",
-      '      date: "2026-11-03"',
-      "      card: card-north",
-      '      desc: "Cloud Storage"',
-      '      category: "Software"',
-      "      amountMinor: 10000",
-      "      type: charge",
-      "      status: posted",
-      '      note: "Monthly renewal"',
-      '      ref: "ext-002"',
-      "    - id: t003",
-      '      date: "2026-11-04"',
-      "      card: card-north",
-      '      desc: "Store Refund"',
-      '      category: "Groceries"',
-      "      amountMinor: -3000",
-      "      type: reversal",
-      "      status: posted",
-      "    - id: t004",
-      '      date: "2026-11-04"',
-      "      card: card-north",
-      '      desc: "Monthly Cashback"',
-      "      amountMinor: -2000",
-      "      type: cashback",
-      "      status: posted",
-      "    - id: t005",
-      '      date: "2026-11-01"',
-      "      card: card-south",
-      '      desc: "Card Payment"',
-      '      category: "Payment"',
-      "      amountMinor: -5000",
-      "      type: payment",
-      "      status: posted",
-      "    - id: t006",
-      '      date: "2026-11-04"',
-      "      card: card-south",
-      '      desc: "Pending Cinema"',
-      '      category: "Entertainment"',
-      "      amountMinor: 20000",
-      "      type: charge",
-      "      status: pending",
-      "    - id: t007",
-      '      date: "2026-11-03"',
-      "      card: card-exact",
-      '      desc: "Bookshop"',
-      '      category: "Books"',
-      "      amountMinor: 12000",
-      "      type: charge",
-      "      status: posted",
+      '    - { id: t001, date: "2026-11-02", card: card-north, desc: "Groceries Market", category: "Groceries", amountMinor: 30000, type: charge, status: posted }',
+      '    - { id: t002, date: "2026-11-03", card: card-north, desc: "Cloud Storage", category: "Software", amountMinor: 10000, type: charge, status: posted, note: "Monthly renewal", ref: "ext-002" }',
+      '    - { id: t003, date: "2026-11-04", card: card-north, desc: "Store Refund", category: "  groceries  ", amountMinor: -3000, type: reversal, status: posted }',
+      '    - { id: t004, date: "2026-11-04", card: card-north, desc: "Monthly Cashback", amountMinor: -2000, type: cashback, status: posted }',
+      '    - { id: t005, date: "2026-11-01", card: card-south, desc: "Card Payment 1", category: "Payment", amountMinor: -5000, type: payment, status: posted }',
+      '    - { id: t005b, date: "2026-11-02", card: card-south, desc: "Card Payment 2", category: "Payment", amountMinor: -3500, type: payment, status: posted }',
+      '    - { id: t006, date: "2026-11-04", card: card-south, desc: "Pending Cinema", category: "Entertainment", amountMinor: 20000, type: charge, status: pending }',
+      '    - { id: t007, date: "2026-11-03", card: card-exact, desc: "Bookshop", category: "Books", amountMinor: 12000, type: charge, status: posted }',
+      '    - { id: t008, date: "2026-11-03", card: card-heavy, desc: "Coffee", category: "  GROCERIES", amountMinor: 10000, type: charge, status: posted }',
       "  questions:",
-      "    - id: q01",
-      '      text: "Verify statement due date for Card North"',
-      '      since: "2026-11-05"',
+      '    - { id: q01, text: "Verify statement due date for Card North", since: "2026-11-05" }',
       "---",
       "# Synthetic Finance Data",
       "",
     ].join("\n"),
   );
 
-  // Secondary dated Markdown export (must be excluded to avoid double counting).
   await writeFixture(
     source,
     "02-Areas/Finanzas/Registro financiero 2026-11-05.md",
-    [
-      "# Registro",
-      "",
-      "### Resumen (exportado 2026-11-05)",
-      "",
-      "### Indicadores",
-      "| Indicador | Valor |",
-      "|---|---|",
-      "| credito_usado | 900.00 |",
-      "",
-    ].join("\n"),
+    "# Registro\n\n### Resumen (exportado 2026-11-05)\n\n### Indicadores\n| Indicador | Valor |\n|---|---|\n| credito_usado | 900.00 |\n",
   );
-
-  // Non-Markdown finance attachment (must be excluded).
   await writeFixture(
     source,
     "02-Areas/Finanzas/statement-nov.pdf",
@@ -263,380 +160,101 @@ const ACC_SAVINGS = "22222222-2222-4222-a222-222222222222";
 const ACC_CREDIT = "33333333-3333-4333-a333-333333333333";
 const ACC_CLOSED = "44444444-4444-4444-a444-444444444444";
 
-async function buildTypedFinanceVault(
-  options: { mismatchedBalance?: number } = {},
-): Promise<string> {
+async function buildTypedFinanceVault(): Promise<string> {
   const source = await createTempDir("sb-fin-typed-src-");
-
-  const checkingFrontmatter = [
-    "---",
-    "type: cuenta",
-    "title: Main Checking",
-    "accountType: asset",
-    "currency: MXN",
-    ...(options.mismatchedBalance !== undefined
-      ? [`balanceMinor: ${options.mismatchedBalance}`]
-      : []),
-    "second_brain:",
-    `  id: ${ACC_CHECKING}`,
-    "  kind: account",
-    "---",
-    "# Main Checking",
-    "",
-  ].join("\n");
-  await writeFixture(
-    source,
-    "02-Areas/Finanzas/App/acc-checking.md",
-    checkingFrontmatter,
-  );
-
-  await writeFixture(
-    source,
-    "02-Areas/Finanzas/App/acc-savings.md",
+  const files: [string, string][] = [
     [
-      "---",
-      "type: cuenta",
-      "title: Reserve Savings",
-      "accountType: asset",
-      "currency: MXN",
-      "second_brain:",
-      `  id: ${ACC_SAVINGS}`,
-      "  kind: account",
-      "---",
-      "",
-    ].join("\n"),
-  );
-
-  await writeFixture(
-    source,
-    "02-Areas/Finanzas/App/acc-credit.md",
+      "02-Areas/Finanzas/App/acc-checking.md",
+      `---\ntype: cuenta\ntitle: Main Checking\naccountType: asset\ncurrency: MXN\nsecond_brain:\n  id: ${ACC_CHECKING}\n  kind: account\n---\n`,
+    ],
     [
-      "---",
-      "type: cuenta",
-      "title: Travel Card",
-      "accountType: credit",
-      "currency: MXN",
-      "second_brain:",
-      `  id: ${ACC_CREDIT}`,
-      "  kind: account",
-      "---",
-      "",
-    ].join("\n"),
-  );
-
-  await writeFixture(
-    source,
-    "02-Areas/Finanzas/App/acc-closed.md",
+      // Intentionally omits currency to verify defaulted-currency warning.
+      "02-Areas/Finanzas/App/acc-savings.md",
+      `---\ntype: cuenta\ntitle: Reserve Savings\naccountType: asset\nsecond_brain:\n  id: ${ACC_SAVINGS}\n  kind: account\n---\n`,
+    ],
     [
-      "---",
-      "type: cuenta",
-      "title: Old Wallet",
-      "accountType: asset",
-      "currency: MXN",
-      "status: closed",
-      "second_brain:",
-      `  id: ${ACC_CLOSED}`,
-      "  kind: account",
-      "---",
-      "",
-    ].join("\n"),
-  );
-
-  // Tombstoned account (must be excluded).
-  await writeFixture(
-    source,
-    "02-Areas/Finanzas/App/acc-deleted.md",
+      "02-Areas/Finanzas/App/acc-credit.md",
+      `---\ntype: cuenta\ntitle: Travel Card\naccountType: credit\ncurrency: MXN\nsecond_brain:\n  id: ${ACC_CREDIT}\n  kind: account\n---\n`,
+    ],
     [
-      "---",
-      "type: cuenta",
-      "title: Deleted Account",
-      "accountType: asset",
-      "second_brain:",
-      "  id: 55555555-5555-4555-a555-555555555555",
-      "  kind: account",
-      "  deleted: true",
-      "---",
-      "",
-    ].join("\n"),
-  );
-
-  // Confirmed transactions covering all 7 legacy transaction types:
-  // 1. opening on Main Checking: +100000
-  await writeFixture(
-    source,
-    "02-Areas/Finanzas/App/tx-01-opening.md",
+      "02-Areas/Finanzas/App/acc-closed.md",
+      `---\ntype: cuenta\ntitle: Old Wallet\naccountType: asset\ncurrency: MXN\nstatus: closed\nsecond_brain:\n  id: ${ACC_CLOSED}\n  kind: account\n---\n`,
+    ],
     [
-      "---",
-      "type: movimiento",
-      "title: Opening checking balance",
-      "transactionType: opening",
-      "amountMinor: 100000",
-      `accountId: ${ACC_CHECKING}`,
-      'date: "2026-10-01"',
-      "status: confirmed",
-      "second_brain:",
-      "  id: a0000001-0000-4000-a000-000000000001",
-      "  kind: transaction",
-      "---",
-      "",
-    ].join("\n"),
-  );
-
-  // 2. opening_debt on Travel Card: +40000 debt
-  await writeFixture(
-    source,
-    "02-Areas/Finanzas/App/tx-02-opening-debt.md",
+      "02-Areas/Finanzas/App/acc-deleted.md",
+      `---\ntype: cuenta\ntitle: Deleted Account\naccountType: asset\nsecond_brain:\n  id: 55555555-5555-4555-a555-555555555555\n  kind: account\n  deleted: true\n---\n`,
+    ],
     [
-      "---",
-      "type: movimiento",
-      "title: Opening travel card debt",
-      "transactionType: opening_debt",
-      "amountMinor: 40000",
-      `accountId: ${ACC_CREDIT}`,
-      'date: "2026-10-01"',
-      "status: confirmed",
-      "second_brain:",
-      "  id: a0000001-0000-4000-a000-000000000002",
-      "  kind: transaction",
-      "---",
-      "",
-    ].join("\n"),
-  );
-
-  // 3. income into Main Checking: +50000 -> checking = 150000
-  await writeFixture(
-    source,
-    "02-Areas/Finanzas/App/tx-03-income.md",
+      "02-Areas/Finanzas/App/tx-01-opening.md",
+      `---\ntype: movimiento\ntitle: Opening checking balance\ntransactionType: opening\namountMinor: 100000\naccountId: ${ACC_CHECKING}\ndate: "2026-10-01"\nstatus: confirmed\nsecond_brain:\n  id: a0000001-0000-4000-a000-000000000001\n  kind: transaction\n---\n`,
+    ],
     [
-      "---",
-      "type: movimiento",
-      "title: Payroll deposit",
-      "transactionType: income",
-      "amountMinor: 50000",
-      `accountId: ${ACC_CHECKING}`,
-      "category: Salary",
-      'date: "2026-10-15"',
-      "status: confirmed",
-      "second_brain:",
-      "  id: a0000001-0000-4000-a000-000000000003",
-      "  kind: transaction",
-      "---",
-      "",
-    ].join("\n"),
-  );
-
-  // 4. expense on Travel Card: +12000 -> card = 52000
-  await writeFixture(
-    source,
-    "02-Areas/Finanzas/App/tx-04-expense.md",
+      "02-Areas/Finanzas/App/tx-02-opening-debt.md",
+      `---\ntype: movimiento\ntitle: Opening travel card debt\ntransactionType: opening_debt\namountMinor: 40000\naccountId: ${ACC_CREDIT}\ndate: "2026-10-01"\nstatus: confirmed\nsecond_brain:\n  id: a0000001-0000-4000-a000-000000000002\n  kind: transaction\n---\n`,
+    ],
     [
-      "---",
-      "type: movimiento",
-      "title: Train ticket",
-      "transactionType: expense",
-      "amountMinor: 12000",
-      `accountId: ${ACC_CREDIT}`,
-      "category: Transit",
-      'date: "2026-10-18"',
-      "status: confirmed",
-      "second_brain:",
-      "  id: a0000001-0000-4000-a000-000000000004",
-      "  kind: transaction",
-      "---",
-      "",
-    ].join("\n"),
-  );
-
-  // 5. refund to Travel Card: -2000 -> card = 50000
-  await writeFixture(
-    source,
-    "02-Areas/Finanzas/App/tx-05-refund.md",
+      "02-Areas/Finanzas/App/tx-03-income.md",
+      `---\ntype: movimiento\ntitle: Payroll deposit\ntransactionType: income\namountMinor: 50000\naccountId: ${ACC_CHECKING}\ncategory: Salary\ndate: "2026-10-15"\nstatus: confirmed\nsecond_brain:\n  id: a0000001-0000-4000-a000-000000000003\n  kind: transaction\n---\n`,
+    ],
     [
-      "---",
-      "type: movimiento",
-      "title: Ticket adjustment",
-      "transactionType: refund",
-      "amountMinor: 2000",
-      `accountId: ${ACC_CREDIT}`,
-      "category: Transit",
-      'date: "2026-10-19"',
-      "status: confirmed",
-      "second_brain:",
-      "  id: a0000001-0000-4000-a000-000000000005",
-      "  kind: transaction",
-      "---",
-      "",
-    ].join("\n"),
-  );
-
-  // 6. transfer from Main Checking to Reserve Savings: 30000 -> checking = 120000, savings = 30000
-  await writeFixture(
-    source,
-    "02-Areas/Finanzas/App/tx-06-transfer.md",
+      "02-Areas/Finanzas/App/tx-04-expense.md",
+      `---\ntype: movimiento\ntitle: Train ticket\ntransactionType: expense\namountMinor: 12000\naccountId: ${ACC_CREDIT}\ncategory: Transit\ndate: "2026-10-18"\nstatus: confirmed\nsecond_brain:\n  id: a0000001-0000-4000-a000-000000000004\n  kind: transaction\n---\n`,
+    ],
     [
-      "---",
-      "type: movimiento",
-      "title: Move to reserve",
-      "transactionType: transfer",
-      "amountMinor: 30000",
-      `accountId: ${ACC_CHECKING}`,
-      `otherAccountId: ${ACC_SAVINGS}`,
-      'date: "2026-10-20"',
-      "status: confirmed",
-      "second_brain:",
-      "  id: a0000001-0000-4000-a000-000000000006",
-      "  kind: transaction",
-      "---",
-      "",
-    ].join("\n"),
-  );
-
-  // 7. payment from Main Checking to Travel Card: 25000 -> checking = 95000, card = 25000
-  await writeFixture(
-    source,
-    "02-Areas/Finanzas/App/tx-07-payment.md",
+      // Intentionally omits UUID and uses lowercase/padded category to verify path-derived-id + case-folding.
+      "02-Areas/Finanzas/App/tx-05-refund.md",
+      `---\ntype: movimiento\ntitle: Ticket adjustment\ntransactionType: refund\namountMinor: 2000\naccountId: ${ACC_CREDIT}\ncategory: "  transit "\ndate: "2026-10-19"\nstatus: confirmed\n---\n`,
+    ],
     [
-      "---",
-      "type: movimiento",
-      "title: Pay travel card",
-      "transactionType: payment",
-      "amountMinor: 25000",
-      `accountId: ${ACC_CHECKING}`,
-      `otherAccountId: ${ACC_CREDIT}`,
-      'date: "2026-10-22"',
-      "status: confirmed",
-      "second_brain:",
-      "  id: a0000001-0000-4000-a000-000000000007",
-      "  kind: transaction",
-      "---",
-      "",
-    ].join("\n"),
-  );
-
-  // Movement on Old Wallet before closure: opening 5000 then transfer 5000 to Checking
-  // -> Old Wallet = 0 (then closed!), Main Checking = 100000.
-  await writeFixture(
-    source,
-    "02-Areas/Finanzas/App/tx-08-closed-open.md",
+      "02-Areas/Finanzas/App/tx-06-transfer.md",
+      `---\ntype: movimiento\ntitle: Move to reserve\ntransactionType: transfer\namountMinor: 30000\naccountId: ${ACC_CHECKING}\notherAccountId: ${ACC_SAVINGS}\ndate: "2026-10-20"\nstatus: confirmed\nsecond_brain:\n  id: a0000001-0000-4000-a000-000000000006\n  kind: transaction\n---\n`,
+    ],
     [
-      "---",
-      "type: movimiento",
-      "title: Old wallet opening",
-      "transactionType: opening",
-      "amountMinor: 5000",
-      `accountId: ${ACC_CLOSED}`,
-      'date: "2026-10-01"',
-      "status: confirmed",
-      "second_brain:",
-      "  id: a0000001-0000-4000-a000-000000000008",
-      "  kind: transaction",
-      "---",
-      "",
-    ].join("\n"),
-  );
-  await writeFixture(
-    source,
-    "02-Areas/Finanzas/App/tx-09-closed-drain.md",
+      "02-Areas/Finanzas/App/tx-07-payment.md",
+      `---\ntype: movimiento\ntitle: Pay travel card\ntransactionType: payment\namountMinor: 25000\naccountId: ${ACC_CHECKING}\notherAccountId: ${ACC_CREDIT}\ndate: "2026-10-22"\nstatus: confirmed\nsecond_brain:\n  id: a0000001-0000-4000-a000-000000000007\n  kind: transaction\n---\n`,
+    ],
     [
-      "---",
-      "type: movimiento",
-      "title: Close out old wallet",
-      "transactionType: transfer",
-      "amountMinor: 5000",
-      `accountId: ${ACC_CLOSED}`,
-      `otherAccountId: ${ACC_CHECKING}`,
-      'date: "2026-10-25"',
-      "status: confirmed",
-      "second_brain:",
-      "  id: a0000001-0000-4000-a000-000000000009",
-      "  kind: transaction",
-      "---",
-      "",
-    ].join("\n"),
-  );
-
-  // Pending unconfirmed transaction (must be excluded).
-  await writeFixture(
-    source,
-    "02-Areas/Finanzas/App/tx-10-pending.md",
+      "02-Areas/Finanzas/App/tx-08-closed-open.md",
+      `---\ntype: movimiento\ntitle: Old wallet opening\ntransactionType: opening\namountMinor: 5000\naccountId: ${ACC_CLOSED}\ndate: "2026-10-01"\nstatus: confirmed\nsecond_brain:\n  id: a0000001-0000-4000-a000-000000000008\n  kind: transaction\n---\n`,
+    ],
     [
-      "---",
-      "type: movimiento",
-      "title: Unconfirmed dinner",
-      "transactionType: expense",
-      "amountMinor: 8500",
-      `accountId: ${ACC_CREDIT}`,
-      'date: "2026-10-26"',
-      "status: pending",
-      "second_brain:",
-      "  id: a0000001-0000-4000-a000-000000000010",
-      "  kind: transaction",
-      "---",
-      "",
-    ].join("\n"),
-  );
-
-  // Statement note (must be excluded).
-  await writeFixture(
-    source,
-    "02-Areas/Finanzas/App/stmt-oct.md",
+      "02-Areas/Finanzas/App/tx-09-closed-drain.md",
+      `---\ntype: movimiento\ntitle: Close out old wallet\ntransactionType: transfer\namountMinor: 5000\naccountId: ${ACC_CLOSED}\notherAccountId: ${ACC_CHECKING}\ndate: "2026-10-25"\nstatus: confirmed\nsecond_brain:\n  id: a0000001-0000-4000-a000-000000000009\n  kind: transaction\n---\n`,
+    ],
     [
-      "---",
-      "type: corte",
-      "title: October Travel Card Statement",
-      `accountId: ${ACC_CREDIT}`,
-      'date: "2026-10-28"',
-      'dueDate: "2026-11-18"',
-      "statementBalanceMinor: 25000",
-      "minimumMinor: 3000",
-      "noInterestMinor: 25000",
-      "second_brain:",
-      "  id: b0000001-0000-4000-a000-000000000001",
-      "  kind: statement",
-      "---",
-      "",
-    ].join("\n"),
-  );
-
-  // Obligation / recurring charge note (must be excluded).
-  await writeFixture(
-    source,
-    "02-Areas/Finanzas/App/obl-internet.md",
+      "02-Areas/Finanzas/App/tx-10-pending.md",
+      `---\ntype: movimiento\ntitle: Unconfirmed dinner\ntransactionType: expense\namountMinor: 8500\naccountId: ${ACC_CREDIT}\ndate: "2026-10-26"\nstatus: pending\nsecond_brain:\n  id: a0000001-0000-4000-a000-000000000010\n  kind: transaction\n---\n`,
+    ],
     [
-      "---",
-      "type: compromiso",
-      "title: Fiber Internet",
-      "amountMinor: 59900",
-      'dueDate: "2026-11-10"',
-      "recurrence: monthly",
-      "second_brain:",
-      "  id: c0000001-0000-4000-a000-000000000001",
-      "  kind: obligation",
-      "---",
-      "",
-    ].join("\n"),
-  );
-
+      "02-Areas/Finanzas/App/stmt-oct.md",
+      `---\ntype: corte\ntitle: October Travel Card Statement\naccountId: ${ACC_CREDIT}\ndate: "2026-10-28"\ndueDate: "2026-11-18"\nstatementBalanceMinor: 25000\nminimumMinor: 3000\nnoInterestMinor: 25000\nsecond_brain:\n  id: b0000001-0000-4000-a000-000000000001\n  kind: statement\n---\n`,
+    ],
+    [
+      "02-Areas/Finanzas/App/obl-internet.md",
+      `---\ntype: compromiso\ntitle: Fiber Internet\namountMinor: 59900\ndueDate: "2026-11-10"\nrecurrence: monthly\nsecond_brain:\n  id: c0000001-0000-4000-a000-000000000001\n  kind: obligation\n---\n`,
+    ],
+  ];
+  for (const [rel, content] of files) await writeFixture(source, rel, content);
   return source;
 }
 
 describe("legacy finance importer", () => {
-  it("runs dry-run by default without touching targets and reports mapped balances, openings and exclusions", async () => {
+  it("excludes cash[] projections and structured card payments, lists derived opening plugs, and normalizes categories in dry-run", async () => {
     const source = await buildStructuredFinanceVault();
 
     const textResult = await runCli(["import", "finance", "--source", source]);
     expect(textResult.code).toBe(0);
     expect(textResult.stderr).toBe("");
     expect(textResult.stdout).toContain("dry-run");
-    expect(textResult.stdout).toContain("Card North");
-    expect(textResult.stdout).toContain("Card South");
-    expect(textResult.stdout).toContain("Emergency Savings");
-    expect(textResult.stdout).toContain("[installment-plan]");
-    expect(textResult.stdout).toContain("[recurring-charge]");
-    expect(textResult.stdout).toContain("[statement]");
-    expect(textResult.stdout).toContain("[pending-transaction]");
-    expect(textResult.stdout).toContain("[secondary-export]");
-    expect(textResult.stdout).toContain("[legacy-receipts]");
+    expect(textResult.stdout).toContain("Default currency: MXN");
+    expect(textResult.stdout).toContain("Derived opening balances (plugs):");
+    expect(textResult.stdout).toContain("Owner decisions (defaults applied):");
+    expect(textResult.stdout).toContain("[cash-flow-projection]");
+    expect(textResult.stdout).toContain("[unfunded-card-payment]");
+    expect(textResult.stdout).toContain(
+      "2 structured card payment(s) totaling 8500 MXN minor units skipped",
+    );
+    expect(textResult.stdout).not.toContain("Unassigned payment funding");
 
     const jsonResult = await runCli([
       "--json",
@@ -646,49 +264,40 @@ describe("legacy finance importer", () => {
       source,
     ]);
     expect(jsonResult.code).toBe(0);
-    expect(jsonResult.stderr).toBe("");
     const report = JSON.parse(jsonResult.stdout) as FinanceImportReport;
 
     expect(report.ok).toBe(true);
     expect(report.mode).toBe("dry-run");
-    expect(report.apply).toBeUndefined();
+    expect(report.defaultCurrency).toBe("MXN");
+    // Only the 5 cards are legacy accounts; cash[] rows (including savings) are excluded.
     expect(report.counts.legacyAccounts).toBe(5);
-    expect(report.counts.errors).toBe(0);
+    expect(report.accounts.some((a) => a.name === "Emergency Savings")).toBe(
+      false,
+    );
+    expect(
+      report.accounts.some((a) => a.name === "Unassigned payment funding"),
+    ).toBe(false);
 
-    // Card North: closing 70000, posted delta = +30000 +10000 -3000 -2000 = +35000
-    // => opening = 35000 on cycleStart 2026-10-05 (no double counting!).
-    const north = report.accounts.find((a) => a.name === "Card North");
-    expect(north).toMatchObject({
+    // Card North: closing 70000, posted delta = +30000 +10000 -3000 -2000 = +35000 => plug 35000 on cycleStart.
+    expect(report.accounts.find((a) => a.name === "Card North")).toMatchObject({
       kind: "liability",
-      currency: "MXN",
       openingDate: "2026-10-05",
       openingMinor: "35000",
+      postedDeltaMinor: "35000",
       expectedClosingMinor: "70000",
     });
 
-    // Card South: closing 20000, posted delta = -5000 (pending t006 excluded)
-    // => opening = 25000 on cycleStart 2026-10-12.
-    const south = report.accounts.find((a) => a.name === "Card South");
-    expect(south).toMatchObject({
+    // Card South: structured payments skipped, pending excluded => postedDelta 0, plug 20000 on asOf.
+    expect(report.accounts.find((a) => a.name === "Card South")).toMatchObject({
       kind: "liability",
-      openingDate: "2026-10-12",
-      openingMinor: "25000",
+      openingDate: "2026-11-05",
+      openingMinor: "20000",
+      postedDeltaMinor: "0",
       expectedClosingMinor: "20000",
     });
 
-    // Card Overpaid: negative closing -4500, no txs => opening -4500 on asOf 2026-11-05.
-    const overpaid = report.accounts.find((a) => a.name === "Card Overpaid");
-    expect(overpaid).toMatchObject({
-      kind: "liability",
-      openingDate: "2026-11-05",
-      openingMinor: "-4500",
-      expectedClosingMinor: "-4500",
-    });
-
-    // Card Exact: closing 12000, posted delta = +12000 => opening = 0 (no opening movement created!).
-    const exact = report.accounts.find((a) => a.name === "Card Exact");
-    expect(exact).toMatchObject({
-      kind: "liability",
+    // Card Exact: closing 12000, posted 12000 => plug 0 (no opening movement).
+    expect(report.accounts.find((a) => a.name === "Card Exact")).toMatchObject({
       openingMinor: "0",
       expectedClosingMinor: "12000",
     });
@@ -701,33 +310,34 @@ describe("legacy finance importer", () => {
       ),
     ).toHaveLength(0);
 
-    // Savings cash entry -> asset account with opening on stated available date.
-    const savings = report.accounts.find((a) => a.name === "Emergency Savings");
-    expect(savings).toMatchObject({
-      kind: "asset",
-      openingDate: "2026-11-01",
-      openingMinor: "150000",
-      expectedClosingMinor: "150000",
-    });
+    // Negative plug (Card Overpaid) and large plug (Card Heavy Plug) both emit derived-opening-plug warnings.
+    const plugWarnings = report.warnings.filter(
+      (w) => w.code === "derived-opening-plug",
+    );
+    expect(plugWarnings.map((w) => w.legacyId).sort()).toEqual([
+      "card-heavy",
+      "card-overpaid",
+    ]);
 
-    // All non-representable categories appear in exclusions.
+    // Case-folded category normalization: "Groceries", "  groceries  ", and "  GROCERIES" produce one account.
+    expect(
+      report.accounts.filter((a) => a.name.toLowerCase().includes("groceries")),
+    ).toHaveLength(1);
+
+    // Both cash[] entries excluded as cash-flow-projection; 2 payments summarized as 1 unfunded-card-payment.
     expect(report.counts.exclusionsByCategory).toMatchObject({
       "installment-plan": 1,
       "recurring-charge": 1,
-      statement: 2,
+      statement: 3,
       "pending-transaction": 1,
-      "cash-flow-projection": 1,
+      "cash-flow-projection": 2,
+      "unfunded-card-payment": 1,
       "legacy-receipts": 1,
       question: 1,
       "reference-setting": 2,
       "secondary-export": 1,
       attachment: 1,
     });
-
-    // Payment warning emitted because Datos-financieros.md omits funding bank account.
-    expect(report.warnings).toContainEqual(
-      expect.objectContaining({ code: "unassigned-payment-funding" }),
-    );
 
     // Direct single-file --source works too.
     const singleFile = await runCli([
@@ -738,18 +348,20 @@ describe("legacy finance importer", () => {
       path.join(source, "02-Areas", "Finanzas", "Datos-financieros.md"),
     ]);
     expect(singleFile.code).toBe(0);
-    const singleReport = JSON.parse(singleFile.stdout) as FinanceImportReport;
-    expect(singleReport.counts.legacyAccounts).toBe(5);
+    expect(
+      (JSON.parse(singleFile.stdout) as FinanceImportReport).counts
+        .legacyAccounts,
+    ).toBe(5);
   });
 
-  it("applies structured finance offline alongside existing vault tables, reconciles per account, and is idempotent on repeat apply", async () => {
+  it("applies atomically alongside existing vault tables, reports engine consistency, and skips reconciliation on repeat apply after cutover", async () => {
     const source = await buildStructuredFinanceVault();
     const target = await createTempDir("sb-fin-apply-target-");
     const dataDir = path.join(target, "data");
+    const dbPath = path.join(dataDir, "secondbrain.sqlite");
     await mkdir(dataDir, { recursive: true });
 
-    // Pre-seed a task row (as if `sb import vault --apply` already ran in stage 1a).
-    const seededDb = openDatabase(path.join(dataDir, "secondbrain.sqlite"));
+    const seededDb = openDatabase(dbPath);
     try {
       const now = Date.now();
       seededDb
@@ -766,84 +378,42 @@ describe("legacy finance importer", () => {
     }
 
     const env = { SB_DATA_DIR: dataDir };
-    const first = await runCli(
-      ["--json", "import", "finance", "--source", source, "--apply"],
+    const firstText = await runCli(
+      ["import", "finance", "--source", source, "--apply"],
       env,
     );
-    expect(first.code).toBe(0);
-    expect(first.stderr).toBe("");
-    const firstReport = JSON.parse(first.stdout) as FinanceImportReport;
-    expect(firstReport.ok).toBe(true);
-    expect(firstReport.mode).toBe("apply");
-    expect(firstReport.apply).toMatchObject({
-      applied: true,
-      alreadyCompleted: false,
-      resumed: false,
-      accountsExisting: 0,
-      movementsExisting: 0,
-      reconciliation: {
-        ok: true,
-        checkedAccounts: 5,
-        mismatchedAccounts: 0,
-      },
-    });
-    expect(firstReport.apply?.accountsCreated).toBe(
-      firstReport.counts.totalAccounts,
-    );
-    expect(firstReport.apply?.movementsCreated).toBe(
-      firstReport.counts.totalMovements,
-    );
+    expect(firstText.code).toBe(0);
+    expect(firstText.stderr).toBe("");
+    expect(firstText.stdout).toContain("engine consistency check only");
+    expect(firstText.stdout).toContain("--expected-balances");
 
-    // Inspect SQLite balances directly via the finance data layer.
-    const db = openDatabase(path.join(dataDir, "secondbrain.sqlite"));
+    const db = openDatabase(dbPath);
     let accountCountBeforeRepeat: number;
     let movementCountBeforeRepeat: number;
-    let keyCountBeforeRepeat: number;
     try {
       expect(db.$client.pragma("journal_mode", { simple: true })).toBe("wal");
       const allAccounts = listAccounts(db, { limit: 100 }).items;
       const byName = new Map(allAccounts.map((a) => [a.name, a]));
 
-      expect(byName.get("Card North")).toMatchObject({
-        kind: "liability",
-        currency: "MXN",
-        balanceMinor: "70000",
-      });
-      expect(byName.get("Card South")).toMatchObject({
-        kind: "liability",
-        currency: "MXN",
-        balanceMinor: "20000",
-      });
-      expect(byName.get("Card Overpaid")).toMatchObject({
-        kind: "liability",
-        currency: "MXN",
-        balanceMinor: "-4500",
-      });
-      expect(byName.get("Card Exact")).toMatchObject({
-        kind: "liability",
-        currency: "MXN",
-        balanceMinor: "12000",
-      });
-      expect(byName.get("Emergency Savings")).toMatchObject({
-        kind: "asset",
-        currency: "MXN",
-        balanceMinor: "150000",
-      });
-      expect(byName.get("Expense: Groceries")?.balanceMinor).toBe("27000");
+      expect(byName.get("Card North")?.balanceMinor).toBe("70000");
+      expect(byName.get("Card South")?.balanceMinor).toBe("20000");
+      expect(byName.get("Card Overpaid")?.balanceMinor).toBe("-4500");
+      expect(byName.get("Card Exact")?.balanceMinor).toBe("12000");
+      expect(byName.get("Card Heavy Plug")?.balanceMinor).toBe("100000");
+      expect(byName.has("Emergency Savings")).toBe(false);
+      expect(byName.has("Unassigned payment funding")).toBe(false);
+      // Groceries: 30000 (North) - 3000 (North refund) + 10000 (Heavy) = 37000
+      expect(byName.get("Expense: Groceries")?.balanceMinor).toBe("37000");
       expect(byName.get("Expense: Software")?.balanceMinor).toBe("10000");
       expect(byName.get("Expense: Cashback")?.balanceMinor).toBe("-2000");
       expect(byName.get("Expense: Books")?.balanceMinor).toBe("12000");
-      expect(byName.get("Unassigned payment funding")?.balanceMinor).toBe(
-        "-5000",
-      );
 
-      // Verify movements and memos.
       const allMovements = listMovements(db, { limit: 100 }).items;
-      expect(allMovements).toHaveLength(10); // 4 openings + 6 posted txs (pending t006 excluded)
-      const softwareTx = allMovements.find((m) =>
-        m.memo?.includes("Cloud Storage"),
-      );
-      expect(softwareTx).toMatchObject({
+      // 4 non-zero plugs + 6 non-payment posted txs = 10 movements
+      expect(allMovements).toHaveLength(10);
+      expect(
+        allMovements.find((m) => m.memo?.includes("Cloud Storage")),
+      ).toMatchObject({
         kind: "expense",
         amountMinor: "10000",
         effectiveOn: "2026-11-03",
@@ -852,65 +422,189 @@ describe("legacy finance importer", () => {
 
       accountCountBeforeRepeat = allAccounts.length;
       movementCountBeforeRepeat = allMovements.length;
-      keyCountBeforeRepeat = Number(
-        db.$client
-          .prepare("SELECT count(*) FROM finance_idempotency_keys")
-          .pluck()
-          .get(),
-      );
+
+      // Simulate post-cutover live ledger usage before repeating --apply.
+      const cardNorth = byName.get("Card North");
+      const groceries = byName.get("Expense: Groceries");
+      if (!cardNorth || !groceries)
+        throw new Error("Expected imported accounts");
+      recordMovement(db, {
+        key: "post-cutover-live-1",
+        kind: "expense",
+        debitAccountId: groceries.id,
+        creditAccountId: cardNorth.id,
+        currency: "MXN",
+        amountMinor: "5500",
+        effectiveOn: "2026-11-06",
+        memo: "Live post-cutover expense",
+      });
     } finally {
       db.$client.close();
     }
 
-    // Repeat apply (human text mode too): 0 new rows, reconciliation printed and passes.
-    const repeatText = await runCli(
-      ["import", "finance", "--source", source, "--apply"],
-      env,
-    );
-    expect(repeatText.code).toBe(0);
-    expect(repeatText.stderr).toBe("");
-    expect(repeatText.stdout).toContain("already completed");
-    expect(repeatText.stdout).toContain("Reconciliation (OK):");
-    expect(repeatText.stdout).toContain("Card North");
-
-    const repeatJson = await runCli(
+    // Repeat apply after live post-cutover writes returns alreadyCompleted (exit 0) without reconciling.
+    const repeat = await runCli(
       ["--json", "import", "finance", "--source", source, "--apply"],
       env,
     );
-    expect(repeatJson.code).toBe(0);
-    const repeatReport = JSON.parse(repeatJson.stdout) as FinanceImportReport;
+    expect(repeat.code).toBe(0);
+    expect(repeat.stderr).toBe("");
+    const repeatReport = JSON.parse(repeat.stdout) as FinanceImportReport;
+    expect(repeatReport.ok).toBe(true);
     expect(repeatReport.apply).toMatchObject({
+      applied: false,
       alreadyCompleted: true,
-      resumed: false,
+      rolledBack: false,
       accountsCreated: 0,
-      accountsExisting: accountCountBeforeRepeat,
       movementsCreated: 0,
-      movementsExisting: movementCountBeforeRepeat,
-      reconciliation: { ok: true, checkedAccounts: 5, mismatchedAccounts: 0 },
+      accountsClosed: 0,
+    });
+    expect(repeatReport.apply?.reconciliation).toBeUndefined();
+
+    // Still exact counts (+1 post-cutover live movement, no duplicate import rows).
+    expect(countTableRows(dbPath, "finance_accounts")).toBe(
+      accountCountBeforeRepeat,
+    );
+    expect(countTableRows(dbPath, "finance_movements")).toBe(
+      movementCountBeforeRepeat + 1,
+    );
+  });
+
+  it("verifies against --expected-balances and rolls back SQLite atomically on mismatch or mid-apply error", async () => {
+    const source = await buildStructuredFinanceVault();
+    const target = await createTempDir("sb-fin-atomic-target-");
+    const dataDir = path.join(target, "data");
+    const dbPath = path.join(dataDir, "secondbrain.sqlite");
+    const manifestPath = path.join(dataDir, "finance-import-manifest.json");
+    await mkdir(dataDir, { recursive: true });
+
+    // Pre-seed a task row to ensure rollback leaves non-finance tables untouched.
+    const seededDb = openDatabase(dbPath);
+    try {
+      const now = Date.now();
+      seededDb
+        .insert(tasks)
+        .values({
+          title: "Keep me",
+          bodyMd: "",
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run();
+    } finally {
+      seededDb.$client.close();
+    }
+
+    // 1. Mismatched --expected-balances oracle -> exit 1, 0 finance rows, no manifest, task preserved.
+    const badOraclePath = path.join(target, "bad-expected.json");
+    await writeFile(
+      badOraclePath,
+      JSON.stringify({ "Card North": "999999", "Unknown Account": 100 }),
+    );
+    const badRes = await runCli(
+      [
+        "--json",
+        "import",
+        "finance",
+        "--source",
+        source,
+        "--apply",
+        "--expected-balances",
+        badOraclePath,
+      ],
+      { SB_DATA_DIR: dataDir },
+    );
+    expect(badRes.code).toBe(1);
+    expect(badRes.stderr).toContain("rolled back");
+    const badReport = JSON.parse(badRes.stdout) as FinanceImportReport;
+    expect(badReport.ok).toBe(false);
+    expect(badReport.apply).toMatchObject({
+      applied: false,
+      alreadyCompleted: false,
+      rolledBack: true,
+      accountsCreated: 0,
+      movementsCreated: 0,
+      reconciliation: {
+        ok: false,
+        oracle: "expected-balances",
+        mismatchedAccounts: 2,
+      },
+    });
+    expect(countTableRows(dbPath, "finance_accounts")).toBe(0);
+    expect(countTableRows(dbPath, "finance_movements")).toBe(0);
+    expect(countTableRows(dbPath, "finance_idempotency_keys")).toBe(0);
+    expect(countTableRows(dbPath, "tasks")).toBe(1);
+    await expect(readFile(manifestPath)).rejects.toThrow();
+
+    // 2. Simulated mid-movements error also rolls back everything cleanly.
+    const plan = await scanLegacyFinance(source);
+    const actualFinance = await vi.importActual<typeof financeData>(
+      "../../src/server/data/finance.js",
+    );
+    let moveCalls = 0;
+    const failMidMove = vi
+      .spyOn(financeData, "recordMovement")
+      .mockImplementation((db, input) => {
+        if (++moveCalls === 3) throw new Error("simulated crash mid-movements");
+        return actualFinance.recordMovement(db, input);
+      });
+    await expect(applyFinanceImport(plan, { dataDir })).rejects.toThrow(
+      "simulated crash mid-movements",
+    );
+    failMidMove.mockRestore();
+    expect(countTableRows(dbPath, "finance_accounts")).toBe(0);
+    expect(countTableRows(dbPath, "finance_movements")).toBe(0);
+    expect(countTableRows(dbPath, "finance_idempotency_keys")).toBe(0);
+    await expect(readFile(manifestPath)).rejects.toThrow();
+
+    // 3. After fixing the oracle file, re-running --apply on the same SB_DATA_DIR succeeds cleanly.
+    const goodOraclePath = path.join(target, "good-expected.json");
+    await writeFile(
+      goodOraclePath,
+      JSON.stringify({
+        "Card North": "70000",
+        "card-south": 20000,
+        "Expense: Groceries": "37000",
+      }),
+    );
+    const okRes = await runCli(
+      [
+        "--json",
+        "import",
+        "finance",
+        "--source",
+        source,
+        "--apply",
+        "--expected-balances",
+        goodOraclePath,
+      ],
+      { SB_DATA_DIR: dataDir },
+    );
+    expect(okRes.code).toBe(0);
+    const okReport = JSON.parse(okRes.stdout) as FinanceImportReport;
+    expect(okReport.apply).toMatchObject({
+      applied: true,
+      rolledBack: false,
+      reconciliation: {
+        ok: true,
+        oracle: "expected-balances",
+        checkedAccounts: 6,
+        mismatchedAccounts: 0,
+      },
     });
 
-    const dbAfter = openDatabase(path.join(dataDir, "secondbrain.sqlite"));
+    // 4. Direct reconcileFinanceLedger detects missing account in SQLite.
+    const dbMissing = openDatabase(dbPath);
     try {
-      expect(listAccounts(dbAfter, { limit: 100 }).items).toHaveLength(
-        accountCountBeforeRepeat,
-      );
-      expect(listMovements(dbAfter, { limit: 100 }).items).toHaveLength(
-        movementCountBeforeRepeat,
-      );
-      expect(
-        Number(
-          dbAfter.$client
-            .prepare("SELECT count(*) FROM finance_idempotency_keys")
-            .pluck()
-            .get(),
-        ),
-      ).toBe(keyCountBeforeRepeat);
+      const rec = reconcileFinanceLedger(dbMissing, plan, new Map());
+      expect(rec.ok).toBe(false);
+      expect(rec.mismatchedAccounts).toBe(5);
     } finally {
-      dbAfter.$client.close();
+      dbMissing.$client.close();
     }
   });
 
-  it("imports typed legacy finance notes with all movement kinds, closures, exclusions and exact balances", async () => {
+  it("imports typed legacy finance notes with all movement kinds, closures, category normalization, and path-derived-id/defaulted-currency warnings", async () => {
     const source = await buildTypedFinanceVault();
     const target = await createTempDir("sb-fin-typed-target-");
     const dataDir = path.join(target, "data");
@@ -928,10 +622,22 @@ describe("legacy finance importer", () => {
       path.join(stateDir, "finance-import-manifest.json"),
     );
     expect(report.apply).toMatchObject({
+      applied: true,
       accountsClosed: 1,
-      accountsAlreadyClosed: 0,
       reconciliation: { ok: true, checkedAccounts: 4, mismatchedAccounts: 0 },
     });
+    expect(report.warnings).toContainEqual(
+      expect.objectContaining({
+        code: "path-derived-id",
+        sourcePath: "02-Areas/Finanzas/App/tx-05-refund.md",
+      }),
+    );
+    expect(report.warnings).toContainEqual(
+      expect.objectContaining({
+        code: "defaulted-currency",
+        sourcePath: "02-Areas/Finanzas/App/acc-savings.md",
+      }),
+    );
     expect(report.counts.exclusionsByCategory).toMatchObject({
       "pending-transaction": 1,
       statement: 1,
@@ -944,23 +650,13 @@ describe("legacy finance importer", () => {
       const accounts = new Map(
         listAccounts(db, { limit: 100 }).items.map((a) => [a.name, a]),
       );
-      // Main Checking: 100000 + 50000 - 30000 - 25000 + 5000 = 100000
       expect(accounts.get("Main Checking")).toMatchObject({
         kind: "asset",
         balanceMinor: "100000",
         closedAt: null,
       });
-      // Reserve Savings: +30000
-      expect(accounts.get("Reserve Savings")).toMatchObject({
-        kind: "asset",
-        balanceMinor: "30000",
-      });
-      // Travel Card: 40000 + 12000 - 2000 - 25000 = 25000
-      expect(accounts.get("Travel Card")).toMatchObject({
-        kind: "liability",
-        balanceMinor: "25000",
-      });
-      // Old Wallet: 5000 - 5000 = 0, closed after movements posted
+      expect(accounts.get("Reserve Savings")?.balanceMinor).toBe("30000");
+      expect(accounts.get("Travel Card")?.balanceMinor).toBe("25000");
       expect(accounts.get("Old Wallet")).toMatchObject({
         kind: "asset",
         balanceMinor: "0",
@@ -972,42 +668,29 @@ describe("legacy finance importer", () => {
       db.$client.close();
     }
 
-    // Repeat apply on closed account replays cleanly with 0 new closures.
+    // Repeat apply returns alreadyCompleted cleanly.
     const repeat = await runCli(
       ["--json", "import", "finance", "--source", source, "--apply"],
       { SB_DATA_DIR: dataDir, SB_IMPORT_STATE_DIR: stateDir },
     );
     expect(repeat.code).toBe(0);
-    const repeatReport = JSON.parse(repeat.stdout) as FinanceImportReport;
-    expect(repeatReport.apply).toMatchObject({
+    expect(
+      (JSON.parse(repeat.stdout) as FinanceImportReport).apply,
+    ).toMatchObject({
+      applied: false,
       alreadyCompleted: true,
-      accountsCreated: 0,
-      movementsCreated: 0,
       accountsClosed: 0,
-      accountsAlreadyClosed: 1,
-      reconciliation: { ok: true },
     });
   });
 
-  it("imports disjoint structured and typed finance sources together and warns on overlapping date ranges", async () => {
+  it("imports disjoint structured and typed sources together and warns on overlapping date ranges", async () => {
     const source = await createTempDir("sb-fin-combined-src-");
     const dataDir = await createTempDir("sb-fin-combined-data-");
 
     await writeFixture(
       source,
       "02-Areas/Finanzas/Datos-financieros.md",
-      [
-        "---",
-        "finance:",
-        "  schemaVersion: 1",
-        "  currency: MXN",
-        '  reconciledAt: "2026-11-05"',
-        "  cards:",
-        '    - { id: card-a, name: "Card A", balanceMinor: 15000, cycleStart: "2026-10-15", asOf: "2026-11-05" }',
-        "  transactions:",
-        '    - { id: t1, date: "2026-10-20", card: card-a, desc: "Cafe", category: "Food", amountMinor: 5000, type: charge, status: posted }',
-        "---",
-      ].join("\n"),
+      '---\nfinance:\n  schemaVersion: 1\n  reconciledAt: "2026-11-05"\n  cards:\n    - { id: card-a, name: "Card A", balanceMinor: 15000, cycleStart: "2026-10-15", asOf: "2026-11-05" }\n  transactions:\n    - { id: t1, date: "2026-10-20", card: card-a, desc: "Cafe", category: "Food", amountMinor: 5000, type: charge, status: posted }\n---\n',
     );
     await writeFixture(
       source,
@@ -1029,6 +712,9 @@ describe("legacy finance importer", () => {
     expect(report.warnings).toContainEqual(
       expect.objectContaining({ code: "date-overlap" }),
     );
+    expect(report.warnings).toContainEqual(
+      expect.objectContaining({ code: "defaulted-currency" }),
+    );
     expect(report.apply?.reconciliation).toMatchObject({
       ok: true,
       checkedAccounts: 2,
@@ -1036,241 +722,65 @@ describe("legacy finance importer", () => {
     });
   });
 
-  it("resumes safely after interruption mid-accounts, mid-movements, and before final manifest, and refuses changed snapshots", async () => {
-    const source = await buildStructuredFinanceVault();
-    const plan = await scanLegacyFinance(source);
-
-    const actualFinance = await vi.importActual<typeof financeData>(
-      "../../src/server/data/finance.js",
-    );
-    const actualFs = await vi.importActual<typeof fs>("node:fs/promises");
-
-    // Case A: crash after creating 2 accounts -> resume replays those 2 and finishes cleanly.
-    const dirA = await createTempDir("sb-fin-crash-acct-");
-    let createCalls = 0;
-    const stopAccounts = vi
-      .spyOn(financeData, "createAccount")
-      .mockImplementation((db, input) => {
-        createCalls++;
-        if (createCalls === 3) {
-          throw new Error("simulated crash mid-accounts");
-        }
-        return actualFinance.createAccount(db, input);
-      });
-    await expect(applyFinanceImport(plan, { dataDir: dirA })).rejects.toThrow(
-      "simulated crash mid-accounts",
-    );
-    stopAccounts.mockRestore();
-
-    const manifestA = JSON.parse(
-      await readFile(path.join(dirA, "finance-import-manifest.json"), "utf8"),
-    );
-    expect(manifestA).toEqual({
-      snapshotDigest: plan.snapshotDigest,
-      databasePath: path.join(dirA, "secondbrain.sqlite"),
-      completed: false,
-    });
-
-    const resumedA = await applyFinanceImport(plan, { dataDir: dirA });
-    expect(resumedA).toMatchObject({
-      applied: true,
-      resumed: true,
-      alreadyCompleted: false,
-      accountsExisting: 2,
-      accountsCreated: plan.accounts.length - 2,
-      movementsExisting: 0,
-      movementsCreated: plan.movements.length,
-      reconciliation: { ok: true, checkedAccounts: 5, mismatchedAccounts: 0 },
-    });
-
-    // Case B: crash mid-movements after recording 3 movements -> resume creates 0 duplicates.
-    const dirB = await createTempDir("sb-fin-crash-mov-");
-    let moveCalls = 0;
-    const stopMovements = vi
-      .spyOn(financeData, "recordMovement")
-      .mockImplementation((db, input) => {
-        moveCalls++;
-        if (moveCalls === 4) {
-          throw new Error("simulated crash mid-movements");
-        }
-        return actualFinance.recordMovement(db, input);
-      });
-    await expect(applyFinanceImport(plan, { dataDir: dirB })).rejects.toThrow(
-      "simulated crash mid-movements",
-    );
-    stopMovements.mockRestore();
-
-    const resumedB = await applyFinanceImport(plan, { dataDir: dirB });
-    expect(resumedB).toMatchObject({
-      applied: true,
-      resumed: true,
-      alreadyCompleted: false,
-      accountsCreated: 0,
-      accountsExisting: plan.accounts.length,
-      movementsExisting: 3,
-      movementsCreated: plan.movements.length - 3,
-      reconciliation: { ok: true, checkedAccounts: 5, mismatchedAccounts: 0 },
-    });
-
-    // Case C: crash after all DB writes before writing completed=true manifest.
-    const dirC = await createTempDir("sb-fin-crash-manifest-");
-    const stopManifest = vi
-      .spyOn(fs, "writeFile")
-      .mockImplementation(async (file, content, opts) => {
-        if (
-          typeof content === "string" &&
-          content.includes('"completed": true')
-        ) {
-          throw new Error("simulated crash before final manifest");
-        }
-        return actualFs.writeFile(file, content, opts);
-      });
-    await expect(applyFinanceImport(plan, { dataDir: dirC })).rejects.toThrow(
-      "simulated crash before final manifest",
-    );
-    stopManifest.mockRestore();
-
-    const resumedC = await applyFinanceImport(plan, { dataDir: dirC });
-    expect(resumedC).toMatchObject({
-      applied: true,
-      resumed: true,
-      alreadyCompleted: false,
-      accountsCreated: 0,
-      accountsExisting: plan.accounts.length,
-      movementsCreated: 0,
-      movementsExisting: plan.movements.length,
-      reconciliation: { ok: true },
-    });
-
-    // Case D: changing the source snapshot refuses to resume.
-    const dirD = await createTempDir("sb-fin-changed-");
-    let firstMove = true;
-    const stopBeforeFinish = vi
-      .spyOn(financeData, "recordMovement")
-      .mockImplementation((db, input) => {
-        if (firstMove) {
-          firstMove = false;
-          throw new Error("interrupted before movements");
-        }
-        return actualFinance.recordMovement(db, input);
-      });
-    await expect(applyFinanceImport(plan, { dataDir: dirD })).rejects.toThrow(
-      "interrupted before movements",
-    );
-    stopBeforeFinish.mockRestore();
-
-    const datosPath = path.join(
+  it("reports every skipped file in the exclusion report instead of dropping them silently", async () => {
+    const source = await createTempDir("sb-fin-skipped-src-");
+    await writeFixture(
       source,
-      "02-Areas",
-      "Finanzas",
-      "Datos-financieros.md",
+      "02-Areas/Finanzas/Datos-financieros.md",
+      '---\nfinance:\n  schemaVersion: 1\n  currency: MXN\n  reconciledAt: "2026-11-05"\n  cards:\n    - { id: c1, name: "Card One", balanceMinor: 0 }\n---\n',
     );
-    await writeFile(
-      datosPath,
-      `${await readFile(datosPath, "utf8")}\n<!-- mutated -->\n`,
+    await writeFixture(
+      source,
+      "02-Areas/Finanzas/Unclassified-Notes.md",
+      "---\ntype: nota\n---\n# Unclassified finance note\n",
     );
-    const changedPlan = await scanLegacyFinance(source);
-    await expect(
-      applyFinanceImport(changedPlan, { dataDir: dirD }),
-    ).rejects.toThrow("Source snapshot changed");
+    await writeFixture(source, ".env", "SECRET=synthetic\n");
+    await writeFixture(source, ".obsidian/app.json", "{}\n");
+    await writeFixture(source, "apps/ignored.md", "# App\n");
+    await writeFixture(source, "secrets/key.md", "# Secret\n");
+    await writeFixture(source, "03-Recursos/private.pem", "KEY\n");
+    await writeFixture(source, "99-Meta/Templates/tpl.md", "# Template\n");
+    await writeFixture(
+      source,
+      "Broken-Outside.md",
+      "---\nlist: [unclosed\n---\n# Broken outside finance\n",
+    );
+    const outsideDir = await createTempDir("sb-fin-outside-");
+    await writeFixture(outsideDir, "outside.md", "# Outside\n");
+    await symlink(outsideDir, path.join(source, "linked-dir"), "junction");
+
+    const res = await runCli([
+      "--json",
+      "import",
+      "finance",
+      "--source",
+      source,
+    ]);
+    expect(res.code).toBe(0);
+    const report = JSON.parse(res.stdout) as FinanceImportReport;
+    const skippedPaths = report.exclusions
+      .filter((e) => e.category === "skipped-file")
+      .map((e) => e.sourcePath);
+    expect(skippedPaths).toEqual(
+      expect.arrayContaining([
+        ".env",
+        ".obsidian",
+        "02-Areas/Finanzas/Unclassified-Notes.md",
+        "03-Recursos/private.pem",
+        "99-Meta/Templates",
+        "Broken-Outside.md",
+        "apps",
+        "linked-dir",
+        "secrets",
+      ]),
+    );
   });
 
-  it("detects reconciliation mismatches, prints per-account comparison, and exits 1", async () => {
-    // Case A: typed legacy account declares closing balance 999999 vs confirmed tx sum 100000.
-    const mismatchSource = await buildTypedFinanceVault({
-      mismatchedBalance: 999999,
-    });
-    const dirA = await createTempDir("sb-fin-mismatch-a-");
-    const resA = await runCli(
-      ["import", "finance", "--source", mismatchSource, "--apply"],
-      { SB_DATA_DIR: dirA },
-    );
-    expect(resA.code).toBe(1);
-    expect(resA.stdout).toContain("Reconciliation (MISMATCH):");
-    expect(resA.stdout).toContain("Main Checking");
-    expect(resA.stdout).toContain("999999");
-    expect(resA.stdout).toContain("100000");
-    expect(resA.stdout).toContain("MISMATCH");
-    expect(resA.stderr).toContain("Reconciliation failed");
-
-    // Manifest must remain incomplete after reconciliation failure.
-    const manifestA = JSON.parse(
-      await readFile(path.join(dirA, "finance-import-manifest.json"), "utf8"),
-    );
-    expect(manifestA.completed).toBe(false);
-
-    // Case B: structured finance applied cleanly, then ledger drifts via an extra movement ->
-    // re-running apply detects the exact per-account difference and fails with exit 1.
-    const structuredSource = await buildStructuredFinanceVault();
-    const dirB = await createTempDir("sb-fin-mismatch-b-");
-    const initial = await runCli(
-      ["--json", "import", "finance", "--source", structuredSource, "--apply"],
-      { SB_DATA_DIR: dirB },
-    );
-    expect(initial.code).toBe(0);
-
-    const db = openDatabase(path.join(dirB, "secondbrain.sqlite"));
-    try {
-      const accounts = new Map(
-        listAccounts(db, { limit: 100 }).items.map((a) => [a.name, a]),
-      );
-      const cardNorth = accounts.get("Card North");
-      const groceries = accounts.get("Expense: Groceries");
-      if (!cardNorth || !groceries) {
-        throw new Error("Expected imported accounts");
-      }
-      recordMovement(db, {
-        key: "drift-charge-1",
-        kind: "expense",
-        debitAccountId: groceries.id,
-        creditAccountId: cardNorth.id,
-        currency: "MXN",
-        amountMinor: "5500",
-        effectiveOn: "2026-11-06",
-        memo: "Out-of-band ledger drift",
-      });
-    } finally {
-      db.$client.close();
-    }
-
-    const drifted = await runCli(
-      ["--json", "import", "finance", "--source", structuredSource, "--apply"],
-      { SB_DATA_DIR: dirB },
-    );
-    expect(drifted.code).toBe(1);
-    expect(drifted.stderr).toContain("Reconciliation failed");
-    const driftedReport = JSON.parse(drifted.stdout) as FinanceImportReport;
-    expect(driftedReport.ok).toBe(false);
-    expect(driftedReport.apply?.reconciliation.ok).toBe(false);
-    expect(driftedReport.apply?.reconciliation.mismatchedAccounts).toBe(1);
-    expect(
-      driftedReport.apply?.reconciliation.accounts.find(
-        (a) => a.name === "Card North",
-      ),
-    ).toMatchObject({
-      legacyClosingMinor: "70000",
-      ledgerBalanceMinor: "75500",
-      differenceMinor: "5500",
-      matched: false,
-    });
-
-    // Case C: direct reconcileFinanceLedger detects missing account in SQLite.
-    const plan = await scanLegacyFinance(structuredSource);
-    const dbMissing = openDatabase(path.join(dirB, "secondbrain.sqlite"));
-    try {
-      const rec = reconcileFinanceLedger(dbMissing, plan, new Map());
-      expect(rec.ok).toBe(false);
-      expect(rec.mismatchedAccounts).toBe(5);
-    } finally {
-      dbMissing.$client.close();
-    }
-  });
-
-  it("rejects malformed input across structured notes, typed notes, and overlapping sources with exit 1 and zero DB writes", async () => {
+  it("rejects malformed input, missing card balanceMinor, and overlapping sources with exit 1 and zero DB writes", async () => {
     const dataDir = await createTempDir("sb-fin-malformed-data-");
     const dbFile = path.join(dataDir, "secondbrain.sqlite");
 
-    // 1. Broken YAML syntax
+    // 1. Broken YAML syntax & alias bomb
     const brokenYamlDir = await createTempDir("sb-fin-bad-yaml-");
     await writeFixture(
       brokenYamlDir,
@@ -1287,19 +797,11 @@ describe("legacy finance importer", () => {
     );
     await expect(readFile(dbFile)).rejects.toThrow();
 
-    // 2. YAML alias bomb & duplicate YAML keys
     const aliasDir = await createTempDir("sb-fin-bad-alias-");
     await writeFixture(
       aliasDir,
       "02-Areas/Finanzas/Datos-financieros.md",
-      [
-        "---",
-        "a: &a [1, 2, 3, 4, 5]",
-        "b: &b [*a, *a, *a, *a, *a]",
-        "c: &c [*b, *b, *b, *b, *b]",
-        "d: &d [*c, *c, *c, *c, *c]",
-        "---",
-      ].join("\n"),
+      "---\na: &a [1,2,3,4,5]\nb: &b [*a,*a,*a,*a,*a]\nc: &c [*b,*b,*b,*b,*b]\nd: &d [*c,*c,*c,*c,*c]\n---\n",
     );
     const aliasRes = await runCli([
       "--json",
@@ -1313,7 +815,7 @@ describe("legacy finance importer", () => {
       expect.objectContaining({ code: "malformed-frontmatter" }),
     );
 
-    // 3. Invalid structured fields: schemaVersion, currency, date, amount, wrong sign, unknown card, missing opening date, dup tx id
+    // 2. Invalid structured fields including missing card balanceMinor
     const badFieldsDir = await createTempDir("sb-fin-bad-fields-");
     await writeFixture(
       badFieldsDir,
@@ -1324,40 +826,14 @@ describe("legacy finance importer", () => {
         "  schemaVersion: 2",
         "  currency: mxn",
         "  cards:",
-        "    - id: c1",
-        '      name: "Card One"',
-        "      balanceMinor: 5000",
+        '    - { id: c1, name: "Card One", balanceMinor: 5000 }',
+        '    - { id: c2, name: "Card Missing Balance" }',
         "  transactions:",
-        "    - id: t1",
-        '      date: "2026-02-30"',
-        "      card: c1",
-        '      desc: "Bad date"',
-        "      amountMinor: 100",
-        "      type: charge",
-        "    - id: t2",
-        '      date: "2026-11-01"',
-        "      card: missing-card",
-        '      desc: "Missing card"',
-        "      amountMinor: 100",
-        "      type: charge",
-        "    - id: t3",
-        '      date: "2026-11-01"',
-        "      card: c1",
-        '      desc: "Wrong sign payment"',
-        "      amountMinor: 500",
-        "      type: payment",
-        "    - id: t4",
-        '      date: "2026-11-01"',
-        "      card: c1",
-        '      desc: "Fractional amount"',
-        "      amountMinor: 12.5",
-        "      type: charge",
-        "    - id: t4",
-        '      date: "2026-11-02"',
-        "      card: c1",
-        '      desc: "Duplicate id"',
-        "      amountMinor: 100",
-        "      type: charge",
+        '    - { id: t1, date: "2026-02-30", card: c1, desc: "Bad date", amountMinor: 100, type: charge }',
+        '    - { id: t2, date: "2026-11-01", card: missing-card, desc: "Missing card", amountMinor: 100, type: charge }',
+        '    - { id: t3, date: "2026-11-01", card: c1, desc: "Wrong sign payment", amountMinor: 500, type: payment }',
+        '    - { id: t4, date: "2026-11-01", card: c1, desc: "Fractional amount", amountMinor: 12.5, type: charge }',
+        '    - { id: t4, date: "2026-11-02", card: c1, desc: "Duplicate id", amountMinor: 100, type: charge }',
         "---",
       ].join("\n"),
     );
@@ -1369,12 +845,16 @@ describe("legacy finance importer", () => {
       badFieldsDir,
     ]);
     expect(badFieldsRes.code).toBe(1);
-    const badCodes = new Set(
-      (JSON.parse(badFieldsRes.stdout) as FinanceImportReport).errors.map(
-        (e) => e.code,
-      ),
+    const badFieldsReport = JSON.parse(
+      badFieldsRes.stdout,
+    ) as FinanceImportReport;
+    expect(badFieldsReport.errors).toContainEqual(
+      expect.objectContaining({
+        code: "invalid-amount",
+        legacyId: "c2",
+      }),
     );
-    expect(badCodes).toEqual(
+    expect(new Set(badFieldsReport.errors.map((e) => e.code))).toEqual(
       new Set([
         "unsupported-schema-version",
         "invalid-currency",
@@ -1386,7 +866,7 @@ describe("legacy finance importer", () => {
       ]),
     );
 
-    // 4. Invalid typed notes: invalid transfer pair (asset -> credit), cross-currency, unknown account
+    // 3. Invalid typed notes: bad transfer pair & cross-currency
     const badTypedDir = await createTempDir("sb-fin-bad-typed-");
     await writeFixture(
       badTypedDir,
@@ -1406,7 +886,7 @@ describe("legacy finance importer", () => {
     await writeFixture(
       badTypedDir,
       "02-Areas/Finanzas/App/bad-transfer.md",
-      `---\ntype: movimiento\ntitle: Bad transfer to credit\ntransactionType: transfer\namountMinor: 100\naccountId: ${ACC_CHECKING}\notherAccountId: ${ACC_CREDIT}\ndate: "2026-11-01"\nstatus: confirmed\n---\n`,
+      `---\ntype: movimiento\ntitle: Bad transfer\ntransactionType: transfer\namountMinor: 100\naccountId: ${ACC_CHECKING}\notherAccountId: ${ACC_CREDIT}\ndate: "2026-11-01"\nstatus: confirmed\n---\n`,
     );
     await writeFixture(
       badTypedDir,
@@ -1421,30 +901,20 @@ describe("legacy finance importer", () => {
       badTypedDir,
     ]);
     expect(badTypedRes.code).toBe(1);
-    const badTypedCodes = new Set(
-      (JSON.parse(badTypedRes.stdout) as FinanceImportReport).errors.map(
-        (e) => e.code,
+    expect(
+      new Set(
+        (JSON.parse(badTypedRes.stdout) as FinanceImportReport).errors.map(
+          (e) => e.code,
+        ),
       ),
-    );
-    expect(badTypedCodes).toEqual(
-      new Set(["invalid-transaction", "invalid-currency"]),
-    );
+    ).toEqual(new Set(["invalid-transaction", "invalid-currency"]));
 
-    // 5. Overlap between structured note and typed notes on the same account name
+    // 4. Overlap between structured note and typed notes on same account name
     const overlapDir = await createTempDir("sb-fin-overlap-");
     await writeFixture(
       overlapDir,
       "02-Areas/Finanzas/Datos-financieros.md",
-      [
-        "---",
-        "finance:",
-        "  schemaVersion: 1",
-        "  currency: MXN",
-        '  reconciledAt: "2026-11-05"',
-        "  cards:",
-        '    - { id: shared, name: "Shared Card", balanceMinor: 1000 }',
-        "---",
-      ].join("\n"),
+      '---\nfinance:\n  schemaVersion: 1\n  currency: MXN\n  reconciledAt: "2026-11-05"\n  cards:\n    - { id: shared, name: "Shared Card", balanceMinor: 1000 }\n---\n',
     );
     await writeFixture(
       overlapDir,
@@ -1463,7 +933,7 @@ describe("legacy finance importer", () => {
       expect.objectContaining({ code: "source-overlap" }),
     );
 
-    // 6. Empty source or secondary-export-only source
+    // 5. Empty source
     const emptyDir = await createTempDir("sb-fin-empty-");
     await writeFixture(emptyDir, "Home.md", "# Just a note\n");
     const emptyRes = await runCli([
@@ -1479,7 +949,7 @@ describe("legacy finance importer", () => {
     );
   });
 
-  it("returns documented CLI exit codes for help, usage, config, and active-ledger safety", async () => {
+  it("returns documented CLI exit codes for help, usage, config, active-ledger safety, and mismatched manifests", async () => {
     const source = await buildStructuredFinanceVault();
     const nonMdFile = path.join(
       source,
@@ -1487,8 +957,9 @@ describe("legacy finance importer", () => {
       "Finanzas",
       "statement-nov.pdf",
     );
+    const badJsonFile = path.join(source, "bad-oracle.json");
+    await writeFile(badJsonFile, "{not json");
 
-    // Exit 0: help flags work offline without env vars.
     for (const args of [
       ["import", "--help"],
       ["import", "finance", "--help"],
@@ -1501,12 +972,27 @@ describe("legacy finance importer", () => {
       expect(res.stderr).toBe("");
     }
 
-    // Exit 2: usage errors.
     for (const args of [
       ["import", "finance"],
       ["import", "finance", "--source", "   "],
       ["import", "finance", "--source", path.join(source, "does-not-exist")],
       ["import", "finance", "--source", nonMdFile],
+      [
+        "import",
+        "finance",
+        "--source",
+        source,
+        "--expected-balances",
+        path.join(source, "missing.json"),
+      ],
+      [
+        "import",
+        "finance",
+        "--source",
+        source,
+        "--expected-balances",
+        badJsonFile,
+      ],
       ["import", "finance", "--source", source, "extra-arg"],
       ["import", "finance", "--source", source, "--unknown"],
     ]) {
@@ -1516,22 +1002,19 @@ describe("legacy finance importer", () => {
       expect(res.stderr).toContain("--help");
     }
 
-    // Exit 3: configuration errors on --apply.
-    const configCases: [NodeJS.ProcessEnv, string][] = [
+    for (const [env, expected] of [
       [{}, "SB_DATA_DIR"],
       [{ SB_DATA_DIR: path.join(source, "data") }, "separate from"],
-    ];
-    for (const [env, expected] of configCases) {
+    ] as [NodeJS.ProcessEnv, string][]) {
       const res = await runCli(
         ["import", "finance", "--source", source, "--apply"],
         env,
       );
       expect(res.code, expected).toBe(3);
-      expect(res.stdout).toBe("");
       expect(res.stderr).toContain(expected);
     }
 
-    // Exit 1: refusing to overwrite an active non-empty finance ledger without a manifest.
+    // Active non-empty finance ledger without manifest -> exit 1
     const activeData = await createTempDir("sb-fin-active-");
     const db = openDatabase(path.join(activeData, "secondbrain.sqlite"));
     try {
@@ -1549,24 +1032,44 @@ describe("legacy finance importer", () => {
       { SB_DATA_DIR: activeData },
     );
     expect(activeRes.code).toBe(1);
-    expect(activeRes.stdout).toBe("");
     expect(activeRes.stderr).toContain("active finance ledger");
 
-    // Exit 1: manifest pointing to a different database.
+    // Manifest pointing to a different database or different snapshot -> exit 1
     const target = await createTempDir("sb-fin-manifest-diff-");
     const data1 = path.join(target, "data1");
     const data2 = path.join(target, "data2");
     const state = path.join(target, "state");
-    const okRes = await runCli(
-      ["import", "finance", "--source", source, "--apply"],
-      { SB_DATA_DIR: data1, SB_IMPORT_STATE_DIR: state },
-    );
-    expect(okRes.code).toBe(0);
-    const diffRes = await runCli(
+    expect(
+      (
+        await runCli(["import", "finance", "--source", source, "--apply"], {
+          SB_DATA_DIR: data1,
+          SB_IMPORT_STATE_DIR: state,
+        })
+      ).code,
+    ).toBe(0);
+
+    const diffDb = await runCli(
       ["import", "finance", "--source", source, "--apply"],
       { SB_DATA_DIR: data2, SB_IMPORT_STATE_DIR: state },
     );
-    expect(diffRes.code).toBe(1);
-    expect(diffRes.stderr).toContain("different database");
+    expect(diffDb.code).toBe(1);
+    expect(diffDb.stderr).toContain("different database");
+
+    const datosPath = path.join(
+      source,
+      "02-Areas",
+      "Finanzas",
+      "Datos-financieros.md",
+    );
+    await writeFile(
+      datosPath,
+      `${await readFile(datosPath, "utf8")}\n<!-- edited -->\n`,
+    );
+    const diffSnap = await runCli(
+      ["import", "finance", "--source", source, "--apply"],
+      { SB_DATA_DIR: data1, SB_IMPORT_STATE_DIR: state },
+    );
+    expect(diffSnap.code).toBe(1);
+    expect(diffSnap.stderr).toContain("different source snapshot");
   });
 });

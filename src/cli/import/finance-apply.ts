@@ -1,7 +1,6 @@
-/** Applies a scanned legacy finance plan offline to SQLite and reconciles balances. */
+/** Atomically applies a scanned legacy finance plan offline to SQLite and reconciles balances. */
 import { randomUUID } from "node:crypto";
 import {
-  link,
   lstat,
   mkdir,
   readFile,
@@ -22,45 +21,106 @@ import {
 import { isMissing } from "../../server/notes/paths.js";
 import type {
   AccountReconciliationRow,
+  ExpectedBalanceOracle,
   FinanceImportApplySummary,
   FinanceImportPlan,
   FinanceReconciliation,
 } from "./finance-types.js";
 import { ImportError } from "./types.js";
 
+const MAX_MINOR = 9_223_372_036_854_775_807n;
+const financeTables = [
+  "finance_accounts",
+  "finance_movements",
+  "finance_idempotency_keys",
+] as const;
+
 export interface ApplyFinanceOptions {
   dataDir: string;
   stateDir?: string;
+  expectedBalances?: ExpectedBalanceOracle;
 }
 
 interface FinanceImportManifest {
   snapshotDigest: string;
-  completed: boolean;
+  completed: true;
   databasePath: string;
 }
 
-function inside(child: string, parent: string): boolean {
-  const relative = path.relative(parent, child);
+class ReconciliationRollbackError extends Error {
+  constructor(readonly reconciliation: FinanceReconciliation) {
+    super("Finance reconciliation mismatch");
+  }
+}
+
+const inside = (child: string, parent: string) => {
+  const rel = path.relative(parent, child);
   return (
-    relative !== ".." &&
-    !relative.startsWith(`..${path.sep}`) &&
-    !path.isAbsolute(relative)
+    rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)
   );
+};
+
+function parseOracleBalance(value: unknown): bigint | null {
+  if (typeof value === "number" && Number.isSafeInteger(value)) {
+    return BigInt(value);
+  }
+  if (typeof value === "string" && /^-?\d+$/.test(value.trim())) {
+    const parsed = BigInt(value.trim());
+    return parsed >= -MAX_MINOR && parsed <= MAX_MINOR ? parsed : null;
+  }
+  return null;
+}
+
+/** Loads an owner-supplied JSON map of account name/legacyId -> expected closing minor units. */
+export async function loadExpectedBalances(
+  filePath: string,
+): Promise<ExpectedBalanceOracle> {
+  const resolved = path.resolve(filePath);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(await readFile(resolved, "utf8"));
+  } catch (error) {
+    throw new ImportError(
+      2,
+      error instanceof SyntaxError
+        ? `--expected-balances must contain valid JSON: ${filePath}`
+        : `--expected-balances file cannot be read: ${filePath}`,
+    );
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new ImportError(
+      2,
+      "--expected-balances must be a JSON object mapping account names or legacy IDs to integer minor units.",
+    );
+  }
+  const balances = new Map<string, bigint>();
+  for (const [key, value] of Object.entries(parsed)) {
+    const trimmed = key.trim();
+    const minor = parseOracleBalance(value);
+    if (!trimmed || minor === null) {
+      throw new ImportError(
+        2,
+        `Invalid --expected-balances entry for "${key}": expected nonblank key and 64-bit integer minor units.`,
+      );
+    }
+    balances.set(trimmed, minor);
+  }
+  return { path: resolved, balances };
 }
 
 async function readManifest(
   filename: string,
 ): Promise<FinanceImportManifest | null> {
   try {
-    const value = JSON.parse(await readFile(filename, "utf8"));
+    const v = JSON.parse(await readFile(filename, "utf8"));
     if (
-      typeof value?.snapshotDigest !== "string" ||
-      typeof value.completed !== "boolean" ||
-      typeof value.databasePath !== "string"
+      typeof v?.snapshotDigest !== "string" ||
+      v.completed !== true ||
+      typeof v.databasePath !== "string"
     ) {
       throw new Error("Invalid manifest fields");
     }
-    return value;
+    return v;
   } catch (error) {
     if (isMissing(error)) return null;
     throw new Error(`Could not read finance import manifest at ${filename}.`, {
@@ -79,22 +139,11 @@ async function writeManifest(
     await writeFile(temp, `${JSON.stringify(manifest, null, 2)}\n`, {
       flag: "wx",
     });
-    if (manifest.completed) {
-      await rename(temp, filename);
-    } else {
-      // An overlapping first run must not replace the initial manifest.
-      await link(temp, filename);
-    }
+    await rename(temp, filename);
   } finally {
     await rm(temp, { force: true });
   }
 }
-
-const financeTables = [
-  "finance_accounts",
-  "finance_movements",
-  "finance_idempotency_keys",
-] as const;
 
 async function assertEmptyFinanceLedger(databasePath: string): Promise<void> {
   const info = await lstat(databasePath).catch((error: unknown) => {
@@ -108,7 +157,7 @@ async function assertEmptyFinanceLedger(databasePath: string): Promise<void> {
   }
   const db = new SQLite(databasePath, { readonly: true, fileMustExist: true });
   try {
-    const existingTables = new Set(
+    const tables = new Set(
       db
         .prepare<[], { name: string }>(
           "SELECT name FROM sqlite_schema WHERE type = 'table'",
@@ -117,31 +166,18 @@ async function assertEmptyFinanceLedger(databasePath: string): Promise<void> {
         .map((row) => row.name),
     );
     for (const table of financeTables) {
-      if (!existingTables.has(table)) continue;
-      const row = db.prepare(`SELECT 1 FROM "${table}" LIMIT 1`).get();
-      if (row !== undefined) {
+      if (
+        tables.has(table) &&
+        db.prepare(`SELECT 1 FROM "${table}" LIMIT 1`).get() !== undefined
+      ) {
         throw new Error(
-          `Refusing to overwrite an active finance ledger (table "${table}" has rows). Use a fresh finance ledger or restore the original import manifest.`,
+          `Refusing to overwrite an active finance ledger (table "${table}" has rows). Use a fresh SB_DATA_DIR to run a new import.`,
         );
       }
     }
   } finally {
     db.close();
   }
-}
-
-function hasIdempotencyKey(
-  db: Database,
-  operation: "create_account" | "close_account" | "record_movement",
-  key: string,
-): boolean {
-  return (
-    db.$client
-      .prepare(
-        "SELECT 1 FROM finance_idempotency_keys WHERE operation = ? AND key = ?",
-      )
-      .get(operation, key) !== undefined
-  );
 }
 
 function listAllLedgerAccounts(db: Database): AccountWithBalance[] {
@@ -159,58 +195,96 @@ function listAllLedgerAccounts(db: Database): AccountWithBalance[] {
   return all;
 }
 
+function compareBalance(
+  base: Pick<
+    AccountReconciliationRow,
+    "accountId" | "legacyId" | "name" | "kind" | "currency"
+  >,
+  expected: bigint,
+  ledger?: AccountWithBalance,
+): AccountReconciliationRow {
+  const actual = ledger ? BigInt(ledger.balanceMinor) : null;
+  const diff = actual !== null ? actual - expected : null;
+  return {
+    ...base,
+    accountId: ledger?.id ?? base.accountId,
+    kind: ledger?.kind ?? base.kind,
+    currency: ledger?.currency ?? base.currency,
+    expectedClosingMinor: expected.toString(),
+    ledgerBalanceMinor: actual?.toString() ?? null,
+    differenceMinor: diff?.toString() ?? null,
+    matched: diff === 0n,
+  };
+}
+
 /**
- * Reconciles every imported legacy account's expected closing balance against
- * the ledger balance computed by SQLite.
+ * Checks imported SQLite balances against an owner-supplied `--expected-balances`
+ * oracle or the plan's own expected closing balances (engine self-check only).
  */
 export function reconcileFinanceLedger(
   db: Database,
   plan: FinanceImportPlan,
   accountIdsByRef: Map<string, number>,
+  oracle?: ExpectedBalanceOracle,
 ): FinanceReconciliation {
   const ledgerAccounts = listAllLedgerAccounts(db);
-  const byId = new Map(ledgerAccounts.map((account) => [account.id, account]));
+  const byId = new Map(ledgerAccounts.map((a) => [a.id, a]));
   const rows: AccountReconciliationRow[] = [];
+  const matchedKeys = new Set<string>();
 
   for (const planned of plan.accounts) {
     if (planned.role !== "legacy" || planned.expectedClosingMinor === null) {
       continue;
     }
+    const oracleKey = oracle?.balances.has(planned.legacyId)
+      ? planned.legacyId
+      : oracle?.balances.has(planned.name)
+        ? planned.name
+        : null;
+    if (oracleKey) matchedKeys.add(oracleKey);
+    const expected = oracleKey
+      ? (oracle?.balances.get(oracleKey) as bigint)
+      : BigInt(planned.expectedClosingMinor);
     const accountId = accountIdsByRef.get(planned.ref) ?? null;
-    const ledgerAccount = accountId !== null ? byId.get(accountId) : undefined;
-    const expected = BigInt(planned.expectedClosingMinor);
-    if (!ledgerAccount) {
-      rows.push({
-        accountId,
-        legacyId: planned.legacyId,
-        name: planned.name,
-        kind: planned.kind,
-        currency: planned.currency,
-        legacyClosingMinor: expected.toString(),
-        ledgerBalanceMinor: null,
-        differenceMinor: null,
-        matched: false,
-      });
-      continue;
-    }
-    const actual = BigInt(ledgerAccount.balanceMinor);
-    const diff = actual - expected;
-    rows.push({
-      accountId: ledgerAccount.id,
-      legacyId: planned.legacyId,
-      name: planned.name,
-      kind: planned.kind,
-      currency: planned.currency,
-      legacyClosingMinor: expected.toString(),
-      ledgerBalanceMinor: actual.toString(),
-      differenceMinor: diff.toString(),
-      matched: diff === 0n,
-    });
+    rows.push(
+      compareBalance(
+        {
+          accountId,
+          legacyId: planned.legacyId,
+          name: planned.name,
+          kind: planned.kind,
+          currency: planned.currency,
+        },
+        expected,
+        accountId !== null ? byId.get(accountId) : undefined,
+      ),
+    );
+  }
+
+  for (const [key, expected] of oracle?.balances ?? []) {
+    if (matchedKeys.has(key)) continue;
+    const matches = ledgerAccounts.filter((a) => a.name === key);
+    const found = matches.length === 1 ? matches[0] : undefined;
+    rows.push(
+      compareBalance(
+        {
+          accountId: null,
+          legacyId: null,
+          name: found?.name ?? key,
+          kind: null,
+          currency: null,
+        },
+        expected,
+        found,
+      ),
+    );
   }
 
   const mismatchedAccounts = rows.filter((row) => !row.matched).length;
   return {
     ok: mismatchedAccounts === 0,
+    oracle: oracle ? "expected-balances" : "engine-self-check",
+    ...(oracle && { oraclePath: oracle.path }),
     checkedAccounts: rows.length,
     mismatchedAccounts,
     accounts: rows,
@@ -226,10 +300,8 @@ export async function applyFinanceImport(
       `Refusing to apply finance import with ${plan.errors.length} blocking error(s).`,
     );
   }
-
   const dataDir = path.resolve(options.dataDir);
   const stateDir = path.resolve(options.stateDir ?? dataDir);
-
   if (
     (!plan.sourceIsFile &&
       (inside(dataDir, plan.sourceRoot) ||
@@ -246,115 +318,104 @@ export async function applyFinanceImport(
   const databasePath = path.join(dataDir, "secondbrain.sqlite");
   const manifestPath = path.join(stateDir, "finance-import-manifest.json");
   const manifest = await readManifest(manifestPath);
-
-  if (manifest && manifest.databasePath !== databasePath) {
-    throw new Error(
-      "Finance import manifest belongs to a different database. Check SB_DATA_DIR and SB_IMPORT_STATE_DIR.",
-    );
-  }
-  if (manifest && manifest.snapshotDigest !== plan.snapshotDigest) {
-    throw new Error(
-      "Source snapshot changed since the destination was used. Restore the original snapshot or use a fresh destination.",
-    );
-  }
-
-  if (!manifest) {
-    await assertEmptyFinanceLedger(databasePath);
-    await writeManifest(manifestPath, {
-      snapshotDigest: plan.snapshotDigest,
+  if (manifest) {
+    if (manifest.databasePath !== databasePath) {
+      throw new Error(
+        "Finance import manifest belongs to a different database. Check SB_DATA_DIR and SB_IMPORT_STATE_DIR.",
+      );
+    }
+    if (manifest.snapshotDigest !== plan.snapshotDigest) {
+      throw new Error(
+        "Finance import already completed for a different source snapshot. Use a fresh destination to re-import.",
+      );
+    }
+    return {
+      applied: false,
+      alreadyCompleted: true,
+      rolledBack: false,
       databasePath,
-      completed: false,
-    });
+      manifestPath,
+      accountsCreated: 0,
+      movementsCreated: 0,
+      accountsClosed: 0,
+    };
   }
 
-  const alreadyCompleted = manifest?.completed ?? false;
-  const resumed = manifest !== null && !alreadyCompleted;
-
+  await assertEmptyFinanceLedger(databasePath);
   await mkdir(dataDir, { recursive: true });
   const db = openDatabase(databasePath);
 
   let accountsCreated = 0;
-  let accountsExisting = 0;
   let movementsCreated = 0;
-  let movementsExisting = 0;
   let accountsClosed = 0;
-  let accountsAlreadyClosed = 0;
+  let rolledBack = false;
   let reconciliation: FinanceReconciliation;
 
   try {
-    const accountIdsByRef = new Map<string, number>();
-
-    // 1. Create (or replay) all planned accounts via deterministic idempotency keys.
-    for (const planned of plan.accounts) {
-      const existed = hasIdempotencyKey(
-        db,
-        "create_account",
-        planned.idempotencyKey,
-      );
-      const account = createAccount(db, {
-        key: planned.idempotencyKey,
-        name: planned.name,
-        kind: planned.kind,
-        currency: planned.currency,
-      });
-      accountIdsByRef.set(planned.ref, account.id);
-      if (existed) accountsExisting++;
-      else accountsCreated++;
-    }
-
-    // 2. Record (or replay) all planned movements via deterministic idempotency keys.
-    for (const movement of plan.movements) {
-      const debitAccountId = accountIdsByRef.get(movement.debitAccountRef);
-      const creditAccountId = accountIdsByRef.get(movement.creditAccountRef);
-      if (debitAccountId === undefined || creditAccountId === undefined) {
-        throw new Error(
-          `Internal error: unresolved account reference for movement "${movement.legacyId}".`,
-        );
+    const runAtomic = db.$client.transaction(() => {
+      const accountIdsByRef = new Map<string, number>();
+      for (const p of plan.accounts) {
+        const acct = createAccount(db, {
+          key: p.idempotencyKey,
+          name: p.name,
+          kind: p.kind,
+          currency: p.currency,
+        });
+        accountIdsByRef.set(p.ref, acct.id);
+        accountsCreated++;
       }
-      const existed = hasIdempotencyKey(
+      for (const m of plan.movements) {
+        const debitAccountId = accountIdsByRef.get(m.debitAccountRef);
+        const creditAccountId = accountIdsByRef.get(m.creditAccountRef);
+        if (debitAccountId === undefined || creditAccountId === undefined) {
+          throw new Error(
+            `Internal error: unresolved account reference for movement "${m.legacyId}".`,
+          );
+        }
+        recordMovement(db, {
+          key: m.idempotencyKey,
+          kind: m.kind,
+          debitAccountId,
+          creditAccountId,
+          currency: m.currency,
+          amountMinor: m.amountMinor,
+          effectiveOn: m.effectiveOn,
+          ...(m.memo !== null && { memo: m.memo }),
+        });
+        movementsCreated++;
+      }
+      for (const p of plan.accounts) {
+        if (!p.closed || !p.closeIdempotencyKey) continue;
+        const accountId = accountIdsByRef.get(p.ref);
+        if (accountId === undefined) continue;
+        closeAccount(db, { key: p.closeIdempotencyKey, accountId });
+        accountsClosed++;
+      }
+      const result = reconcileFinanceLedger(
         db,
-        "record_movement",
-        movement.idempotencyKey,
+        plan,
+        accountIdsByRef,
+        options.expectedBalances,
       );
-      recordMovement(db, {
-        key: movement.idempotencyKey,
-        kind: movement.kind,
-        debitAccountId,
-        creditAccountId,
-        currency: movement.currency,
-        amountMinor: movement.amountMinor,
-        effectiveOn: movement.effectiveOn,
-        ...(movement.memo !== null && { memo: movement.memo }),
-      });
-      if (existed) movementsExisting++;
-      else movementsCreated++;
-    }
+      if (!result.ok) throw new ReconciliationRollbackError(result);
+      return result;
+    });
 
-    // 3. Close any legacy accounts marked closed after all movements have posted.
-    for (const planned of plan.accounts) {
-      if (!planned.closed || !planned.closeIdempotencyKey) continue;
-      const accountId = accountIdsByRef.get(planned.ref);
-      if (accountId === undefined) continue;
-      const existed = hasIdempotencyKey(
-        db,
-        "close_account",
-        planned.closeIdempotencyKey,
-      );
-      closeAccount(db, {
-        key: planned.closeIdempotencyKey,
-        accountId,
-      });
-      if (existed) accountsAlreadyClosed++;
-      else accountsClosed++;
+    try {
+      reconciliation = runAtomic.immediate();
+    } catch (error) {
+      if (!(error instanceof ReconciliationRollbackError)) throw error;
+      reconciliation = error.reconciliation;
+      rolledBack = true;
+      accountsCreated = 0;
+      movementsCreated = 0;
+      accountsClosed = 0;
     }
-
-    // 4. Reconcile every legacy account closing balance against SQLite.
-    reconciliation = reconcileFinanceLedger(db, plan, accountIdsByRef);
   } finally {
     db.$client.close();
   }
 
-  if (reconciliation.ok && !alreadyCompleted) {
+  if (!rolledBack) {
     await writeManifest(manifestPath, {
       snapshotDigest: plan.snapshotDigest,
       databasePath,
@@ -363,17 +424,14 @@ export async function applyFinanceImport(
   }
 
   return {
-    applied: true,
-    alreadyCompleted,
-    resumed,
+    applied: !rolledBack,
+    alreadyCompleted: false,
+    rolledBack,
     databasePath,
     manifestPath,
     accountsCreated,
-    accountsExisting,
     movementsCreated,
-    movementsExisting,
     accountsClosed,
-    accountsAlreadyClosed,
     reconciliation,
   };
 }

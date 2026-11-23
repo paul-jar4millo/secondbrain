@@ -12,18 +12,22 @@ export type FinanceExclusionCategory =
   | "statement"
   | "pending-transaction"
   | "cash-flow-projection"
+  | "unfunded-card-payment"
   | "legacy-receipts"
   | "question"
   | "reference-setting"
   | "secondary-export"
   | "attachment"
-  | "tombstone";
+  | "tombstone"
+  | "skipped-file";
 
 export type FinanceWarningCode =
-  | "unassigned-payment-funding"
   | "memo-truncated"
   | "date-overlap"
-  | "post-asof-transaction";
+  | "post-asof-transaction"
+  | "derived-opening-plug"
+  | "path-derived-id"
+  | "defaulted-currency";
 
 export type FinanceErrorCode =
   | "no-finance-sources"
@@ -77,7 +81,7 @@ export interface PlannedFinanceAccount {
   /** Deterministic idempotency key passed to `createAccount`. */
   idempotencyKey: string;
   role: PlannedAccountRole;
-  sourceKind: "structured-card" | "structured-cash" | "typed" | "system";
+  sourceKind: "structured-card" | "typed" | "system";
   sourcePath: string;
   legacyId: string;
   name: string;
@@ -85,9 +89,11 @@ export interface PlannedFinanceAccount {
   currency: string;
   /** Expected legacy closing balance in minor units (decimal string); present for legacy accounts. */
   expectedClosingMinor: string | null;
-  /** Opening balance date when an opening movement is derived from a snapshot. */
+  /** Net sum of imported posted transactions for structured cards; null for other accounts. */
+  postedDeltaMinor: string | null;
+  /** Opening balance date when an opening plug is derived from a snapshot. */
   openingDate: string | null;
-  /** Opening balance amount in minor units (signed decimal string); null when not snapshot-derived. */
+  /** Derived opening plug in minor units (signed decimal string); null when not snapshot-derived. */
   openingMinor: string | null;
   /** Stated as-of date from legacy metadata when available. */
   asOf: string | null;
@@ -115,6 +121,7 @@ export interface PlannedFinanceMovement {
 export interface FinanceImportPlan {
   sourceRoot: string;
   sourceIsFile: boolean;
+  defaultCurrency: string;
   snapshotDigest: string;
   sources: DiscoveredFinanceSource[];
   accounts: PlannedFinanceAccount[];
@@ -124,13 +131,18 @@ export interface FinanceImportPlan {
   errors: FinanceImportErrorItem[];
 }
 
+export interface ExpectedBalanceOracle {
+  path: string;
+  balances: Map<string, bigint>;
+}
+
 export interface AccountReconciliationRow {
   accountId: number | null;
-  legacyId: string;
+  legacyId: string | null;
   name: string;
-  kind: AccountKind;
-  currency: string;
-  legacyClosingMinor: string;
+  kind: AccountKind | null;
+  currency: string | null;
+  expectedClosingMinor: string;
   ledgerBalanceMinor: string | null;
   differenceMinor: string | null;
   matched: boolean;
@@ -138,6 +150,8 @@ export interface AccountReconciliationRow {
 
 export interface FinanceReconciliation {
   ok: boolean;
+  oracle: "engine-self-check" | "expected-balances";
+  oraclePath?: string;
   checkedAccounts: number;
   mismatchedAccounts: number;
   accounts: AccountReconciliationRow[];
@@ -146,22 +160,20 @@ export interface FinanceReconciliation {
 export interface FinanceImportApplySummary {
   applied: boolean;
   alreadyCompleted: boolean;
-  resumed: boolean;
+  rolledBack: boolean;
   databasePath: string;
   manifestPath: string;
   accountsCreated: number;
-  accountsExisting: number;
   movementsCreated: number;
-  movementsExisting: number;
   accountsClosed: number;
-  accountsAlreadyClosed: number;
-  reconciliation: FinanceReconciliation;
+  reconciliation?: FinanceReconciliation;
 }
 
 export interface FinanceImportReport {
   ok: boolean;
   mode: "dry-run" | "apply";
   source: string;
+  defaultCurrency: string;
   snapshotDigest: string;
   failureSummary?: string;
   counts: {
@@ -188,6 +200,7 @@ export interface FinanceImportReport {
     kind: AccountKind;
     currency: string;
     expectedClosingMinor: string | null;
+    postedDeltaMinor: string | null;
     openingDate: string | null;
     openingMinor: string | null;
     asOf: string | null;
