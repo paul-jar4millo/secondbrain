@@ -304,9 +304,7 @@ describe("NotesStore", () => {
     ).rejects.toMatchObject({ code: "ENOENT" });
   });
 
-  it("blocks writes and sync on a dirty, detached or wrong-branch checkout and reports it", {
-    timeout: 15_000,
-  }, async () => {
+  it("blocks writes and sync on a dirty, detached or wrong-branch checkout and reports it", async () => {
     const head = await git(local, "rev-parse", "HEAD");
     const setups: [string, () => Promise<void>, () => Promise<void>][] = [
       [
@@ -493,9 +491,7 @@ describe("NotesStore", () => {
     expect(await git(other, "show", "HEAD:remote.md")).toBe("Remote edit");
   });
 
-  it("times out a stalled transport and releases the lock", {
-    timeout: 15_000,
-  }, async () => {
+  it("times out a stalled transport and releases the lock", async () => {
     await git(local, "remote", "add", "stalled", "ssh://stalled.invalid/x.git");
     await git(
       local,
@@ -546,9 +542,7 @@ describe("NotesStore", () => {
     }
   });
 
-  it("aborts a real rebase conflict and pauses periodic sync until resumed", {
-    timeout: 15_000,
-  }, async () => {
+  it("aborts a real rebase conflict and pauses periodic sync until resumed", async () => {
     await store.write("shared.md", "Local change on the same line\n", {
       author,
     });
@@ -706,7 +700,7 @@ describe("NotesStore", () => {
     } finally {
       process.off("unhandledRejection", unhandled);
     }
-  }, 15_000);
+  });
 
   it("keeps sync disabled when no remote is configured", async () => {
     const localOnly = await NotesStore.open({ root: local, committer });
