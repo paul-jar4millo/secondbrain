@@ -56,7 +56,7 @@ type ToolArguments = Record<string, unknown>;
 
 interface Command {
   tool?: string;
-  offline?: "import-vault";
+  offline?: "import-vault" | "import-finance";
   schema: z.ZodType<ToolArguments>;
   operand?: string;
   flags?: readonly (keyof Values)[];
@@ -110,6 +110,10 @@ const importVaultSchema = z.strictObject({
     .string()
     .trim()
     .min(1, "--source must be a nonblank directory path"),
+  apply: z.boolean().default(false),
+});
+const importFinanceSchema = z.strictObject({
+  source: z.string().trim().min(1, "--source must be a nonblank path"),
   apply: z.boolean().default(false),
 });
 
@@ -228,6 +232,16 @@ const commands: Record<string, Command> = {
       apply: values.apply ?? false,
     }),
   },
+  "import finance": {
+    offline: "import-finance",
+    schema: importFinanceSchema,
+    flags: ["source", "apply"],
+    usage: "--source <path> [--apply]",
+    input: (values) => ({
+      source: values.source,
+      apply: values.apply ?? false,
+    }),
+  },
 };
 
 function synopsis(name: string, { operand, usage }: Command) {
@@ -248,8 +262,9 @@ function help(entries: [string, Command][]) {
     "Online commands use SB_MCP_URL (full /mcp URL) and SB_MCP_TOKEN_FILE",
     "(file containing the role's Bearer token).",
     "",
-    "Offline import (`sb import vault`) runs with the server stopped. Dry-run",
-    "is the default; pass --apply with SB_DATA_DIR and SB_NOTES_DIR set.",
+    "Offline import (`sb import vault`, `sb import finance`) runs with the server",
+    "stopped. Dry-run is the default; pass --apply with SB_DATA_DIR (and SB_NOTES_DIR",
+    "for vault import) set.",
     "",
     "Notes write reads stdin unless --file is supplied. Omit --hash or pass",
     "--hash null to create a note. For edits, use the hash from notes read.",
@@ -297,6 +312,13 @@ type ParsedCommand =
       source: string;
       apply: boolean;
       json: boolean;
+    }
+  | {
+      help?: undefined;
+      kind: "import-finance";
+      source: string;
+      apply: boolean;
+      json: boolean;
     };
 
 export function parseCommand(argv: string[]): ParsedCommand {
@@ -341,9 +363,9 @@ export function parseCommand(argv: string[]): ParsedCommand {
   );
   if (!data.success)
     throw new Error(validationMessage(data.error, command.operand));
-  if (command.offline === "import-vault") {
+  if (command.offline) {
     return {
-      kind: "import-vault",
+      kind: command.offline,
       source: String(data.data.source),
       apply: Boolean(data.data.apply),
       json: values.json ?? false,
