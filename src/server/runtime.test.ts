@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,6 +23,9 @@ async function git(cwd: string, ...args: string[]): Promise<string> {
   return stdout.trim();
 }
 
+const token = randomBytes(32).toString("base64url");
+const headers = { authorization: `Bearer ${token}` };
+
 describe("createServerRuntime", () => {
   let temp: string;
   let dataDir: string;
@@ -31,6 +35,17 @@ describe("createServerRuntime", () => {
   beforeEach(async () => {
     temp = await mkdtemp(join(tmpdir(), "secondbrain-runtime-"));
     dataDir = join(temp, "data");
+    await writeFile(
+      join(temp, "credentials.json"),
+      JSON.stringify([
+        {
+          roleId: "reader",
+          token,
+          scopes: ["status:read"],
+          gitAuthor: { name: "Fixture", email: "fixture@example.invalid" },
+        },
+      ]),
+    );
     const remote = join(temp, "remote.git");
     local = join(temp, "local");
     other = join(temp, "other");
@@ -68,6 +83,7 @@ describe("createServerRuntime", () => {
     };
     const config = loadConfig({
       SB_DATA_DIR: dataDir,
+      SB_MCP_CREDENTIALS_FILE: join(temp, "credentials.json"),
       SB_NOTES_DIR: local,
       SB_NOTES_REMOTE: "origin",
       SB_NOTES_BRANCH: "main",
@@ -85,6 +101,7 @@ describe("createServerRuntime", () => {
       const initial = await runtime1.app.inject({
         method: "GET",
         url: "/status",
+        headers,
       });
       expect(initial.statusCode).toBe(200);
       expect(initial.json()).toMatchObject({
@@ -125,6 +142,7 @@ describe("createServerRuntime", () => {
       const paused = await runtime1.app.inject({
         method: "GET",
         url: "/status",
+        headers,
       });
       expect(paused.json()).toMatchObject({
         overall: "paused",
@@ -165,6 +183,7 @@ describe("createServerRuntime", () => {
       const afterRestart = await runtime2.app.inject({
         method: "GET",
         url: "/status",
+        headers,
       });
       expect(afterRestart.json()).toMatchObject({
         overall: "paused",
@@ -189,6 +208,7 @@ describe("createServerRuntime", () => {
       const recovered = await runtime2.app.inject({
         method: "GET",
         url: "/status",
+        headers,
       });
       expect(recovered.json()).toMatchObject({
         overall: "ok",
@@ -205,6 +225,7 @@ describe("createServerRuntime", () => {
   it("reports notes as disabled when SB_NOTES_DIR is not configured", async () => {
     const config = loadConfig({
       SB_DATA_DIR: dataDir,
+      SB_MCP_CREDENTIALS_FILE: join(temp, "credentials.json"),
       SB_LOG_LEVEL: "silent",
     });
     const runtime = await createServerRuntime({
@@ -218,6 +239,7 @@ describe("createServerRuntime", () => {
       const response = await runtime.app.inject({
         method: "GET",
         url: "/status",
+        headers,
       });
       expect(response.json()).toMatchObject({
         overall: "ok",
@@ -238,6 +260,7 @@ describe("createServerRuntime", () => {
     const runtime = await createServerRuntime({
       config: loadConfig({
         SB_DATA_DIR: dataDir,
+        SB_MCP_CREDENTIALS_FILE: join(temp, "credentials.json"),
         SB_NOTES_DIR: local,
         SB_NOTES_REMOTE: "origin",
         SB_LOG_LEVEL: "silent",
@@ -255,7 +278,9 @@ describe("createServerRuntime", () => {
         status: "error",
         code: "sync_state_unavailable",
       });
-      expect((await runtime.app.inject("/status")).json()).toMatchObject({
+      expect(
+        (await runtime.app.inject({ url: "/status", headers })).json(),
+      ).toMatchObject({
         overall: "degraded",
         components: {
           [NOTES_COMPONENT]: {

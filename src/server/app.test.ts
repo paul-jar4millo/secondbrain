@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { PassThrough } from "node:stream";
 import pino from "pino";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -10,9 +11,13 @@ import {
   DEFAULT_KEEP_ALIVE_TIMEOUT_MS,
   DEFAULT_REQUEST_TIMEOUT_MS,
 } from "./app.js";
+import { parseCredentials } from "./auth/credentials.js";
 import { loadConfig } from "./config.js";
 import { createLogger } from "./logger.js";
 import { StatusRegistry } from "./status.js";
+
+const token = randomBytes(32).toString("base64url");
+const headers = { authorization: `Bearer ${token}` };
 
 describe("HTTP server routes", () => {
   const apps: Array<ReturnType<typeof buildApp>> = [];
@@ -29,7 +34,15 @@ describe("HTTP server routes", () => {
   function createTestApp(registry: StatusRegistry, startedAt?: number) {
     const config = loadConfig({ SB_LOG_LEVEL: "silent" });
     const logger = pino({ level: "silent" });
-    const app = buildApp({ config, registry, logger, startedAt });
+    const credentials = parseCredentials([
+      {
+        roleId: "reader",
+        token,
+        scopes: ["status:read"],
+        gitAuthor: { name: "Fixture", email: "fixture@example.invalid" },
+      },
+    ]);
+    const app = buildApp({ config, registry, logger, startedAt, credentials });
     apps.push(app);
     return app;
   }
@@ -56,7 +69,11 @@ describe("HTTP server routes", () => {
     });
 
     const app = createTestApp(registry, Date.now() - 2_000);
-    const response = await app.inject({ method: "GET", url: "/status" });
+    const response = await app.inject({
+      method: "GET",
+      url: "/status",
+      headers,
+    });
 
     expect(response.statusCode).toBe(200);
     const body = response.json() as {
@@ -99,7 +116,11 @@ describe("HTTP server routes", () => {
       message: "git fetch failed",
     });
 
-    const response = await app.inject({ method: "GET", url: "/status" });
+    const response = await app.inject({
+      method: "GET",
+      url: "/status",
+      headers,
+    });
     expect(response.statusCode).toBe(200);
     const body = response.json() as {
       overall: string;
@@ -125,7 +146,11 @@ describe("HTTP server routes", () => {
     });
     const app = createTestApp(registry);
 
-    const response = await app.inject({ method: "GET", url: "/status" });
+    const response = await app.inject({
+      method: "GET",
+      url: "/status",
+      headers,
+    });
     expect(response.statusCode).toBe(200);
     expect(response.json()).toMatchObject({
       overall: "paused",

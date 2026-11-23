@@ -44,7 +44,7 @@ export interface NoteMatch {
 
 export interface WriteOptions {
   author: GitIdentity;
-  expectedRevision?: string;
+  expectedRevision?: string | null;
   message?: string;
 }
 
@@ -107,7 +107,7 @@ export interface NotesStoreConfig {
 export class RevisionConflictError extends Error {
   constructor(
     readonly path: string,
-    readonly expectedRevision: string,
+    readonly expectedRevision: string | null,
     readonly actualRevision: string | null,
   ) {
     super(`Revision mismatch for ${path}`);
@@ -219,16 +219,26 @@ export class NotesStore {
   }
 
   write(input: string, content: string, options: WriteOptions): Promise<Note> {
+    return this.writeWithCommit(input, content, options).then(
+      ({ path, content, revision }) => ({ path, content, revision }),
+    );
+  }
+
+  writeWithCommit(
+    input: string,
+    content: string,
+    options: WriteOptions,
+  ): Promise<Note & { commitOid: string | null }> {
     return this.#withLock(async () => {
       const path = normalizeNotePath(input);
       const bytes = Buffer.from(content, "utf8");
-      await this.#mutate(
+      const commitOid = await this.#mutate(
         path,
         bytes,
         options,
         options.message ?? `Update note ${path}`,
       );
-      return noteFrom(path, bytes);
+      return { ...noteFrom(path, bytes), commitOid };
     });
   }
 
@@ -674,7 +684,7 @@ export class NotesStore {
     next: Buffer | null,
     options: WriteOptions,
     message: string,
-  ): Promise<void> {
+  ): Promise<string | null> {
     if (this.#state.status === "conflict") throw new SyncPausedError();
     const filename = await noteFilename(this.#root, path);
     // A clean checkout on the configured branch means the file on disk is
@@ -701,7 +711,7 @@ export class NotesStore {
       throw new RevisionConflictError(path, options.expectedRevision, revision);
     }
 
-    if (next !== null && previous?.equals(next)) return;
+    if (next !== null && previous?.equals(next)) return null;
 
     const head = await this.#git.head();
     await this.#git.beginWrite(path, head);
@@ -729,9 +739,11 @@ export class NotesStore {
           `Could not restore ${path} after a failed write`,
         );
       }
-      if ((await this.#git.head()) === head) throw error;
-      return;
+      const landed = await this.#git.head();
+      if (landed === head) throw error;
+      return landed;
     }
     await this.#git.endWrite();
+    return this.#git.head();
   }
 }

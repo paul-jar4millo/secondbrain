@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { Logger } from "pino";
 import { type Alerter, createAlertersFromConfig } from "./alerts.js";
 import { buildApp } from "./app.js";
+import { loadCredentials } from "./auth/credentials.js";
 import type { ServerConfig } from "./config.js";
 import { type Database, openDatabase } from "./data/db.js";
 import { createLogger } from "./logger.js";
@@ -81,6 +82,9 @@ export async function createServerRuntime(
 ): Promise<ServerRuntime> {
   const { config } = options;
   const logger = options.logger ?? createLogger(config.logLevel);
+  const credentials = config.credentialsFile
+    ? await loadCredentials(config.credentialsFile)
+    : undefined;
   const alerters = options.alerters ?? createAlertersFromConfig(config);
   const registry = new StatusRegistry({ alerters, logger });
 
@@ -178,7 +182,13 @@ export async function createServerRuntime(
       );
     }
 
-    app = buildApp({ config, registry, logger });
+    app = buildApp({
+      config,
+      registry,
+      logger,
+      credentials,
+      mcp: { db, notes },
+    });
   } catch (error) {
     await cleanup().catch((cleanupError: unknown) => {
       logger.error(
