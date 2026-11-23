@@ -4,19 +4,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { type Database, openDatabase } from "../../src/data/db.js";
+import { type Database, openDatabase } from "../../src/server/data/db.js";
 import {
   createProject,
   getProject,
   listProjects,
   updateProject,
-} from "../../src/data/projects.js";
+} from "../../src/server/data/projects.js";
 import {
   createTask,
   getTask,
   listTasks,
   updateTask,
-} from "../../src/data/tasks.js";
+} from "../../src/server/data/tasks.js";
 
 let directory: string;
 let filename: string;

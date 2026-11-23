@@ -16,14 +16,12 @@ const hooks = registerHooks({
     return nextResolve(specifier, context);
   },
 });
-const { openDatabase }: typeof import("../../src/data/db.js") = await import(
-  new URL("data/db.ts", source).href
-);
-const { getTask, updateTask }: typeof import("../../src/data/tasks.js") =
-  await import(new URL("data/tasks.ts", source).href);
-const { DataError }: typeof import("../../src/data/shared.js") = await import(
-  new URL("data/shared.ts", source).href
-);
+const { openDatabase }: typeof import("../../src/server/data/db.js") =
+  await import(new URL("server/data/db.ts", source).href);
+const { getTask, updateTask }: typeof import("../../src/server/data/tasks.js") =
+  await import(new URL("server/data/tasks.ts", source).href);
+const { DataError }: typeof import("../../src/server/data/shared.js") =
+  await import(new URL("server/data/shared.ts", source).href);
 hooks.deregister();
 
 if (!parentPort) throw new Error("The task writer requires a worker thread");
