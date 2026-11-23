@@ -9,6 +9,11 @@ export type AgentExit = {
   signal: NodeJS.Signals | null;
   spawnFailed: boolean;
   stopped: boolean;
+  /**
+   * The agents worker went away before confirming the exit. It restarts its
+   * container whenever that happens, which ends every agent process.
+   */
+  workerLost?: boolean;
 };
 
 export interface AgentProcess {
@@ -54,6 +59,8 @@ const inheritedEnvironment = new Set([
   "CLAUDE_CONFIG_DIR",
   "XDG_CONFIG_HOME",
   "XDG_CACHE_HOME",
+  // npm defaults to ~/.npm, which is read-only in the agents container.
+  "NPM_CONFIG_CACHE",
   "HTTP_PROXY",
   "HTTPS_PROXY",
   "ALL_PROXY",

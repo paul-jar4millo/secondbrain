@@ -22,6 +22,8 @@ const failures = {
   model_unsupported:
     "The ACP agent did not advertise model selection for this session.",
   prompt_incomplete: "The ACP agent ended the turn without completing it.",
+  worker_lost:
+    "The agents worker disconnected during the run; its container restarts and ends the agent. Delegation resumes once the agents container is healthy.",
 } as const;
 type FailureCode = keyof typeof failures;
 
@@ -217,6 +219,7 @@ export async function runAcp({
   recorder.flush();
   if (shutdown.aborted) return { status: "interrupted", exitCode: exit.code };
   if (exit.spawnFailed) return failed("spawn_failed", null);
+  if (exit.workerLost) return failed("worker_lost", null);
   if (failure) return failed(failure, exit.code);
   if (!exit.stopped && ((exit.code !== null && exit.code !== 0) || exit.signal))
     return failed("agent_exited", exit.code);

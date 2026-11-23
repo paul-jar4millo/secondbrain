@@ -1,6 +1,14 @@
 import { randomBytes } from "node:crypto";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { connect } from "node:net";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -13,7 +21,11 @@ import {
 } from "../../src/runner/profiles.js";
 import { encode, type Message } from "../../src/runner/protocol.js";
 import { createSocketLauncher } from "../../src/runner/socket-launcher.js";
-import { runLauncher, serveWorker } from "../../src/runner/worker.js";
+import {
+  prepareWorkspace,
+  runLauncher,
+  serveWorker,
+} from "../../src/runner/worker.js";
 import { parseCredentials } from "../../src/server/auth/credentials.js";
 import { ConfigError } from "../../src/server/config.js";
 import { type Database, openDatabase } from "../../src/server/data/db.js";
@@ -49,6 +61,7 @@ beforeEach(async () => {
   const toWorker = new PassThrough();
   launcherDone = runLauncher({
     channel: { input: toLauncher, output: toWorker },
+    prepare: (cwd) => prepareWorkspace(root, cwd),
   });
   const provider = (...args: string[]) => ({
     command: process.execPath,
@@ -61,6 +74,8 @@ beforeEach(async () => {
       ["success", provider(fixture, "success")],
       ["crash", provider(fixture, "crash")],
       ["idle", provider("-e", idleAgent)],
+      ["hang", provider(fixture, "hang")],
+      ["echo", provider("-e", "process.stdin.pipe(process.stdout)")],
       ["missing", { command: join(root, "missing-agent"), args: [] }],
     ]),
     channel: { input: toWorker, output: toLauncher },
@@ -240,12 +255,148 @@ it("stops the agent when the server connection drops", async () => {
   await expect.poll(() => processIsRunning(pid), pollOptions).toBe(false);
 });
 
-it("closes the connection on an oversized protocol line", async () => {
-  const client = await rawClient();
-  client.socket.write("x".repeat(1024 * 1024 + 1));
-  await client.closed;
-  expect(client.replies).toEqual([]);
+it.each([
+  { name: "unterminated", line: "x".repeat(1024 * 1024 + 1) },
+  {
+    name: "newline-terminated",
+    line: `${encode({ type: "launch", pad: "x".repeat(1024 * 1024) })}`,
+  },
+])(
+  "closes the connection on an oversized $name protocol line",
+  async ({ line }) => {
+    const client = await rawClient();
+    client.socket.write(line);
+    await client.closed;
+    expect(client.replies).toEqual([]);
+  },
+);
+
+it("relays stdio larger than one protocol line in both directions", async () => {
+  const launch = createSocketLauncher(socketPath);
+  const child = launch({ role: "reader", provider: "echo", cwd: root });
+  // Far above the 1 MiB line limit once base64-encoded as one message.
+  const input = randomBytes(3 * 1024 * 1024);
+  const reader = child.stdout.getReader();
+  const received: Buffer[] = [];
+  let length = 0;
+  const reading = (async () => {
+    while (length < input.length) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      received.push(Buffer.from(value));
+      length += value.length;
+    }
+  })();
+  const writer = child.stdin.getWriter();
+  await writer.write(input);
+  await reading;
+  expect(Buffer.concat(received).equals(input)).toBe(true);
+  await expect(child.stop()).resolves.toMatchObject({ spawnFailed: false });
 });
+
+it("refuses a workspace that a symlink moves outside the workspace root", async () => {
+  const outside = await mkdtemp(join(tmpdir(), "sb-outside-"));
+  try {
+    const link = join(root, "linked");
+    await symlink(outside, link, "junction");
+    await expect(prepareWorkspace(root, join(link, "role"))).rejects.toThrow(
+      "resolves outside",
+    );
+    await expect(prepareWorkspace(root, tmpdir())).rejects.toThrow(
+      "outside the workspace root",
+    );
+    await mkdir(join(root, "inside"));
+    await expect(
+      prepareWorkspace(root, join(root, "inside", "role")),
+    ).resolves.toBeTypeOf("string");
+
+    const client = await rawClient();
+    client.socket.write(
+      encode({
+        type: "launch",
+        role: "reader",
+        provider: "idle",
+        workspace: join(link, "role"),
+      }),
+    );
+    await client.closed;
+    expect(client.replies.at(-1)).toMatchObject({
+      type: "exit",
+      spawnFailed: true,
+    });
+  } finally {
+    await rm(outside, { recursive: true, force: true });
+  }
+});
+
+it("fails a run whose worker disconnects mid-run and recovers on the next launch", async () => {
+  // Stands in for the agents container: the first connection is dropped
+  // mid-run, as a container restart would; later ones reach the worker.
+  const proxyPath =
+    process.platform === "win32"
+      ? `\\\\.\\pipe\\sb-proxy-${randomBytes(8).toString("hex")}`
+      : join(root, "proxy.sock");
+  let connections = 0;
+  const dropFirst = Promise.withResolvers<() => void>();
+  const proxy = createServer((client) => {
+    const upstream = connect(socketPath);
+    client.on("error", () => {});
+    upstream.on("error", () => {});
+    client.pipe(upstream).pipe(client);
+    client.once("close", () => upstream.destroy());
+    upstream.once("close", () => client.destroy());
+    if (++connections === 1) dropFirst.resolve(() => client.destroy());
+  });
+  await new Promise<void>((done) => proxy.listen(proxyPath, done));
+  try {
+    const profile = (provider: string): RunnerProfile => ({
+      provider,
+      cwd: root,
+      agentRef: "fake-acp@1.0.0",
+      permission: "reject",
+      token,
+    });
+    runner = new AgentRunner(
+      db,
+      registry,
+      new Map([
+        ["hanger", profile("hang")],
+        ["reader", profile("success")],
+      ]),
+      "http://localhost/mcp",
+      createSocketLauncher(proxyPath),
+    );
+    const delegate = (role: string) => {
+      const { id: taskId } = createTask(db, {
+        title: "Fixture title",
+        bodyMd: "Fixture body",
+      });
+      return runner?.delegate({ taskId, role, startKey: role }, "owner");
+    };
+    const lost = delegate("hanger");
+    await expect
+      .poll(() => runner?.get({ runId: lost?.id ?? 0 }), pollOptions)
+      .toMatchObject({ status: "running" });
+    (await dropFirst.promise)();
+    await expect
+      .poll(() => runner?.get({ runId: lost?.id ?? 0 }), pollOptions)
+      .toMatchObject({ status: "failed", errorCode: "worker_lost" });
+    expect(registry.getComponent("agents")).toMatchObject({
+      state: "degraded",
+      code: "worker_lost",
+    });
+
+    const next = delegate("reader");
+    await expect
+      .poll(() => runner?.get({ runId: next?.id ?? 0 }), pollOptions)
+      .toMatchObject({ status: "succeeded" });
+    expect(connections).toBe(2);
+    expect(registry.getComponent("agents")).toMatchObject({ state: "ok" });
+  } finally {
+    await runner?.stop();
+    proxy.close();
+  }
+}, 20_000);
 
 it("requires providers for a sandboxed runner and commands for a local one", async () => {
   const credentials = parseCredentials([
