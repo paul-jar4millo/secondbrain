@@ -273,7 +273,7 @@ export async function main(
         writeResult(tool, data);
         if (!follow) return 0;
       } else if (follow) {
-        writeResult("run_log_header", { runId: run.data });
+        writeResult("run_log_header", data);
       }
       return await writeRunEvents(client, run.data, follow, writeResult);
     }

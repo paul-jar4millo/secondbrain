@@ -14,9 +14,15 @@ import { scopes } from "../../src/server/auth/credentials.js";
 import { loadConfig } from "../../src/server/config.js";
 import { buildServer } from "../../src/server/runtime.js";
 
+type Fixture = {
+  root: string;
+  server: Awaited<ReturnType<typeof buildServer>>;
+  env: NodeJS.ProcessEnv;
+};
+
+let fixture: Fixture | undefined;
 let root: string;
 let notes: string;
-let server: Awaited<ReturnType<typeof buildServer>>;
 let env: NodeJS.ProcessEnv;
 
 function git(cwd: string, ...args: string[]): string {
@@ -27,9 +33,9 @@ function git(cwd: string, ...args: string[]): string {
   }).trimEnd();
 }
 
-beforeAll(async () => {
-  root = await mkdtemp(join(tmpdir(), "sb-cli-"));
-  notes = join(root, "notes");
+async function startFixture(): Promise<Fixture> {
+  const root = await mkdtemp(join(tmpdir(), "sb-cli-"));
+  const notes = join(root, "notes");
   git(root, "init", "--bare", "-b", "main", "remote.git");
   git(root, "clone", "remote.git", notes);
   await writeFile(join(notes, "fixture.md"), "Fixture excerpt\n");
@@ -83,7 +89,7 @@ beforeAll(async () => {
     credentials.push({ roleId, token, scopes: ["notes:read"], gitAuthor });
   }
   await writeFile(credentialsFile, JSON.stringify(credentials));
-  server = await buildServer(
+  const server = await buildServer(
     loadConfig({
       SB_CREDENTIALS_FILE: credentialsFile,
       SB_DATA_DIR: join(root, "data"),
@@ -95,12 +101,26 @@ beforeAll(async () => {
     }),
   );
   const address = await server.listen({ host: "127.0.0.1", port: 0 });
-  env = { SB_MCP_URL: `${address}/mcp`, SB_MCP_TOKEN_FILE: tokenFile };
+  return {
+    root,
+    server,
+    env: { SB_MCP_URL: `${address}/mcp`, SB_MCP_TOKEN_FILE: tokenFile },
+  };
+}
+
+async function stopFixture({ root, server }: Fixture) {
+  await server.close();
+  await rm(root, { recursive: true, force: true });
+}
+
+beforeAll(async () => {
+  fixture = await startFixture();
+  ({ env, root } = fixture);
+  notes = join(root, "notes");
 }, 20_000);
 
 afterAll(async () => {
-  await server?.close();
-  if (root) await rm(root, { recursive: true, force: true });
+  if (fixture) await stopFixture(fixture);
 });
 
 async function run(
@@ -457,6 +477,19 @@ it("starts a run, streams ordered events, and reads a specific or latest log", a
     code: 0,
     stdout: `${started.id}\n`,
   });
+  const logged = await run([
+    "--json",
+    "task",
+    "log",
+    String(started.id),
+    "--follow",
+  ]);
+  const [header, ...logEvents] = logged.stdout
+    .trimEnd()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  expect(header).toMatchObject({ id: started.id, taskId });
+  expect(logEvents).toEqual(events);
   expect(await json(["task", "log"])).toEqual({
     runId: started.id,
     items: events,
@@ -486,21 +519,42 @@ it.each([
 });
 
 it("reports BUSY and reads an active log without waiting for it to finish", async () => {
-  const taskId = await fixtureTask();
-  const started = await json(startTask("hang", taskId));
-  expect(
-    await run([...startTask("success", taskId), "--follow"]),
-  ).toMatchObject({
-    code: 4,
-    stdout: "",
-    stderr: expect.stringContaining("BUSY"),
-  });
-  const log = await json(["task", "log", String(started.id)]);
-  expect(log.runId).toBe(started.id);
-  expect(log.items[0]).toMatchObject({
-    seq: 1,
-    payload: { status: "starting" },
-  });
+  // A hung run holds the only agent slot until its server closes, so it gets a
+  // server of its own and the shared one stays free for the other tests.
+  const busy = await startFixture();
+  try {
+    const config = busy.env;
+    const call = async (argv: string[]) => {
+      const result = await run(["--json", ...argv], { config });
+      expect(result).toMatchObject({ code: 0, stderr: "" });
+      return JSON.parse(result.stdout);
+    };
+    const created = await call([
+      "task",
+      "create",
+      "--title",
+      "Busy title",
+      "--body",
+      "Busy body",
+    ]);
+    const taskId = Number(created.id);
+    const started = await call(startTask("hang", taskId));
+    expect(
+      await run([...startTask("success", taskId), "--follow"], { config }),
+    ).toMatchObject({
+      code: 4,
+      stdout: "",
+      stderr: expect.stringContaining("BUSY"),
+    });
+    const log = await call(["task", "log", String(started.id)]);
+    expect(log.runId).toBe(started.id);
+    expect(log.items[0]).toMatchObject({
+      seq: 1,
+      payload: { status: "starting" },
+    });
+  } finally {
+    await stopFixture(busy);
+  }
 });
 
 it("creates and closes accounts, lists balances and movements, and records idempotently", async () => {
@@ -766,5 +820,76 @@ it("keeps the command result when closing the client fails", async () => {
     });
   } finally {
     closeSpy.mockRestore();
+  }
+});
+
+it("explains finance amount, currency and date-range mistakes precisely", async () => {
+  const record = (...flags: string[]) => [
+    "finance",
+    "record",
+    "--kind",
+    "opening",
+    "--debit-account-id",
+    "1",
+    "--credit-account-id",
+    "2",
+    "--effective-on",
+    "2099-01-02",
+    "--idempotency-key",
+    "precision",
+    ...flags,
+  ];
+  const cases: [string[], RegExp][] = [
+    [
+      record("--currency", "MXN", "--amount", "0"),
+      /^--amount must be a positive decimal string\.$/m,
+    ],
+    [
+      record("--currency", "MXN", "--amount", "0.00"),
+      /^--amount must be a positive decimal string\.$/m,
+    ],
+    [
+      record("--currency", "MXN", "--amount", "100000000000000000.00"),
+      /Invalid --amount\..*fits 64 bits/,
+    ],
+    [
+      record("--currency", "MXN", "--amount-minor", "10000000000000000000"),
+      /Invalid --amount-minor\..*fits 64 bits/,
+    ],
+    [
+      record("--currency", "mxn", "--amount", "10"),
+      /Invalid --currency\..*three-letter uppercase/,
+    ],
+    [
+      record("--currency", "US", "--amount", "10"),
+      /Invalid --currency\..*three-letter uppercase/,
+    ],
+    [
+      record("--currency", "XXX", "--amount", "10"),
+      /Use --amount-minor for other codes/,
+    ],
+    [
+      record("--currency", "MXN"),
+      /Invalid --amount or --amount-minor\. Required/,
+    ],
+    [
+      ["finance", "movements", "--from", "invalid", "--to", "2026-11-23"],
+      /Invalid --from\./,
+    ],
+    [
+      ["finance", "movements", "--from", "2026-11-23", "--to", "2026-02-30"],
+      /Invalid --to\./,
+    ],
+    [
+      ["finance", "movements", "--from", "2026-11-23", "--to", "2026-11-22"],
+      /^--from must be on or before --to\.$/m,
+    ],
+  ];
+  for (const [args, message] of cases) {
+    const result = await run(args, { config: {} });
+    expect(result, args.join(" ")).toMatchObject({
+      code: 2,
+      stderr: expect.stringMatching(message),
+    });
   }
 });

@@ -145,7 +145,7 @@ generates a start key by default. Supply your own `--start-key` and reuse it
 with the same task and role when retrying a request. `task log` reads the latest
 run when you omit the ID. Both commands accept `--follow` to print events as
 they arrive, with exit code `0` for a successful run and `1` for a failed or
-interrupted run. With `--json --follow`, the first line identifies the run and
+interrupted run. With `--json --follow`, the first line is the run object (with its `id`) and
 each subsequent line contains one JSON event. With `--json` alone, `task log`
 returns one object with `runId` and `items`. Starting a run requires
 `delegate:run`, and reading or following a log requires `runs:read`.

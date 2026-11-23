@@ -28,7 +28,7 @@ import {
   listTasksSchema,
   updateTaskSchema,
 } from "../server/data/tasks.js";
-import { toMinorUnits } from "./currency.js";
+import { assertFitsInt64, toMinorUnits } from "./currency.js";
 
 const stringOption = { type: "string" } as const;
 const options = {
@@ -122,6 +122,11 @@ function taskFields(values: Values) {
   };
 }
 
+function checkedMinor(minor: string | undefined) {
+  if (minor !== undefined) assertFitsInt64(minor, "--amount-minor");
+  return minor;
+}
+
 function movementFields(values: Values) {
   const { amount, kind, currency, memo, "amount-minor": minor } = values;
   if (amount !== undefined && minor !== undefined) {
@@ -132,12 +137,24 @@ function movementFields(values: Values) {
       "Reversals take their amount from --reverses-id. Omit --amount.",
     );
   }
+  if (
+    amount !== undefined &&
+    currency !== undefined &&
+    !/^[A-Z]{3}$/.test(currency)
+  ) {
+    throw new Error(
+      "Invalid --currency. Currency must be a three-letter uppercase code",
+    );
+  }
   return {
     key: values["idempotency-key"],
     kind,
     currency,
     memo,
-    amountMinor: amount === undefined ? minor : toMinorUnits(amount, currency),
+    amountMinor:
+      amount === undefined
+        ? checkedMinor(minor)
+        : toMinorUnits(amount, currency),
     debitAccountId: integer(values["debit-account-id"]),
     creditAccountId: integer(values["credit-account-id"]),
     reversesId: integer(values["reverses-id"]),
@@ -309,9 +326,6 @@ const commands: Record<string, Command> = {
     usage: `[--account <id>] [--from <YYYY-MM-DD>] [--to <YYYY-MM-DD>] ${pageUsage}`,
     input: (values) => {
       const { account, from, to } = values;
-      if (from !== undefined && to !== undefined && from > to) {
-        throw new Error("--from must be on or before --to.");
-      }
       return {
         ...page(values),
         accountId: integer(account),
@@ -431,12 +445,19 @@ function validationMessage(
   return error.issues
     .map(({ path, message }) => {
       const field = path.at(-1);
+      if (message === "from must not be later than through") {
+        return "--from must be on or before --to.";
+      }
       if (typeof field !== "string" || field === "patch") return message;
       const label =
         field === (command.operandField ?? command.operand)
           ? `<${command.operand}>`
-          : field === "amountMinor" && values.amount !== undefined
-            ? "--amount"
+          : field === "amountMinor"
+            ? values.amount !== undefined
+              ? "--amount"
+              : values["amount-minor"] === undefined
+                ? "--amount or --amount-minor"
+                : "--amount-minor"
             : (flagByField[field] ??
               `--${field.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`);
       const detail =

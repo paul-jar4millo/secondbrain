@@ -99,7 +99,7 @@ function fields(result: Result) {
 
 export function formatResult(tool: string, result: Result) {
   if (tool === "delegate") return cell(result.id);
-  if (tool === "run_log_header") return `Run ${cell(result.runId)}`;
+  if (tool === "run_log_header") return `Run ${cell(result.id)}`;
   if (tool === "run_event") {
     return [result.seq, result.kind, result.payload].map(cell).join("  ");
   }

@@ -18,8 +18,21 @@ const exponents = new Map(
   ),
 );
 
+const maxMinor = 9_223_372_036_854_775_807n;
+
+// The server reports any digit string beyond 19 digits as malformed, so the
+// 64-bit limit is checked here to give that case its own message.
+export function assertFitsInt64(minor: string, flag: string) {
+  if (/^[1-9][0-9]*$/.test(minor) && BigInt(minor) > maxMinor) {
+    throw new Error(
+      `Invalid ${flag}. Amount must be a positive whole number of minor units that fits 64 bits`,
+    );
+  }
+}
+
 export function toMinorUnits(amount: string, currency: string | undefined) {
-  const exponent = currency === undefined ? undefined : exponents.get(currency);
+  if (currency === undefined) throw new Error("--amount requires --currency.");
+  const exponent = exponents.get(currency);
   if (exponent === undefined) {
     throw new Error(
       "--amount requires a --currency with known ISO 4217 minor units. Use --amount-minor for other codes.",
@@ -35,5 +48,10 @@ export function toMinorUnits(amount: string, currency: string | undefined) {
     );
   }
   const digits = whole + fraction.padEnd(exponent, "0");
-  return digits.replace(/^0+(?=\d)/, "");
+  const minor = digits.replace(/^0+(?=\d)/, "");
+  if (minor === "0") {
+    throw new Error("--amount must be a positive decimal string.");
+  }
+  assertFitsInt64(minor, "--amount");
+  return minor;
 }
