@@ -433,30 +433,22 @@ function parseRecurrence(
     });
   }
 
-  let recurrenceDay: number | null = null;
+  if (recurrence !== "monthly") return { recurrence, recurrenceDay: null };
   if (
-    recurrence === "monthly" &&
-    rawRecurrenceDay !== undefined &&
-    rawRecurrenceDay !== null
+    typeof rawRecurrenceDay === "number" &&
+    Number.isInteger(rawRecurrenceDay) &&
+    rawRecurrenceDay >= 1 &&
+    rawRecurrenceDay <= 31
   ) {
-    if (
-      typeof rawRecurrenceDay === "number" &&
-      Number.isInteger(rawRecurrenceDay) &&
-      rawRecurrenceDay >= 1 &&
-      rawRecurrenceDay <= 31
-    ) {
-      recurrenceDay = rawRecurrenceDay;
-    } else {
-      warnings.push({
-        code: "invalid-field",
-        path: sourcePath,
-        line,
-        message: "Invalid monthly recurrenceDay; cleared to null",
-      });
-    }
+    return { recurrence, recurrenceDay: rawRecurrenceDay };
   }
-
-  return { recurrence, recurrenceDay };
+  warnings.push({
+    code: "invalid-field",
+    path: sourcePath,
+    line,
+    message: "Monthly recurrence needs a day from 1 to 31; recurrence cleared",
+  });
+  return { recurrence: null, recurrenceDay: null };
 }
 
 function parseOptionalProjectRef(

@@ -1307,7 +1307,7 @@ describe("legacy vault importer", () => {
     expect(plan.tasks).toEqual([
       expect.objectContaining({
         title: "Fallback Monthly Title",
-        recurrence: "monthly",
+        recurrence: null,
         recurrenceDay: null,
       }),
     ]);
