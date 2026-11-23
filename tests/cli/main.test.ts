@@ -312,6 +312,10 @@ it("lists, gets, creates and updates projects and tasks", async () => {
     "2027-01-15",
     "--planned-on",
     "2027-01-10",
+    "--recurrence",
+    "monthly",
+    "--recurrence-day",
+    "15",
   ]);
   const taskId = String(task.id);
   expect(task).toMatchObject({
@@ -322,6 +326,8 @@ it("lists, gets, creates and updates projects and tasks", async () => {
     bodyMd: "Task details",
     dueOn: "2027-01-15",
     plannedOn: "2027-01-10",
+    recurrence: "monthly",
+    recurrenceDay: 15,
   });
   expect(await json(["task", "get", taskId])).toEqual(task);
   expect(
@@ -331,12 +337,26 @@ it("lists, gets, creates and updates projects and tasks", async () => {
       "--project-id",
       projectId,
       "--due-before",
-      "2027-01-16",
+      "2027-01-15",
       "--status",
       "pending",
     ]),
   ).toMatchObject({
     items: [{ id: task.id }],
+  });
+  expect(
+    await json([
+      "task",
+      "list",
+      "--project-id",
+      projectId,
+      "--due-before",
+      "2027-01-14",
+      "--status",
+      "pending",
+    ]),
+  ).toMatchObject({
+    items: [],
   });
   expect((await run(["task", "list"])).stdout).toContain("Example task");
   expect(
@@ -355,6 +375,10 @@ it("lists, gets, creates and updates projects and tasks", async () => {
       "null",
       "--planned-on",
       "null",
+      "--recurrence",
+      "null",
+      "--recurrence-day",
+      "null",
     ]),
   ).toMatchObject({
     id: task.id,
@@ -364,6 +388,8 @@ it("lists, gets, creates and updates projects and tasks", async () => {
     revision: 2,
     dueOn: null,
     plannedOn: null,
+    recurrence: null,
+    recurrenceDay: null,
   });
 });
 
@@ -424,6 +450,36 @@ it("identifies invalid operands and flags by their CLI names", async () => {
     [["project", "update", "1", "--title", "Updated"], "--revision"],
     [["task", "list", "--project-id", "invalid"], "--project-id"],
     [["task", "create", "--title", "Task", "--due-on", "invalid"], "--due-on"],
+    [
+      ["task", "create", "--title", "Task", "--recurrence", "yearly"],
+      "--recurrence",
+    ],
+    [
+      [
+        "task",
+        "create",
+        "--title",
+        "Task",
+        "--recurrence",
+        "weekly",
+        "--recurrence-day",
+        "5",
+      ],
+      "--recurrence-day",
+    ],
+    [
+      [
+        "task",
+        "create",
+        "--title",
+        "Task",
+        "--recurrence",
+        "monthly",
+        "--recurrence-day",
+        "32",
+      ],
+      "--recurrence-day",
+    ],
     [["task", "get", "invalid"], "<id>"],
     [["task", "run", "invalid", "--role", "success"], "<id>"],
     [
@@ -431,6 +487,8 @@ it("identifies invalid operands and flags by their CLI names", async () => {
       "--start-key",
     ],
     [["task", "log", "invalid"], "<run-id>"],
+    [["task", "log", "--task-id", "invalid"], "--task-id"],
+    [["task", "log", "1", "--task-id", "2"], "--task-id"],
     [["finance", "accounts", "--as-of", "2027-02-30"], "--as-of"],
     [["finance", "movements", "--account", "invalid"], "--account"],
     [["finance", "movements", "--to", "invalid"], "--to"],
@@ -443,7 +501,7 @@ it("identifies invalid operands and flags by their CLI names", async () => {
       stderr: expect.stringContaining(label),
     });
     expect(result.stderr).not.toMatch(
-      /expectedHash|expectedRevision|projectId|dueOn/,
+      /expectedHash|expectedRevision|projectId|dueOn|recurrenceDay|runId|taskId/,
     );
   }
 });
@@ -494,6 +552,23 @@ it("starts a run, streams ordered events, and reads a specific or latest log", a
   expect(header).toMatchObject({ id: started.id, taskId });
   expect(logEvents).toEqual(events);
   expect(await json(["task", "log"])).toEqual({
+    runId: started.id,
+    items: events,
+  });
+  // Run a second task so --task-id must select the earlier task's run, not latest overall
+  const otherTaskId = await fixtureTask();
+  const otherRun = await run([
+    "--json",
+    ...startTask("success", otherTaskId, "--start-key", "cli-success-other"),
+    "--follow",
+  ]);
+  expect(otherRun.code).toBe(0);
+  const [otherStarted] = otherRun.stdout
+    .trimEnd()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  expect(otherStarted.id).not.toBe(started.id);
+  expect(await json(["task", "log", "--task-id", String(taskId)])).toEqual({
     runId: started.id,
     items: events,
   });

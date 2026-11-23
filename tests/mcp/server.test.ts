@@ -747,18 +747,55 @@ it("creates, reads, lists and updates projects and tasks", async () => {
     title: "Review",
     projectId,
     dueOn: "2026-12-01",
+    recurrence: "monthly",
+    recurrenceDay: 15,
+  });
+  expect(task).toMatchObject({
+    recurrence: "monthly",
+    recurrenceDay: 15,
   });
   expect(await call(client, "tasks_get", { id: task?.id })).toEqual(task);
+  // dueBefore is inclusive (<=)
   expect(
-    await call(client, "tasks_list", { projectId, dueBefore: "2026-12-02" }),
+    await call(client, "tasks_list", { projectId, dueBefore: "2026-12-01" }),
   ).toEqual({ items: [task], nextCursor: null });
+  expect(
+    await call(client, "tasks_list", { projectId, dueBefore: "2026-11-30" }),
+  ).toEqual({ items: [], nextCursor: null });
   expect(
     await call(client, "tasks_update", {
       id: task?.id,
       expectedRevision: task?.revision,
-      patch: { status: "done" },
+      patch: { status: "done", recurrence: null },
     }),
-  ).toMatchObject({ id: task?.id, revision: 2, status: "done" });
+  ).toMatchObject({
+    id: task?.id,
+    revision: 2,
+    status: "done",
+    recurrence: null,
+    recurrenceDay: null,
+  });
+  await expectToolError(
+    client,
+    "tasks_create",
+    { title: "Invalid", recurrence: "weekly", recurrenceDay: 5 },
+    "VALIDATION_ERROR",
+  );
+  await expectToolError(
+    client,
+    "tasks_update",
+    {
+      id: task?.id,
+      expectedRevision: 2,
+      patch: { recurrenceDay: 5 },
+    },
+    "VALIDATION_ERROR",
+  );
+  const { tools } = await client.listTools();
+  const createProps = tools.find((entry) => entry.name === "tasks_create")
+    ?.inputSchema.properties as Record<string, unknown>;
+  expect(createProps).toHaveProperty("recurrence");
+  expect(createProps).toHaveProperty("recurrenceDay");
   await expectToolError(
     client,
     "tasks_get",

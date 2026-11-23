@@ -9,8 +9,9 @@ services:
     # Fallback for a host that cannot pull: `docker compose up -d --build`.
     build: .
     # Settings and secrets come from the host. `.env` is also what Compose
-    # reads to fill ${SB_BIND_ADDR} and the host secret paths below.
-    env_file: .env
+    # reads to fill ${SB_BIND_ADDR} and the host secret paths below. Set
+    # SB_ENV_FILE when running Compose from a checkout with `.env` outside it.
+    env_file: ${SB_ENV_FILE:-.env}
     environment:
       # Fixed wiring inside the container; these override `.env`.
       SB_HOST: 0.0.0.0

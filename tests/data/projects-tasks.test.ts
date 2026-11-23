@@ -150,11 +150,21 @@ test("creates and edits tasks, maps foreign key errors, and filters by project, 
     listTasks(db, {
       projectId: project.id,
       status: "doing",
-      dueBefore: "2028-03-01",
+      dueBefore: "2028-02-29",
     }).items,
   ).toEqual([updated]);
   expect(
+    listTasks(db, {
+      projectId: project.id,
+      status: "doing",
+      dueBefore: "2028-02-28",
+    }).items,
+  ).toEqual([]);
+  expect(
     listTasks(db, { dueBefore: "2028-02-29" }).items.map((item) => item.title),
+  ).toEqual(["First", "Exclude: other project", "Exclude: other status"]);
+  expect(
+    listTasks(db, { dueBefore: "2028-02-28" }).items.map((item) => item.title),
   ).toEqual(["Exclude: other project", "Exclude: other status"]);
   expect(() => createTask(db, { title: "Orphan", projectId: 99 })).toThrow(
     expect.objectContaining({ code: "VALIDATION_ERROR" }),
@@ -306,6 +316,113 @@ test("rejects invalid input before writing", () => {
   expect(() =>
     updateTask(db, { id: 1, expectedRevision: 0, patch: { closedAt: 3 } }),
   ).toThrow(code);
+});
+
+test("creates, updates, clears, and validates task recurrence fields", () => {
+  const code = expect.objectContaining({ code: "VALIDATION_ERROR" });
+  const monthly = createTask(db, {
+    title: "Pay rent",
+    recurrence: "monthly",
+    recurrenceDay: 15,
+  });
+  expect(monthly).toMatchObject({ recurrence: "monthly", recurrenceDay: 15 });
+
+  // Update day alone on an already-monthly task
+  const shifted = updateTask(db, {
+    id: monthly.id,
+    expectedRevision: monthly.revision,
+    patch: { recurrenceDay: 31 },
+  });
+  expect(shifted).toMatchObject({ recurrence: "monthly", recurrenceDay: 31 });
+
+  // Clear day while keeping monthly recurrence
+  const clearedDay = updateTask(db, {
+    id: monthly.id,
+    expectedRevision: shifted.revision,
+    patch: { recurrenceDay: null },
+  });
+  expect(clearedDay).toMatchObject({
+    recurrence: "monthly",
+    recurrenceDay: null,
+  });
+
+  // Restore day, then change to weekly (auto-clears recurrenceDay)
+  const restored = updateTask(db, {
+    id: monthly.id,
+    expectedRevision: clearedDay.revision,
+    patch: { recurrenceDay: 1 },
+  });
+  const weekly = updateTask(db, {
+    id: monthly.id,
+    expectedRevision: restored.revision,
+    patch: { recurrence: "weekly" },
+  });
+  expect(weekly).toMatchObject({ recurrence: "weekly", recurrenceDay: null });
+
+  // Setting recurrenceDay alone on a non-monthly task fails with VALIDATION_ERROR
+  expect(() =>
+    updateTask(db, {
+      id: monthly.id,
+      expectedRevision: weekly.revision,
+      patch: { recurrenceDay: 10 },
+    }),
+  ).toThrow(code);
+  // Stale revision takes precedence over recurrenceDay validation
+  expect(() =>
+    updateTask(db, {
+      id: monthly.id,
+      expectedRevision: 1,
+      patch: { recurrenceDay: 10 },
+    }),
+  ).toThrow(expect.objectContaining({ code: "CONFLICT" }));
+  expect(() =>
+    updateTask(db, {
+      id: 999,
+      expectedRevision: 1,
+      patch: { recurrenceDay: 10 },
+    }),
+  ).toThrow(expect.objectContaining({ code: "NOT_FOUND" }));
+
+  // Clearing recurrence with null also clears any monthly recurrenceDay
+  const monthlyAgain = updateTask(db, {
+    id: monthly.id,
+    expectedRevision: weekly.revision,
+    patch: { recurrence: "monthly", recurrenceDay: 20 },
+  });
+  const cleared = updateTask(db, {
+    id: monthly.id,
+    expectedRevision: monthlyAgain.revision,
+    patch: { recurrence: null },
+  });
+  expect(cleared).toMatchObject({ recurrence: null, recurrenceDay: null });
+
+  // Invalid create and update combinations
+  for (const invalid of [
+    { title: "Bad", recurrence: "yearly" },
+    { title: "Bad", recurrenceDay: 5 },
+    { title: "Bad", recurrence: null, recurrenceDay: 5 },
+    { title: "Bad", recurrence: "daily", recurrenceDay: 5 },
+    { title: "Bad", recurrence: "weekly", recurrenceDay: 5 },
+    { title: "Bad", recurrence: "monthly", recurrenceDay: 0 },
+    { title: "Bad", recurrence: "monthly", recurrenceDay: 32 },
+    { title: "Bad", recurrence: "monthly", recurrenceDay: 1.5 },
+  ]) {
+    expect(() => createTask(db, invalid)).toThrow(code);
+  }
+  for (const patch of [
+    { recurrence: "weekly", recurrenceDay: 5 },
+    { recurrence: null, recurrenceDay: 5 },
+    { recurrence: "monthly", recurrenceDay: 0 },
+    { recurrence: "monthly", recurrenceDay: 32 },
+  ]) {
+    expect(() =>
+      updateTask(db, {
+        id: monthly.id,
+        expectedRevision: cleared.revision,
+        patch,
+      }),
+    ).toThrow(code);
+  }
 });
 
 test("enforces constraints for offline imports that write directly to SQLite", () => {

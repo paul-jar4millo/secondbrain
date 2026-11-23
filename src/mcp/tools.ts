@@ -181,8 +181,11 @@ export function createTools({
         updateProjectSchema,
         (input) => updateProject(db, input),
       ),
-      tasks_list: tool("tasks:read", "List tasks", listTasksSchema, (input) =>
-        listTasks(db, input),
+      tasks_list: tool(
+        "tasks:read",
+        "List tasks ordered by ID; dueBefore includes tasks due on or before that date",
+        listTasksSchema,
+        (input) => listTasks(db, input),
       ),
       tasks_get: tool(
         "tasks:read",

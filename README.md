@@ -36,8 +36,11 @@ Set `SB_NOTES_DIR` to the root of the notes Git checkout and
 tasks and projects in SQLite under `SB_DATA_DIR` (defaults to `./data`).
 Set `SB_NOTES_REMOTE` to a configured remote name to enable sync.
 `SB_NOTES_BRANCH` defaults to `main` and `SB_NOTES_SYNC_INTERVAL_MS` to
-`60000`. Start the service with `pnpm start` after building it. It binds to
-`127.0.0.1:8787` by default. Use a Tailscale-only endpoint for other devices.
+`60000`. For alert delivery, prefer `SB_NTFY_URL_FILE` and
+`SB_DISCORD_WEBHOOK_URL_FILE` pointing to secret files (the direct
+`SB_NTFY_URL` and `SB_DISCORD_WEBHOOK_URL` variables also work). Start the
+service with `pnpm start` after building it. It binds to `127.0.0.1:8787` by
+default. Use a Tailscale-only endpoint for other devices.
 
 The credential file is a JSON array. Generate a distinct high-entropy token
 for each role, for example with `openssl rand -hex 32`. Each entry supplies
@@ -120,7 +123,8 @@ sb --json notes read "daily/today.md"
 sb notes write "daily/today.md" --hash "<hash>" --file ./today.md
 sb notes sync resume
 sb project create --title "Home inventory"
-sb task list --status pending
+sb task list --status pending --due-before 2026-12-31
+sb task create --title "Pay fiber" --recurrence monthly --recurrence-day 15
 ```
 
 `--json` writes the tool result to stdout. Errors go to stderr. Exit codes
@@ -129,6 +133,13 @@ are `0` for success, `1` for a command or tool error, `2` for invalid usage,
 agent slot is busy. Note writes read stdin by default. To create a note,
 omit `--hash` or use `--hash null`.
 For project and task updates, pass the current `revision` to `--revision`.
+`sb task list` (and MCP `tasks_list`) returns tasks ordered by ID; `--due-before`
+(`dueBefore`) is inclusive (`dueOn <= YYYY-MM-DD`) and omits tasks without a due
+date. Tasks accept `--recurrence <daily|weekly|monthly|null>` and
+`--recurrence-day <1-31|null>` (`--recurrence-day` is only valid when
+`--recurrence` is `monthly`; clearing or changing away from `monthly` clears
+`recurrenceDay`). Recurrence is informational only (no automatic task creation or
+due-date advancement).
 Use the owner token for `sb notes sync resume`, which prints the service
 status after the retry.
 
@@ -137,18 +148,21 @@ status after the retry.
 ```sh
 sb task run 12 --role reader --start-key task-12-review --follow
 sb task log 7
+sb task log --task-id 12
 sb task log --follow
 ```
 
 `task run` prints the run ID as soon as the server accepts the request. It
 generates a start key by default. Supply your own `--start-key` and reuse it
 with the same task and role when retrying a request. `task log` reads the latest
-run when you omit the ID. Both commands accept `--follow` to print events as
-they arrive, with exit code `0` for a successful run and `1` for a failed or
-interrupted run. With `--json --follow`, the first line is the run object (with its `id`) and
-each subsequent line contains one JSON event. With `--json` alone, `task log`
-returns one object with `runId` and `items`. Starting a run requires
-`delegate:run`, and reading or following a log requires `runs:read`.
+run when you omit both `<run-id>` and `--task-id`, or the latest run for a task
+when `--task-id <id>` is supplied. Both commands accept `--follow` to print
+events as they arrive, with exit code `0` for a successful run and `1` for a
+failed or interrupted run. With `--json --follow`, the first line is the run
+object (with its `id`) and each subsequent line contains one JSON event. With
+`--json` alone, `task log` returns one object with `runId` and `items`. Starting
+a run requires `delegate:run`, and reading or following a log requires
+`runs:read`.
 
 #### Finance
 
@@ -206,26 +220,66 @@ files. An interrupted run can resume against the same notes checkout and
 database using `vault-import-manifest.json` in `SB_IMPORT_STATE_DIR`, which
 defaults to `SB_DATA_DIR`.
 
+### Offline legacy finance import
+
+With the server stopped, inspect a frozen, read-only copy of the legacy finance
+sources (a vault root or finance directory containing `Datos-financieros.md`
+and/or typed finance notes). Dry-run is the default.
+
+```sh
+sb import finance --source /path/to/legacy-vault-copy
+```
+
+Review the accounts, opening and regular movements, excluded items (such as
+cash projections, obligations, or unfunded entries), and any warnings or
+blocking errors. When ready, run with `--apply` against a fresh finance ledger
+in `SB_DATA_DIR`. Pass `--expected-balances <file>` to verify the imported
+account balances inside the same transaction; any mismatch rolls back all
+ledger writes and exits non-zero.
+
+```sh
+SB_DATA_DIR=/path/to/data \
+  sb import finance --source /path/to/legacy-vault-copy --apply \
+  --expected-balances /path/to/expected-balances.json
+```
+
+`--apply` writes `finance-import-manifest.json` under `SB_IMPORT_STATE_DIR`
+(defaults to `SB_DATA_DIR`) so an already-applied snapshot is idempotent on
+rerun.
+
 ## One agent run
 
-Use the local launcher with a synthetic vault while the production sandbox
-connection is pending. Set `SB_RUNNER_PROFILES_FILE` to an external JSON
-file keyed by role ID. Set `SB_MCP_URL` to the server's `/mcp` endpoint as
-seen by the agent. Include its hostname in `SB_ALLOWED_HOSTS` when needed.
-For local development, `http://127.0.0.1:8787/mcp` works with the defaults.
+In production, delegated runs execute inside the separate `agents` sandbox
+container over a private Unix control socket (`SB_RUNNER_SOCKET`), as described
+in [docs/deploy.md](docs/deploy.md#agents-sandbox) and
+[deploy/agents/README.md](deploy/agents/README.md). Set
+`SB_RUNNER_PROFILES_FILE` to an external JSON file keyed by role ID and set
+`SB_MCP_URL` to the server's `/mcp` endpoint as seen by the agent (adding its
+hostname to `SB_ALLOWED_HOSTS` when needed).
 
 ```json
 {
-  "research": {
-    "agentCommand": "claude-agent-acp",
-    "agentRef": "claude-agent-acp@0.109.1",
-    "args": [],
-    "cwd": "/absolute/path/to/workspace",
-    "tokenFile": "/absolute/path/to/research.token",
-    "permission": "reject"
+  "writer": {
+    "provider": "claude",
+    "cwd": "/workspace/writer",
+    "agentRef": "@agentclientprotocol/claude-agent-acp@0.109.1",
+    "tokenFile": "/run/runner/writer.token",
+    "permission": "allow"
   }
 }
 ```
+
+With `SB_RUNNER_SOCKET` set, each role profile specifies a `provider`
+(`claude` or `codex`, mapped by the worker through `SB_WORKER_PROVIDERS_FILE`,
+default `/etc/secondbrain/providers.json`) and a `cwd` under the worker's
+workspace root (`SB_WORKER_WORKSPACE_ROOT`, default `/workspace`). The worker
+drops to an unprivileged agent UID (`10001`), keeps no server secrets or
+SQLite/notes access, and runs behind the Squid egress allowlist proxy.
+
+For local development with synthetic data (without `SB_RUNNER_SOCKET`), a
+profile can specify `agentCommand` and optional `args` instead of `provider`
+to run a local ACP process directly; `http://127.0.0.1:8787/mcp` works with
+the default `SB_ALLOWED_HOSTS`.
 
 Pin the ACP executable separately and record that pin in `agentRef`. Each
 `tokenFile` contains the bearer token for the matching server credential.
@@ -239,37 +293,25 @@ The default `reject` mode selects a one-time rejection when offered. Use
 ACP client-side terminal and filesystem access are disabled. The agent's own
 native sandbox and the container enforce what the agent can access directly.
 
-- Call `delegate` with `taskId`, `role` and a caller-generated `startKey`.
-  Use the same key to retry that request. A second run returns `BUSY` while
-  the slot is occupied. The tool requires `delegate:run`.
-- Use `run_get` with a `runId` or `taskId`, or with no filter for the latest run.
-  Use `run_events` with `runId` and its returned cursor to follow events by
-  sequence. Both tools require `runs:read`, which grants access to run history
-  across roles. Message text is bounded and credential-redacted. Tool events
-  contain the ACP tool kind and state.
+- Call `delegate` with `taskId`, `role` and a caller-generated `startKey`
+  (or run `sb task run <id> --role <role>`). Use the same key to retry that
+  request. A second run returns `BUSY` while the slot is occupied. The tool
+  requires `delegate:run`.
+- Use `run_get` with a `runId` or `taskId`, or with no filter for the latest run
+  (or `sb task log [run-id] [--task-id <id>] [--follow]`). Use `run_events`
+  with `runId` and its returned cursor to follow events by sequence. Both tools
+  require `runs:read`, which grants access to run history across roles. Message
+  text is bounded and credential-redacted. Tool events contain the ACP tool
+  kind and state.
 - `/status` shows agent activity and the latest actionable run failure.
   Startup has a 15-second limit and a prompt turn has a 30-minute limit.
-  Shutdown cancels an active turn and terminates the local process tree.
-  Boot reconciliation assumes a full restart of the server container, which
-  stops all of the previous container's local ACP processes. The new server
-  marks stale runs as `interrupted` before accepting delegation. For local
-  development outside Docker, stop any surviving agent and its descendants
-  before restarting after a forced server exit. Windows tree cleanup uses
-  `taskkill` and requires the agent process to still be alive to identify its
-  descendants.
-
-### Sandbox deployment options
-
-- **Local process in the server container.** Smallest launcher, with shared
-  process lifecycle. The agent would share the server's filesystem namespace.
-  Use only with synthetic data under the current isolation rules.
-- **`docker exec` into the agents container.** Reuses the container from
-  PR #7, with Docker API access on the launching side and a separate mechanism
-  to confirm that the process inside the container exited.
-- **Worker supervisor over a private Unix socket.** Keeps the agent and its
-  resources in the separate container. Requires a small worker protocol,
-  socket permissions, and restart reconciliation on both sides. This is the
-  deployment path and requires owner review before wiring it in.
+  Shutdown cancels an active turn and asks the worker (or local launcher) to
+  stop the process tree. Boot reconciliation confirms no previous run is
+  active and marks stale runs as `interrupted` before accepting delegation. For
+  local development outside Docker, stop any surviving agent and its
+  descendants before restarting after a forced server exit. Windows tree
+  cleanup uses `taskkill` and requires the agent process to still be alive to
+  identify its descendants.
 
 ## Deploy
 

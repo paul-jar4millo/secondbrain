@@ -1,5 +1,22 @@
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
 import { ConfigError, loadConfig } from "./config.js";
+
+const tempDirs: string[] = [];
+
+function makeTempDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), "sb-config-"));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 describe("loadConfig", () => {
   it("uses defaults when environment variables are unset", () => {
@@ -154,5 +171,104 @@ describe("loadConfig", () => {
       expect(message).toContain("SB_NTFY_URL");
       expect(message).toContain("SB_LOG_LEVEL");
     }
+  });
+
+  it("reads and trims webhook URLs from SB_NTFY_URL_FILE and SB_DISCORD_WEBHOOK_URL_FILE", () => {
+    const dir = makeTempDir();
+    const ntfyFile = join(dir, "ntfy-url");
+    const discordFile = join(dir, "discord-url");
+    writeFileSync(ntfyFile, "  https://ntfy.example.com/secondbrain\r\n");
+    writeFileSync(
+      discordFile,
+      "\nhttps://discord.com/api/webhooks/123/token \n",
+    );
+
+    const config = loadConfig({
+      SB_NTFY_URL_FILE: ntfyFile,
+      SB_DISCORD_WEBHOOK_URL_FILE: discordFile,
+    });
+
+    expect(config.ntfyUrl).toBe("https://ntfy.example.com/secondbrain");
+    expect(config.discordWebhookUrl).toBe(
+      "https://discord.com/api/webhooks/123/token",
+    );
+  });
+
+  it("treats empty webhook URL secret files as unset", () => {
+    const dir = makeTempDir();
+    const emptyFile = join(dir, "empty-url");
+    writeFileSync(emptyFile, "  \r\n\t ");
+
+    const config = loadConfig({
+      SB_NTFY_URL_FILE: emptyFile,
+      SB_DISCORD_WEBHOOK_URL_FILE: emptyFile,
+    });
+
+    expect(config.ntfyUrl).toBeUndefined();
+    expect(config.discordWebhookUrl).toBeUndefined();
+  });
+
+  it("rejects setting both a webhook URL env var and its *_FILE counterpart", () => {
+    const dir = makeTempDir();
+    const ntfyFile = join(dir, "ntfy-url");
+    const discordFile = join(dir, "discord-url");
+    writeFileSync(ntfyFile, "https://ntfy.example.com/secondbrain\n");
+    writeFileSync(discordFile, "https://discord.com/api/webhooks/123/token\n");
+
+    expect(() =>
+      loadConfig({
+        SB_NTFY_URL: "https://ntfy.example.com/other",
+        SB_NTFY_URL_FILE: ntfyFile,
+      }),
+    ).toThrow(/SB_NTFY_URL_FILE.*SB_NTFY_URL/);
+    expect(() =>
+      loadConfig({
+        SB_DISCORD_WEBHOOK_URL: "https://discord.com/api/webhooks/456/other",
+        SB_DISCORD_WEBHOOK_URL_FILE: discordFile,
+      }),
+    ).toThrow(/SB_DISCORD_WEBHOOK_URL_FILE.*SB_DISCORD_WEBHOOK_URL/);
+  });
+
+  it("rejects missing, non-regular, oversized, and invalid webhook secret files without echoing secrets", () => {
+    const dir = makeTempDir();
+    expect(() =>
+      loadConfig({ SB_NTFY_URL_FILE: join(dir, "missing-file") }),
+    ).toThrow(/SB_NTFY_URL_FILE.*could not read file/);
+    expect(() => loadConfig({ SB_DISCORD_WEBHOOK_URL_FILE: dir })).toThrow(
+      /SB_DISCORD_WEBHOOK_URL_FILE.*regular file/,
+    );
+
+    const oversized = join(dir, "oversized");
+    writeFileSync(oversized, "a".repeat(9000));
+    expect(() => loadConfig({ SB_NTFY_URL_FILE: oversized })).toThrow(
+      /SB_NTFY_URL_FILE.*too large/,
+    );
+
+    const badUrl = join(dir, "bad-url");
+    writeFileSync(badUrl, "ftp://ntfy.example.com/topic\n");
+    expect(() => loadConfig({ SB_NTFY_URL_FILE: badUrl })).toThrow(
+      /SB_NTFY_URL_FILE.*http:\/\/ or https:\/\//,
+    );
+
+    const withCreds = join(dir, "creds-url");
+    writeFileSync(
+      withCreds,
+      "https://agent:synthetic-file-secret@discord.example/webhook\n",
+    );
+    let message = "";
+    try {
+      loadConfig({
+        SB_PORT: "99999",
+        SB_DISCORD_WEBHOOK_URL_FILE: withCreds,
+      });
+      expect.unreachable("expected loadConfig to throw");
+    } catch (error) {
+      expect(error).toBeInstanceOf(ConfigError);
+      message = (error as Error).message;
+    }
+    expect(message).toContain("SB_PORT");
+    expect(message).toContain("SB_DISCORD_WEBHOOK_URL_FILE");
+    expect(message).toContain("must not contain a user name or password");
+    expect(message).not.toContain("synthetic-file-secret");
   });
 });

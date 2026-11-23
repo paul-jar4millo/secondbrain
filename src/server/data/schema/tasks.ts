@@ -17,7 +17,7 @@ import {
 import { projects } from "./projects.js";
 
 export const taskStatuses = ["pending", "doing", "done", "cancelled"] as const;
-const recurrences = ["daily", "weekly", "monthly"] as const;
+export const taskRecurrences = ["daily", "weekly", "monthly"] as const;
 
 export const tasks = sqliteTable(
   "tasks",
@@ -33,7 +33,7 @@ export const tasks = sqliteTable(
     priority: integer({ mode: "boolean" }).notNull().default(false),
     dueOn: text("due_on"),
     plannedOn: text("planned_on"),
-    recurrence: text({ enum: recurrences }),
+    recurrence: text({ enum: taskRecurrences }),
     recurrenceDay: integer("recurrence_day"),
     revision: integer().notNull().default(1),
     createdAt: integer("created_at").notNull(),

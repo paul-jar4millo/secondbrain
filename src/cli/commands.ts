@@ -22,6 +22,7 @@ import {
   updateProjectSchema,
 } from "../server/data/projects.js";
 import { accountKinds, movementKinds } from "../server/data/schema/finance.js";
+import { taskRecurrences } from "../server/data/schema/tasks.js";
 import {
   createTaskSchema,
   getTaskSchema,
@@ -47,7 +48,10 @@ const options = {
   priority: { type: "boolean" },
   "due-on": stringOption,
   "planned-on": stringOption,
+  recurrence: stringOption,
+  "recurrence-day": stringOption,
   "due-before": stringOption,
+  "task-id": stringOption,
   role: stringOption,
   "start-key": stringOption,
   follow: { type: "boolean" },
@@ -120,6 +124,11 @@ function taskFields(values: Values) {
     priority: values.priority,
     dueOn: nullable(values["due-on"]),
     plannedOn: nullable(values["planned-on"]),
+    recurrence: nullable(values.recurrence),
+    recurrenceDay:
+      values["recurrence-day"] === "null"
+        ? null
+        : integer(values["recurrence-day"]),
   };
 }
 
@@ -172,10 +181,13 @@ const taskFlags = [
   "priority",
   "due-on",
   "planned-on",
+  "recurrence",
+  "recurrence-day",
 ] as const;
 const taskUsage =
   "[--project-id <id|null>] [--priority|--no-priority] " +
-  "[--due-on <YYYY-MM-DD|null>] [--planned-on <YYYY-MM-DD|null>]";
+  "[--due-on <YYYY-MM-DD|null>] [--planned-on <YYYY-MM-DD|null>] " +
+  `[--recurrence <${taskRecurrences.join("|")}|null>] [--recurrence-day <1-31|null>]`;
 const noArguments = z.strictObject({});
 const importVaultSchema = z.strictObject({
   source: z
@@ -318,9 +330,12 @@ const commands: Record<string, Command> = {
     operand: "run-id",
     operandField: "runId",
     optionalOperand: true,
-    flags: ["follow"],
-    usage: "[--follow]",
-    input: (_values, runId) => ({ runId: integer(runId) }),
+    flags: ["task-id", "follow"],
+    usage: "[--task-id <id>] [--follow]",
+    input: (values, runId) => ({
+      runId: integer(runId),
+      taskId: integer(values["task-id"]),
+    }),
   },
   "finance accounts": {
     tool: "finance_accounts",
@@ -439,8 +454,8 @@ function help(entries: [string, Command][]) {
     "Notes write reads stdin unless --file is supplied. Omit --hash or pass",
     "--hash null to create a note. For edits, use the hash from notes read.",
     "",
-    "Task log defaults to the latest run. --follow streams events until the run",
-    "ends and emits JSON Lines with --json.",
+    "Task log defaults to the latest run, or pass <run-id> or --task-id <id>.",
+    "--follow streams events until the run ends and emits JSON Lines with --json.",
     "",
     "Exit codes: 0 success, 1 command/tool error or failed/interrupted run,",
     "2 usage, 3 config/connection/auth, 4 agent slot busy.",
@@ -455,7 +470,9 @@ const flagByField: Record<string, string> = {
   projectId: "--project-id",
   dueOn: "--due-on",
   plannedOn: "--planned-on",
+  recurrenceDay: "--recurrence-day",
   dueBefore: "--due-before",
+  taskId: "--task-id",
   accountId: "--account",
   through: "--to",
   key: "--idempotency-key",
@@ -472,6 +489,9 @@ function validationMessage(
       const field = path.at(-1);
       if (message === "from must not be later than through") {
         return "--from must be on or before --to.";
+      }
+      if (message === "Specify either runId or taskId, not both") {
+        return "Specify either <run-id> or --task-id, not both.";
       }
       if (typeof field !== "string" || field === "patch") return message;
       const label =

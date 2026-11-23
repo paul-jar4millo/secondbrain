@@ -51,9 +51,8 @@ Two volumes hold all state:
      `podman unshare chown 1000:1000 credentials.json git-credentials`), or
      use a shared group with `chmod 440`.
 
-4. **Settings.** Copy `.env.example` to `.env`, restrict its permissions (it
-   may hold alert webhook URLs such as `SB_NTFY_URL` or
-   `SB_DISCORD_WEBHOOK_URL`), and fill in the values you need:
+4. **Settings.** Copy `.env.example` to `.env`, restrict its permissions, and
+   fill in the values you need:
 
    ```sh
    cp .env.example .env
@@ -70,6 +69,12 @@ Two volumes hold all state:
    - Set `SB_NOTES_REMOTE=origin` to turn on notes sync.
    - Use `SB_CREDENTIALS_HOST_FILE` or `SB_GIT_CREDENTIALS_HOST_FILE` if
      either secret file lives elsewhere.
+   - For alert webhooks, prefer `SB_NTFY_URL_FILE` and
+     `SB_DISCORD_WEBHOOK_URL_FILE` pointing to read-only secret files (for
+     example mounted via Docker secrets or a local Compose override) instead of
+     putting webhook URLs directly in `.env`. The direct `SB_NTFY_URL` and
+     `SB_DISCORD_WEBHOOK_URL` variables remain supported, but do not set both
+     the direct variable and `*_FILE` for the same channel.
 
 5. **Notes checkout.** Clone the notes repository into the `sb-notes` volume
    using the clean HTTPS URL (no token on the command line). The image
@@ -151,18 +156,21 @@ reach it only through MCP with their role's token. How the isolation works and
 what verifies it: [deploy/agents/README.md](../deploy/agents/README.md).
 
 The agents image is built locally, so this part runs from a checkout of this
-repository. `.env` lives in the checkout (Git and Docker ignore it); the
-secret files and the runner directory it points to stay outside the checkout
-(`SB_CREDENTIALS_HOST_FILE`, `SB_GIT_CREDENTIALS_HOST_FILE`,
-`SB_RUNNER_HOST_DIR`).
+repository while keeping `.env`, secret files and the runner directory
+**outside the repository checkout** (per `AGENTS.md`). Store
+`.env` in your external deployment directory (for example
+`/srv/secondbrain/.env`), set `SB_ENV_FILE=/srv/secondbrain/.env` inside it
+along with `SB_CREDENTIALS_HOST_FILE`, `SB_GIT_CREDENTIALS_HOST_FILE` and
+`SB_RUNNER_HOST_DIR`, and pass `--env-file /srv/secondbrain/.env` to every
+`docker compose` command run from the checkout.
 
 1. **Runner role.** Add a credential for the role, for example `writer`, to
    `credentials.json` with only the scopes its tasks need (such as
    `notes:read` and `notes:write`). The `owner` credential is never a runner
    role.
 
-2. **Runner directory.** Create it outside the repository (default `./runner`,
-   or set `SB_RUNNER_HOST_DIR`). It holds `profiles.json` and the role's
+2. **Runner directory.** Create it outside the repository and point
+   `SB_RUNNER_HOST_DIR` at it. It holds `profiles.json` and the role's
    plain token in its own file, readable by UID `1000` like the other
    secrets. It is mounted read-only at `/run/runner` in the server:
 
@@ -183,21 +191,24 @@ secret files and the runner directory it points to stay outside the checkout
    and `permission` answers the agent's ACP permission requests (`reject` by
    default).
 
-3. **One combined stack.** Add the compose files to `.env`, with the overlay of
-   the provider your roles use (`provider-codex.yml` for Codex):
+3. **One combined stack.** Add `SB_ENV_FILE` and the compose files to your
+   external `.env`, with the overlay of the provider your roles use
+   (`provider-codex.yml` for Codex):
 
    ```sh
+   SB_ENV_FILE=/srv/secondbrain/.env
    COMPOSE_FILE=compose.yml:compose.agents.yml:deploy/agents/compose.server.yml:deploy/agents/provider-claude.yml
    ```
 
-   `docker compose` then merges them for every command. Build the agents image
-   and start everything:
+   `docker compose --env-file /srv/secondbrain/.env` then merges them and
+   loads the external `.env` without placing any `.env` file in the checkout.
+   Build the agents image and start everything:
 
    ```sh
-   docker compose pull server
-   docker compose build agents
-   docker compose up -d
-   docker compose ps          # egress-proxy, agents and server become "healthy"
+   docker compose --env-file /srv/secondbrain/.env pull server
+   docker compose --env-file /srv/secondbrain/.env build agents
+   docker compose --env-file /srv/secondbrain/.env up -d
+   docker compose --env-file /srv/secondbrain/.env ps   # egress-proxy, agents and server become "healthy"
    ```
 
    On an AppArmor host, load the profile and append
@@ -209,16 +220,21 @@ secret files and the runner directory it points to stay outside the checkout
 
    ```sh
    # Claude: opens the Claude CLI; run /login there, then exit.
-   docker compose run --rm -it --user 10001:10001 --entrypoint claude-agent-acp agents --cli
+   docker compose --env-file /srv/secondbrain/.env run --rm -it --user 10001:10001 --entrypoint claude-agent-acp agents --cli
    # Codex:
-   docker compose run --rm -it --user 10001:10001 --entrypoint codex agents login --device-auth
+   docker compose --env-file /srv/secondbrain/.env run --rm -it --user 10001:10001 --entrypoint codex agents login --device-auth
    ```
 
 5. **Smoke test.** Create a synthetic task, for example "Create the note
    `sandbox-smoke.md` with the output of `id` and `hostname`", and run it as
-   the role. With the CLI follow-up merged that is
-   `sb task run <task-id> --role writer` and then `sb task log`; until then
-   call the MCP tool `delegate` with
+   the role:
+
+   ```sh
+   sb task run <task-id> --role writer --follow
+   sb task log --task-id <task-id>
+   ```
+
+   You can also call the MCP tool `delegate` with
    `{"taskId": <task-id>, "role": "writer", "startKey": "smoke-1"}` from an
    owner client and follow `run_get` and `run_events`. Expect the run to
    reach `succeeded`, `/status` to show `agents` as `ok`, and the note to show
@@ -234,8 +250,9 @@ container restarted during a run (the worker restarts it whenever it cannot
 vouch for an agent). That run is finished as failed; delegate again once the
 container is healthy.
 
-To upgrade: `docker compose pull server && docker compose build --pull agents
-&& docker compose up -d`. If the agents container keeps restarting with a
-message about `/run/sb-worker`, stop the stack and remove the
-`agent-control` volume (`docker volume rm secondbrain_agent-control`); the
-image recreates it with the right owner.
+To upgrade: `docker compose --env-file /srv/secondbrain/.env pull server &&
+docker compose --env-file /srv/secondbrain/.env build --pull agents &&
+docker compose --env-file /srv/secondbrain/.env up -d`. If the agents container
+keeps restarting with a message about `/run/sb-worker`, stop the stack and
+remove the `agent-control` volume (`docker volume rm secondbrain_agent-control`);
+the image recreates it with the right owner.

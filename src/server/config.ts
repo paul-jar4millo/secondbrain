@@ -1,3 +1,4 @@
+import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { z } from "zod";
 
@@ -154,6 +155,73 @@ const allowedHostsSchema = z.preprocess(
     .optional(),
 );
 
+const maxWebhookSecretBytes = 8192;
+
+function readWebhookUrlFile(
+  envVar: "SB_NTFY_URL_FILE" | "SB_DISCORD_WEBHOOK_URL_FILE",
+  filePath: string,
+  issues: string[],
+): string | undefined {
+  let fd: number;
+  try {
+    fd = openSync(filePath, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    issues.push(
+      code === "EISDIR"
+        ? `  - ${envVar}: must be a regular file`
+        : `  - ${envVar}: could not read file`,
+    );
+    return undefined;
+  }
+  try {
+    const info = fstatSync(fd);
+    if (!info.isFile()) {
+      issues.push(`  - ${envVar}: must be a regular file`);
+      return undefined;
+    }
+    if (info.size > maxWebhookSecretBytes) {
+      issues.push(`  - ${envVar}: file is too large`);
+      return undefined;
+    }
+    const buffer = Buffer.allocUnsafe(maxWebhookSecretBytes + 1);
+    let total = 0;
+    for (;;) {
+      const bytesRead = readSync(
+        fd,
+        buffer,
+        total,
+        buffer.length - total,
+        null,
+      );
+      if (bytesRead === 0) break;
+      total += bytesRead;
+      if (total > maxWebhookSecretBytes) {
+        issues.push(`  - ${envVar}: file is too large`);
+        return undefined;
+      }
+    }
+    const trimmed = buffer.subarray(0, total).toString("utf8").trim();
+    const parsed = httpUrlSchema.safeParse(trimmed);
+    if (!parsed.success) {
+      for (const issue of parsed.error.issues) {
+        issues.push(`  - ${envVar}: ${issue.message}`);
+      }
+      return undefined;
+    }
+    return parsed.data;
+  } catch {
+    issues.push(`  - ${envVar}: could not read file`);
+    return undefined;
+  } finally {
+    try {
+      closeSync(fd);
+    } catch {
+      // Ignore close errors after read completion or failure.
+    }
+  }
+}
+
 const envSchema = z.object({
   SB_HOST: optionalTrimmedString,
   SB_PORT: portSchema,
@@ -176,24 +244,71 @@ const envSchema = z.object({
   SB_NOTES_BRANCH: optionalTrimmedString,
   SB_NOTES_SYNC_INTERVAL_MS: notesSyncIntervalSchema,
   SB_NTFY_URL: httpUrlSchema,
+  SB_NTFY_URL_FILE: optionalTrimmedString,
   SB_DISCORD_WEBHOOK_URL: httpUrlSchema,
+  SB_DISCORD_WEBHOOK_URL_FILE: optionalTrimmedString,
   SB_LOG_LEVEL: logLevelSchema,
 });
 
+function resolveWebhookUrl(
+  urlVar: "SB_NTFY_URL" | "SB_DISCORD_WEBHOOK_URL",
+  fileVar: "SB_NTFY_URL_FILE" | "SB_DISCORD_WEBHOOK_URL_FILE",
+  rawUrl: string | undefined,
+  parsedUrl: string | undefined,
+  filePath: string | undefined,
+  issues: string[],
+): string | undefined {
+  const hasRawUrl = rawUrl !== undefined && rawUrl.trim() !== "";
+  if (hasRawUrl && filePath !== undefined) {
+    issues.push(`  - ${fileVar}: must not be set together with ${urlVar}`);
+    return undefined;
+  }
+  if (filePath !== undefined) {
+    return readWebhookUrlFile(fileVar, filePath, issues);
+  }
+  return parsedUrl;
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   const result = envSchema.safeParse(env);
+  const issues: string[] = [];
 
   if (!result.success) {
-    const details = result.error.issues
-      .map((issue) => {
-        const key = issue.path.join(".") || "config";
-        return `  - ${key}: ${issue.message}`;
-      })
-      .join("\n");
-    throw new ConfigError(`Invalid configuration:\n${details}`);
+    for (const issue of result.error.issues) {
+      const key = issue.path.join(".") || "config";
+      issues.push(`  - ${key}: ${issue.message}`);
+    }
   }
 
-  const parsed = result.data;
+  const parsed = result.success ? result.data : undefined;
+  const ntfyFile = parsed
+    ? parsed.SB_NTFY_URL_FILE
+    : optionalTrimmedString.safeParse(env.SB_NTFY_URL_FILE).data;
+  const discordFile = parsed
+    ? parsed.SB_DISCORD_WEBHOOK_URL_FILE
+    : optionalTrimmedString.safeParse(env.SB_DISCORD_WEBHOOK_URL_FILE).data;
+
+  const ntfyUrl = resolveWebhookUrl(
+    "SB_NTFY_URL",
+    "SB_NTFY_URL_FILE",
+    env.SB_NTFY_URL,
+    parsed?.SB_NTFY_URL,
+    ntfyFile,
+    issues,
+  );
+  const discordWebhookUrl = resolveWebhookUrl(
+    "SB_DISCORD_WEBHOOK_URL",
+    "SB_DISCORD_WEBHOOK_URL_FILE",
+    env.SB_DISCORD_WEBHOOK_URL,
+    parsed?.SB_DISCORD_WEBHOOK_URL,
+    discordFile,
+    issues,
+  );
+
+  if (!parsed || issues.length > 0) {
+    throw new ConfigError(`Invalid configuration:\n${issues.join("\n")}`);
+  }
+
   const config: ServerConfig = {
     host: parsed.SB_HOST ?? "127.0.0.1",
     port: parsed.SB_PORT ?? 8787,
@@ -219,11 +334,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     }),
   };
 
-  if (parsed.SB_NTFY_URL !== undefined) {
-    config.ntfyUrl = parsed.SB_NTFY_URL;
+  if (ntfyUrl !== undefined) {
+    config.ntfyUrl = ntfyUrl;
   }
-  if (parsed.SB_DISCORD_WEBHOOK_URL !== undefined) {
-    config.discordWebhookUrl = parsed.SB_DISCORD_WEBHOOK_URL;
+  if (discordWebhookUrl !== undefined) {
+    config.discordWebhookUrl = discordWebhookUrl;
   }
 
   return config;
