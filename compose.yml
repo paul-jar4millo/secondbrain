@@ -5,11 +5,11 @@ name: secondbrain
 
 services:
   server:
-    image: ghcr.io/paul-jar4millo/secondbrain-mcp:main
+    image: ${SB_IMAGE:-ghcr.io/paul-jar4millo/secondbrain-mcp:main}
     # Fallback for a host that cannot pull: `docker compose up -d --build`.
     build: .
     # Settings and secrets come from the host. `.env` is also what Compose
-    # reads to fill ${SB_BIND_ADDR} and the host secret paths below.
+    # reads to fill ${SB_PUBLISH_HOST} and the host secret paths below.
     env_file: .env
     environment:
       # Fixed wiring inside the container; these override `.env`.
@@ -17,7 +17,7 @@ services:
       SB_PORT: "8787"
       SB_DATA_DIR: /data
       SB_NOTES_DIR: /notes
-      SB_CREDENTIALS_FILE: /run/secrets/credentials
+      SB_MCP_CREDENTIALS_FILE: /run/secrets/credentials
       SB_GIT_CREDENTIALS_FILE: /run/secrets/git-credentials
       # Comma-separated Host header allowlist for /mcp and /status
       # (defaults to localhost,127.0.0.1,[::1] when empty).
@@ -30,7 +30,7 @@ services:
       - sb-notes:/notes # notes Git checkout
     ports:
       # Bind to the host's Tailscale address; 127.0.0.1 until it is set.
-      - "${SB_BIND_ADDR:-127.0.0.1}:8787:8787"
+      - "${SB_PUBLISH_HOST:-${SB_BIND_ADDR:-127.0.0.1}}:8787:8787"
     restart: unless-stopped
     read_only: true
     tmpfs:

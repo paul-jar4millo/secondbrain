@@ -60,7 +60,7 @@ Two volumes hold all state:
    chmod 600 .env
    ```
 
-   - Set `SB_BIND_ADDR` to the host's Tailscale address so the port is never
+   - Set `SB_PUBLISH_HOST` to the host's Tailscale address so the port is never
      reachable from the LAN; without it the port binds to `127.0.0.1`.
    - Set `SB_ALLOWED_HOSTS` to the comma-separated hostnames or IPs clients
      use in the HTTP `Host` header (for example the host's tailnet hostname
@@ -71,7 +71,10 @@ Two volumes hold all state:
    - Use `SB_CREDENTIALS_HOST_FILE` or `SB_GIT_CREDENTIALS_HOST_FILE` if
      either secret file lives elsewhere.
 
-5. **Notes checkout.** Clone the notes repository into the `sb-notes` volume
+5. **Notes checkout.** For a fresh local-only setup, leave `SB_NOTES_REMOTE`
+   empty and skip the clone. The server initializes an empty notes volume
+   on first startup. For an existing notes repository, clone into the
+   `sb-notes` volume
    using the clean HTTPS URL (no token on the command line). The image
    configures a read-only Git credential helper that reads
    `/run/secrets/git-credentials` for both the clone and runtime sync, so the
@@ -84,19 +87,20 @@ Two volumes hold all state:
      clone https://<git-host>/<owner>/<notes-repo>.git /notes
    ```
 
-   To rotate the Git token later, update `git-credentials` on the host.
+   To rotate the Git token later, replace `git-credentials` on the host and
+   recreate the container so it mounts the new file.
 
 6. **Start.**
 
    ```sh
    docker compose up -d
    docker compose ps          # State should become "healthy"
-   curl http://<SB_BIND_ADDR>:8787/healthz
+   curl http://<SB_PUBLISH_HOST>:8787/healthz
    ```
 
    `/status` needs a token with `status:read` and a `Host` header listed in
    `SB_ALLOWED_HOSTS`:
-   `curl -H "Authorization: Bearer <token>" http://<SB_BIND_ADDR>:8787/status`.
+   `curl -H "Authorization: Bearer <token>" http://<SB_PUBLISH_HOST>:8787/status`.
 
 If the host cannot pull the image, `docker compose up -d --build` builds it
 from a checkout of this repository instead.

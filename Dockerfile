@@ -51,6 +51,7 @@ COPY --from=build --chown=root:root /app/package.json ./package.json
 COPY --chown=root:root drizzle ./drizzle
 
 # Empty, node-owned mount points so new named volumes start writable.
+COPY --chmod=755 deploy/server-entrypoint.sh /usr/local/bin/secondbrain-entrypoint
 RUN mkdir -p /data /notes && chown node:node /data /notes
 VOLUME ["/data", "/notes"]
 
@@ -62,4 +63,5 @@ EXPOSE 8787
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD ["node", "-e", "fetch('http://127.0.0.1:'+process.env.SB_PORT+'/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
 
+ENTRYPOINT ["/usr/local/bin/secondbrain-entrypoint"]
 CMD ["node", "dist/server/main.js"]

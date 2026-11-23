@@ -11,7 +11,14 @@ coverage
 # Secrets and local configuration
 .env
 .env.*
-!.env.example
+**/.env
+**/.env.*
+.local
+**/git-credentials
+**/credentials*.json
+**/*.token
+**/*.pem
+**/*.key
 *.pem
 *.key
 *.token
@@ -23,6 +30,9 @@ data
 *.sqlite
 *.sqlite-*
 *.db
+**/*.sqlite
+**/*.sqlite-*
+**/*.db
 
 # Not needed to build
 tests
