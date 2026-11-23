@@ -54,4 +54,7 @@ async function main(): Promise<void> {
   }
 }
 
-void main();
+void main().catch((error: unknown) => {
+  console.error("Failed to initialize server", error);
+  process.exitCode = 1;
+});

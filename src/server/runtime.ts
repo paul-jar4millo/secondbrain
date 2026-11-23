@@ -90,14 +90,7 @@ export async function createServerRuntime(
 
   const cleanup = async (): Promise<void> => {
     const errors: unknown[] = [];
-    registry.close();
-    if (notes) {
-      try {
-        await notes.close();
-      } catch (error) {
-        errors.push(error);
-      }
-    }
+    notes?.stop();
     if (app) {
       try {
         await app.close();
@@ -105,6 +98,14 @@ export async function createServerRuntime(
         errors.push(error);
       }
     }
+    if (notes) {
+      try {
+        await notes.close();
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+    registry.close();
     if (db) {
       try {
         db.$client.close();

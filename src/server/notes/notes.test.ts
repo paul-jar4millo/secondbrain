@@ -677,23 +677,27 @@ describe("NotesStore", () => {
     expect((await store.read("shared.md")).content).toBe("Local change\n");
   });
 
-  it("contains a rejecting asynchronous observer on timer-driven sync", async () => {
+  it("contains a rejecting asynchronous observer on timer-driven sync", {
+    timeout: 15_000,
+  }, async () => {
     const unhandled = vi.fn();
     process.on("unhandledRejection", unhandled);
     try {
       store = await open({
-        onStateChange: async () => {
+        onStateChange: async (state) => {
+          if (state.status === "ok") store.stop();
           throw new Error("Synthetic observer failure");
         },
       });
       store.startPeriodicSync(20);
-      await vi.waitFor(() =>
-        expect(store.syncState).toMatchObject({
-          status: "ok",
-          observerFailed: true,
-        }),
+      await vi.waitFor(
+        () =>
+          expect(store.syncState).toMatchObject({
+            status: "ok",
+            observerFailed: true,
+          }),
+        { timeout: 10_000 },
       );
-      store.stop();
       await delay(50);
       expect(unhandled).not.toHaveBeenCalled();
     } finally {

@@ -3,10 +3,12 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AlertEvent, Alerter } from "./alerts.js";
 import { loadConfig } from "./config.js";
+import { getNotesSyncState } from "./data/sync.js";
 import { createLogger } from "./logger.js";
+import { NotesGit } from "./notes/git.js";
 import {
   createServerRuntime,
   NOTES_COMPONENT,
@@ -103,7 +105,22 @@ describe("createServerRuntime", () => {
       await git(other, "commit", "-m", "Remote edit");
       await git(other, "push", "origin", "main");
 
-      expect((await runtime1.notes?.syncOnce())?.status).toBe("conflict");
+      let phaseBeforeAbort: string | undefined;
+      const runGit = NotesGit.prototype.run;
+      const spy = vi
+        .spyOn(NotesGit.prototype, "run")
+        .mockImplementation(function (this: NotesGit, args, author) {
+          if (args[0] === "rebase" && args[1] === "--abort") {
+            phaseBeforeAbort = getNotesSyncState(runtime1.db)?.phase;
+          }
+          return runGit.call(this, args, author);
+        });
+      try {
+        expect((await runtime1.notes?.syncOnce())?.status).toBe("conflict");
+        expect(phaseBeforeAbort).toBe("paused");
+      } finally {
+        spy.mockRestore();
+      }
 
       const paused = await runtime1.app.inject({
         method: "GET",
@@ -209,6 +226,48 @@ describe("createServerRuntime", () => {
           [NOTES_COMPONENT]: { state: "disabled" },
           alerts: { state: "disabled" },
         },
+      });
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it("reports failed sync state writes and recovers after SQLite accepts writes", {
+    timeout: 15_000,
+  }, async () => {
+    const runtime = await createServerRuntime({
+      config: loadConfig({
+        SB_DATA_DIR: dataDir,
+        SB_NOTES_DIR: local,
+        SB_NOTES_REMOTE: "origin",
+        SB_LOG_LEVEL: "silent",
+      }),
+      startPeriodicSync: false,
+    });
+
+    try {
+      runtime.db.$client.exec(`
+        CREATE TRIGGER fail_sync_state BEFORE INSERT ON notes_sync_state
+        BEGIN SELECT RAISE(ABORT, 'simulated write failure'); END;
+      `);
+
+      await expect(runtime.notes?.syncOnce()).resolves.toMatchObject({
+        status: "error",
+        code: "sync_state_unavailable",
+      });
+      expect((await runtime.app.inject("/status")).json()).toMatchObject({
+        overall: "degraded",
+        components: {
+          [NOTES_COMPONENT]: {
+            state: "degraded",
+            code: "sync_state_unavailable",
+          },
+        },
+      });
+
+      runtime.db.$client.exec("DROP TRIGGER fail_sync_state");
+      await expect(runtime.notes?.syncOnce()).resolves.toMatchObject({
+        status: "ok",
       });
     } finally {
       await runtime.close();

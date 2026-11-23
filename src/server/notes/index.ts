@@ -60,6 +60,7 @@ export type SyncCode =
   | "rebase_failed"
   | "push_failed"
   | "timeout"
+  | "sync_state_unavailable"
   | "sync_failed";
 
 /**
@@ -129,6 +130,7 @@ const summaries: Record<Exclude<SyncCode, CheckoutProblem>, string> = {
   rebase_failed: "Could not rebase the local notes onto the remote",
   push_failed: "Could not push the notes",
   timeout: "A Git command timed out",
+  sync_state_unavailable: "Could not save notes sync state to SQLite",
   sync_failed: "Notes sync failed",
 };
 
@@ -146,6 +148,8 @@ function failure(error: unknown): { code: SyncCode; lastError: string } {
   const code = error instanceof GitTimeoutError ? "timeout" : "sync_failed";
   return { code, lastError: summaries[code] };
 }
+
+class SyncPersistenceError extends Error {}
 
 export class NotesStore {
   readonly #root: string;
@@ -187,7 +191,11 @@ export class NotesStore {
   /** Checks the working copy and reports a problem as the `blocked` state. */
   check(): Promise<SyncState> {
     return this.#withLock(async () => {
-      await this.#ready().catch(() => undefined);
+      try {
+        await this.#ready();
+      } catch (error) {
+        if (!(error instanceof CheckoutError)) throw error;
+      }
       return this.#state;
     });
   }
@@ -319,13 +327,32 @@ export class NotesStore {
     const paused = previous.status === "conflict";
     if (paused !== resume) return previous;
 
+    try {
+      return await this.#runSync(remote, previous, paused);
+    } catch (error) {
+      if (!(error instanceof SyncPersistenceError)) throw error;
+      return this.#setState({
+        ...previous,
+        status: paused ? "conflict" : "error",
+        code: paused ? "conflict" : "sync_state_unavailable",
+        lastError: summaries.sync_state_unavailable,
+      });
+    }
+  }
+
+  async #runSync(
+    remote: GitRemote,
+    previous: SyncState,
+    paused: boolean,
+  ): Promise<SyncState> {
     const attemptAt = Date.now();
     const { lastSuccessAt } = previous;
     let next: SyncState;
+    let conflictState: SyncState | undefined;
     let outcome: SyncOutcome | undefined;
     try {
       await this.#git.ready();
-      if (!paused) {
+      if (previous.status === "idle" || previous.status === "ok") {
         this.#setState({
           status: "syncing",
           lastSuccessAt,
@@ -333,9 +360,8 @@ export class NotesStore {
           lastError: null,
         });
       }
-      outcome = await this.#git.sync(
-        remote,
-        ({ preRebaseOid, upstreamOid }) => {
+      outcome = await this.#git.sync(remote, {
+        fetched: ({ preRebaseOid, upstreamOid }) => {
           if (paused) {
             this.#persist({
               phase: "paused",
@@ -363,9 +389,22 @@ export class NotesStore {
             });
           }
         },
-      );
+        conflict: (conflict) => {
+          if (!this.#db) return;
+          conflictState = this.#outcomeState(conflict);
+          this.#persistOutcome(conflictState, conflict, attemptAt);
+        },
+      });
+      if (conflictState) return this.#setState(conflictState);
       next = this.#outcomeState(outcome);
     } catch (error) {
+      if (error instanceof SyncPersistenceError) throw error;
+      if (conflictState) {
+        return this.#setState({
+          ...conflictState,
+          lastError: `${summaries.conflict} ${failure(error).lastError}`,
+        });
+      }
       next = {
         status: error instanceof CheckoutError ? "blocked" : "error",
         lastSuccessAt,
@@ -480,7 +519,13 @@ export class NotesStore {
 
   #persist(input: SaveNotesSyncStateInput): void {
     if (!this.#db) return;
-    this.#persisted = saveNotesSyncState(this.#db, input);
+    try {
+      this.#persisted = saveNotesSyncState(this.#db, input);
+    } catch (cause) {
+      throw new SyncPersistenceError("Could not save notes sync state", {
+        cause,
+      });
+    }
   }
 
   #persistOutcome(

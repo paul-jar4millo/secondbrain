@@ -246,7 +246,10 @@ export class NotesGit {
 
   async sync(
     remote: GitRemote,
-    onFetched?: (oids: { preRebaseOid: string; upstreamOid: string }) => void,
+    observer: {
+      fetched(oids: { preRebaseOid: string; upstreamOid: string }): void;
+      conflict(outcome: Extract<SyncOutcome, { kind: "conflict" }>): void;
+    },
   ): Promise<SyncOutcome> {
     const branch = `refs/heads/${remote.branch}`;
     await this.run(["check-ref-format", branch]);
@@ -260,7 +263,7 @@ export class NotesGit {
     } catch (cause) {
       return { kind: "error", step: "fetch", cause, preRebaseOid };
     }
-    onFetched?.({ preRebaseOid, upstreamOid });
+    observer.fetched({ preRebaseOid, upstreamOid });
     try {
       // Replaying every local commit, even when upstream already has the same
       // change, keeps one commit per agent write and so its authorship.
@@ -274,19 +277,37 @@ export class NotesGit {
         "FETCH_HEAD",
       ]);
     } catch (cause) {
-      let paths: string[] = [];
+      let paths: string[];
       try {
         paths = (
           await this.run(["diff", "--name-only", "--diff-filter=U", "-z"])
         )
           .split("\0")
           .filter(Boolean);
-      } finally {
+      } catch (error) {
         await this.#abortRebase();
+        throw error;
       }
-      return paths.length
-        ? { kind: "conflict", paths, preRebaseOid, upstreamOid }
-        : { kind: "error", step: "rebase", cause, preRebaseOid, upstreamOid };
+      if (paths.length > 0) {
+        const conflict = {
+          kind: "conflict" as const,
+          paths,
+          preRebaseOid,
+          upstreamOid,
+        };
+        // Keep the rebase in progress if the conflict cannot be recorded.
+        observer.conflict(conflict);
+        await this.#abortRebase();
+        return conflict;
+      }
+      await this.#abortRebase();
+      return {
+        kind: "error",
+        step: "rebase",
+        cause,
+        preRebaseOid,
+        upstreamOid,
+      };
     }
     try {
       await this.run(["push", "--", remote.name, `HEAD:${branch}`]);
