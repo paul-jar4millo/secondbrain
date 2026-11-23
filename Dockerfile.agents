@@ -1,3 +1,16 @@
+# ---- build: compile the agents worker (src/runner/worker.ts) ----
+FROM node:24-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS worker-build
+WORKDIR /app
+COPY package.json ./
+RUN corepack enable && corepack prepare --activate
+COPY pnpm-lock.yaml ./
+# Type declarations are enough to compile; no native module is built here.
+RUN pnpm install --frozen-lockfile --ignore-scripts
+COPY tsconfig.json tsconfig.build.json ./
+COPY src ./src
+RUN pnpm build
+
+# ---- runtime ----
 FROM node:24-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54
 
 ARG AGENT_UID=10001
@@ -38,6 +51,24 @@ RUN groupadd --gid "${AGENT_GID}" agent \
     /home/agent/.config \
     /home/agent/.cache
 
+# Worker identity: `sbworker` owns the control socket the server
+# connects to, through the `sbsock` group the server joins. The agent user is
+# in neither, so agent processes cannot open the socket. The UIDs and GIDs are
+# fixed because the compose files and deploy/agents/start.sh use them.
+# The empty named volume mounted on /run/sb-worker copies this ownership.
+RUN groupadd --gid 10003 sbsock \
+  && useradd --uid 10002 --gid 10003 --no-create-home --home-dir /nonexistent \
+    --shell /usr/sbin/nologin sbworker \
+  && mkdir -p /run/sb-worker /opt/secondbrain/runner /etc/secondbrain \
+  && chown 10002:10003 /run/sb-worker \
+  && chmod 0750 /run/sb-worker \
+  && printf '{"type":"module"}\n' > /opt/secondbrain/package.json
+COPY --from=worker-build /app/dist/runner/worker.js /app/dist/runner/protocol.js /app/dist/runner/launcher.js /opt/secondbrain/runner/
+COPY deploy/agents/providers.json /etc/secondbrain/providers.json
+COPY deploy/agents/start.sh /usr/local/bin/sb-agents-start
+RUN chmod 0755 /usr/local/bin/sb-agents-start \
+  && chmod 0644 /etc/secondbrain/providers.json /opt/secondbrain/runner/*.js
+
 ENV HOME=/home/agent \
     CLAUDE_CONFIG_DIR=/home/agent/.agent-logins/claude \
     XDG_CONFIG_HOME=/home/agent/.config \
@@ -45,7 +76,8 @@ ENV HOME=/home/agent \
     npm_config_cache=/home/agent/.cache/npm
 
 WORKDIR /workspace
+# Commands run in this image (docker run, docker exec -u) default to the
+# agent user. Compose starts the worker as root only so start.sh can split it
+# into the two unprivileged identities above.
 USER agent
-
-# Placeholder entrypoint until the ACP worker supervisor is added in #10.
-CMD ["sleep", "infinity"]
+CMD ["/usr/local/bin/sb-agents-start"]

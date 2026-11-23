@@ -67,6 +67,9 @@ jobs:
           docker compose -f compose.agents.yml config -q
           docker compose -f compose.agents.yml -f deploy/agents/provider-claude.yml config -q
           docker compose -f compose.agents.yml -f deploy/agents/compose.apparmor.yml config -q
+          touch .env
+          docker compose -f compose.yml -f compose.agents.yml -f deploy/agents/compose.server.yml -f deploy/agents/provider-claude.yml config -q
+          rm .env
 
       - name: Load narrow AppArmor profile when AppArmor is active
         id: apparmor
@@ -74,29 +77,17 @@ jobs:
           set -eu
           if [ -r /sys/kernel/security/apparmor/profiles ] && command -v apparmor_parser >/dev/null 2>&1; then
             sudo apparmor_parser -Kr deploy/agents/apparmor-bwrap
-            echo "compose_file=compose.agents.yml:deploy/agents/compose.apparmor.yml" >> "$GITHUB_OUTPUT"
+            echo "overlay=deploy/agents/compose.apparmor.yml" >> "$GITHUB_OUTPUT"
           else
-            echo "compose_file=compose.agents.yml" >> "$GITHUB_OUTPUT"
+            echo "overlay=" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Build and start sandbox stack
+      # Builds both images, starts server + sandbox with synthetic data and a
+      # fake ACP agent, delegates a run over MCP, then runs tests/sandbox/check.sh.
+      - name: Run a sandboxed agent end to end and verify the sandbox
         env:
-          COMPOSE_FILE: ${{ steps.apparmor.outputs.compose_file }}
-        run: |
-          set -eu
-          docker compose build
-          docker compose up -d --wait
-
-      - name: Run sandbox security verification suite
-        env:
-          COMPOSE_FILE: ${{ steps.apparmor.outputs.compose_file }}
-        run: bash tests/sandbox/check.sh
-
-      - name: Tear down sandbox stack
-        if: always()
-        env:
-          COMPOSE_FILE: ${{ steps.apparmor.outputs.compose_file }}
-        run: docker compose down -v --remove-orphans
+          SB_E2E_EXTRA_COMPOSE: ${{ steps.apparmor.outputs.overlay }}
+        run: bash tests/sandbox/e2e.sh
 
   secrets:
     name: Secret scanning

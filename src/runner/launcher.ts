@@ -3,7 +3,6 @@ import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import type { ReadableStream, WritableStream } from "node:stream/web";
 import { promisify } from "node:util";
-import type { RunnerProfile } from "./profiles.js";
 
 export type AgentExit = {
   code: number | null;
@@ -18,9 +17,14 @@ export interface AgentProcess {
   stop(): Promise<AgentExit>;
 }
 
-export type AgentLauncher = (
-  profile: Pick<RunnerProfile, "agentCommand" | "args" | "cwd">,
-) => AgentProcess;
+/** A local command, or a provider that the agents worker resolves itself. */
+export type LaunchTarget =
+  | { agentCommand: string; args: string[]; provider?: undefined }
+  | { provider: string; agentCommand?: undefined; args?: undefined };
+
+export type LaunchRequest = LaunchTarget & { role: string; cwd: string };
+
+export type AgentLauncher = (request: LaunchRequest) => AgentProcess;
 
 const runFile = promisify(execFile);
 const windows = process.platform === "win32";
@@ -63,6 +67,8 @@ export const launchLocalAgent: AgentLauncher = ({
   args,
   cwd,
 }) => {
+  if (agentCommand === undefined)
+    throw new Error("A local launch needs an agent command");
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([name]) =>
       inheritedEnvironment.has(name.toUpperCase()),

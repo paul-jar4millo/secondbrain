@@ -33,8 +33,9 @@ export class AgentRunner {
     private readonly launch: AgentLauncher = launchLocalAgent,
   ) {
     this.store = new RunStore(db);
-    // The server container owns its local ACP processes. Its restart stops
-    // the old container's entire process tree before the server boots again.
+    // A local ACP process tree dies with the server container. A sandboxed
+    // one is stopped by the agents worker as soon as its connection closes,
+    // and the worker only starts a new agent after earlier ones have exited.
     const reconciled = this.store.reconcile({
       code: "server_restarted",
       message: "The server restarted during an agent run",
@@ -68,6 +69,7 @@ export class AgentRunner {
     // Reset alert deduplication so a failure in this run opens a fresh incident.
     this.report(run.id, false);
     const pending = runAcp({
+      role: job.role,
       profile,
       mcpUrl,
       task,

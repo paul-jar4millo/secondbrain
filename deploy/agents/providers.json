@@ -1,0 +1,4 @@
+{
+  "claude": { "command": "claude-agent-acp", "args": [] },
+  "codex": { "command": "codex-acp", "args": [] }
+}

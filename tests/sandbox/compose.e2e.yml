@@ -1,0 +1,9 @@
+# Test-only overlay used by tests/sandbox/e2e.sh: a local server image, and a
+# fake ACP agent as the only provider. Synthetic secrets come from SB_E2E_DIR.
+services:
+  server:
+    image: secondbrain-mcp-server:e2e
+  agents:
+    volumes:
+      - ${SB_E2E_DIR:?run tests/sandbox/e2e.sh}/providers.json:/etc/secondbrain/providers.json:ro
+      - ./tests/sandbox/fake-agent.mjs:/opt/fake-agent/agent.mjs:ro
