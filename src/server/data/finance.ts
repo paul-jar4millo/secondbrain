@@ -62,10 +62,12 @@ const keySchema = z
 const currencySchema = z
   .string()
   .regex(/^[A-Z]{3}$/, "Currency must be a three-letter uppercase code");
+const minorPattern = /^[1-9][0-9]{0,18}$/;
 const minorSchema = z
   .string()
+  .regex(minorPattern, "Amount must be a positive whole number of minor units")
   .refine(
-    (amount) => /^[1-9][0-9]{0,18}$/.test(amount) && BigInt(amount) <= maxMinor,
+    (amount) => !minorPattern.test(amount) || BigInt(amount) <= maxMinor,
     "Amount must be a positive whole number of minor units that fits 64 bits",
   );
 const daySchema = z.iso.date();
@@ -377,14 +379,6 @@ function reversalLeg(
       "A reversal cannot take effect before the movement it reverses",
     );
   }
-  // Correcting a mistaken reversal restores the original from the date the
-  // mistake took effect, so no balance in between keeps the mistake.
-  if (target.kind === "reversal" && effectiveOn !== target.effectiveOn) {
-    throw new DataError(
-      "VALIDATION_ERROR",
-      "Reversing a reversal must take effect on the reversal's date",
-    );
-  }
   assertOpen(
     findAccount(db, target.debitAccountId),
     findAccount(db, target.creditAccountId),
@@ -530,41 +524,47 @@ export function listAccounts(
   const sum = (leg: "debit" | "credit") =>
     `(SELECT coalesce(sum(m.amount_minor), 0) FROM finance_movements m
       WHERE m.${leg}_account_id = a.id AND m.effective_on <= ?)`;
-  let rows: AccountSumsRow[];
-  try {
-    rows = db.$client
-      .prepare(
-        `SELECT a.id, a.name, a.kind, a.currency, a.created_at, a.closed_at,
-          ${sum("debit")} AS debits, ${sum("credit")} AS credits ${page}`,
-      )
-      .safeIntegers(true)
-      .all(through, through, after, limit + 1) as AccountSumsRow[];
-  } catch (error) {
-    if (!isIntegerOverflow(error)) throw error;
-    // SQLite's integer SUM stops at 64 bits; add this page's legs exactly here.
-    rows = db.$client
-      .prepare(`SELECT a.id, a.name, a.kind, a.currency, a.created_at,
-          a.closed_at ${page}`)
-      .safeIntegers(true)
-      .all(after, limit + 1) as AccountSumsRow[];
-    const legs = (leg: "debit" | "credit") =>
-      db.$client
-        .prepare(`SELECT amount_minor FROM finance_movements
-          WHERE ${leg}_account_id = ? AND effective_on <= ?`)
-        .pluck()
-        .safeIntegers(true);
-    const debitLegs = legs("debit");
-    const creditLegs = legs("credit");
-    for (const row of rows) {
-      row.debits = 0n;
-      row.credits = 0n;
-      for (const amount of debitLegs.iterate(row.id, through))
-        row.debits += amount as bigint;
-      for (const amount of creditLegs.iterate(row.id, through))
-        row.credits += amount as bigint;
+  const { pageRows, hasMore } = db.$client.transaction(() => {
+    let rows: AccountSumsRow[];
+    let pageRows: AccountSumsRow[];
+    try {
+      rows = db.$client
+        .prepare(
+          `SELECT a.id, a.name, a.kind, a.currency, a.created_at, a.closed_at,
+            ${sum("debit")} AS debits, ${sum("credit")} AS credits ${page}`,
+        )
+        .safeIntegers(true)
+        .all(through, through, after, limit + 1) as AccountSumsRow[];
+      pageRows = rows.slice(0, limit);
+    } catch (error) {
+      if (!isIntegerOverflow(error)) throw error;
+      // SQLite's integer SUM stops at 64 bits; add this page's legs exactly here.
+      rows = db.$client
+        .prepare(`SELECT a.id, a.name, a.kind, a.currency, a.created_at,
+            a.closed_at ${page}`)
+        .safeIntegers(true)
+        .all(after, limit + 1) as AccountSumsRow[];
+      pageRows = rows.slice(0, limit);
+      const legs = (leg: "debit" | "credit") =>
+        db.$client
+          .prepare(`SELECT amount_minor FROM finance_movements
+            WHERE ${leg}_account_id = ? AND effective_on <= ?`)
+          .pluck()
+          .safeIntegers(true);
+      const debitLegs = legs("debit");
+      const creditLegs = legs("credit");
+      for (const row of pageRows) {
+        row.debits = 0n;
+        row.credits = 0n;
+        for (const amount of debitLegs.iterate(row.id, through))
+          row.debits += amount as bigint;
+        for (const amount of creditLegs.iterate(row.id, through))
+          row.credits += amount as bigint;
+      }
     }
-  }
-  const items = rows.slice(0, limit).map((row) => ({
+    return { pageRows, hasMore: rows.length > limit };
+  })();
+  const items = pageRows.map((row) => ({
     ...toAccount({
       ...row,
       id: Number(row.id),
@@ -580,8 +580,7 @@ export function listAccounts(
   const last = items.at(-1);
   return {
     items,
-    nextCursor:
-      last && rows.length > limit ? encodeCursor([scope, last.id]) : null,
+    nextCursor: last && hasMore ? encodeCursor([scope, last.id]) : null,
   };
 }
 

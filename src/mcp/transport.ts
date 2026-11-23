@@ -52,9 +52,7 @@ function mapError(error: unknown, logger: FastifyBaseLogger, tool: string) {
   if (error instanceof DataError) {
     return toolError(
       error.code,
-      error.code === "VALIDATION_ERROR"
-        ? "Invalid tool arguments or filters"
-        : error.message,
+      error.expose ? error.message : "Invalid tool arguments or filters",
     );
   }
   if (error instanceof InvalidNotePathError) {

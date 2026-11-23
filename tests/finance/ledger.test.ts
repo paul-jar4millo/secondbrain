@@ -245,7 +245,7 @@ describe("movement kinds", () => {
     expect(rowCount("finance_movements")).toBe(0);
   });
 
-  test("reverses a movement and corrects a mistaken reversal from its date", () => {
+  test("reverses a movement, corrects a mistaken reversal, and reverses a correction on a later date", () => {
     const original = move("expense", food, checking, "4000", "2026-03-01");
     expectError(() => reverse(original.id, "2026-02-28"), "VALIDATION_ERROR");
     const reversal = reverse(original.id, "2026-03-10");
@@ -261,7 +261,7 @@ describe("movement kinds", () => {
     expect(balances("2026-03-09")).toMatchObject({ Checking: "-4000" });
     expect(balances("2026-03-10")).toMatchObject({ Checking: "0", Food: "0" });
 
-    expectError(() => reverse(reversal.id, "2026-03-11"), "VALIDATION_ERROR");
+    expectError(() => reverse(reversal.id, "2026-03-09"), "VALIDATION_ERROR");
     const correction = reverse(reversal.id, "2026-03-10");
     expect(correction).toMatchObject({
       debitAccountId: food,
@@ -272,7 +272,19 @@ describe("movement kinds", () => {
       Checking: "-4000",
       Food: "4000",
     });
-    reverse(correction.id, "2026-03-10");
+    expectError(() => reverse(correction.id, "2026-03-09"), "VALIDATION_ERROR");
+    const laterReversal = reverse(correction.id, "2026-03-20");
+    expect(laterReversal).toMatchObject({
+      debitAccountId: checking,
+      creditAccountId: food,
+      reversesId: correction.id,
+      effectiveOn: "2026-03-20",
+    });
+    expect(balances("2026-03-19")).toMatchObject({
+      Checking: "-4000",
+      Food: "4000",
+    });
+    expect(balances("2026-03-20")).toMatchObject({ Checking: "0", Food: "0" });
     expect(balances()).toMatchObject({ Checking: "0", Food: "0" });
     expectError(() => reverse(999, "2026-03-10"), "NOT_FOUND");
     expectError(
@@ -330,6 +342,35 @@ test("balances are exact through asOf inclusive, beyond 64-bit sums", () => {
     Equity: "9999999999999999999",
     Vault: "9999999999999999999",
   });
+
+  // Overflow fallback runs inside one read transaction and only sums the page.
+  const summedIds: bigint[] = [];
+  const inTransactions: boolean[] = [];
+  const originalPrepare = db.$client.prepare.bind(db.$client);
+  const spy = vi.spyOn(db.$client, "prepare").mockImplementation((source) => {
+    const stmt = originalPrepare(source);
+    if (source.includes("SELECT amount_minor FROM finance_movements")) {
+      const originalIterate = stmt.iterate.bind(stmt);
+      vi.spyOn(stmt, "iterate").mockImplementation((...args) => {
+        inTransactions.push(db.$client.inTransaction);
+        summedIds.push(args[0] as bigint);
+        return originalIterate(...args);
+      });
+    }
+    return stmt;
+  });
+  const firstPage = listAccounts(db, { limit: 1 });
+  spy.mockRestore();
+  expect(firstPage.items).toEqual([
+    expect.objectContaining({
+      id: equity.id,
+      name: "Equity",
+      balanceMinor: "9999999999999999999",
+    }),
+  ]);
+  expect(firstPage.nextCursor).toEqual(expect.any(String));
+  expect(inTransactions).toEqual([true, true]);
+  expect(summedIds).toEqual([BigInt(equity.id), BigInt(equity.id)]);
 });
 
 test("pages accounts by ID and movements by effective date and ID with bound cursors", () => {

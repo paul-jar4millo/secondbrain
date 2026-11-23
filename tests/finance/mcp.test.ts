@@ -89,20 +89,36 @@ async function call(
   return result.structuredContent as Record<string, unknown>;
 }
 
-async function callError(
+async function callErrorDetail(
   client: Client,
   name: string,
   args: Record<string, unknown>,
 ) {
   const result = await client.callTool({ name, arguments: args });
   expect(result.isError).toBe(true);
-  return (result.structuredContent as { code: string }).code;
+  return result.structuredContent as { code: string; message: string };
+}
+
+async function callError(
+  client: Client,
+  name: string,
+  args: Record<string, unknown>,
+) {
+  return (await callErrorDetail(client, name, args)).code;
 }
 
 it("round-trips every finance tool for the owner", async () => {
   const owner = await connect(ownerToken);
-  const names = (await owner.listTools()).tools.map(({ name }) => name);
+  const { tools } = await owner.listTools();
+  const names = tools.map(({ name }) => name);
   expect(names).toEqual(expect.arrayContaining(financeTools));
+  const recordTool = tools.find(
+    ({ name }) => name === "finance_record_movement",
+  );
+  expect(recordTool?.inputSchema.properties?.amountMinor).toMatchObject({
+    type: "string",
+    pattern: "^[1-9][0-9]{0,18}$",
+  });
 
   const cash = await call(owner, "finance_create_account", {
     key: "cash",
@@ -138,11 +154,45 @@ it("round-trips every finance tool for the owner", async () => {
     movement,
   );
   expect(
-    await callError(owner, "finance_record_movement", {
+    await callErrorDetail(owner, "finance_record_movement", {
       ...opening,
       amountMinor: "12345.6",
     }),
-  ).toBe("VALIDATION_ERROR");
+  ).toEqual({
+    code: "VALIDATION_ERROR",
+    message: "Invalid tool arguments or filters",
+  });
+  expect(
+    await callErrorDetail(owner, "finance_record_movement", {
+      ...opening,
+      key: "bad-direction",
+      kind: "payment",
+    }),
+  ).toEqual({
+    code: "VALIDATION_ERROR",
+    message: "A payment cannot debit asset and credit equity",
+  });
+  expect(
+    await callErrorDetail(owner, "finance_record_movement", {
+      ...opening,
+      key: "same-account",
+      creditAccountId: cash.id,
+    }),
+  ).toEqual({
+    code: "VALIDATION_ERROR",
+    message: "A movement needs two different accounts",
+  });
+  expect(
+    await callErrorDetail(owner, "finance_record_movement", {
+      key: "too-early",
+      kind: "reversal",
+      reversesId: movement.id,
+      effectiveOn: "2025-12-31",
+    }),
+  ).toEqual({
+    code: "VALIDATION_ERROR",
+    message: "A reversal cannot take effect before the movement it reverses",
+  });
   expect(
     await callError(owner, "finance_record_movement", {
       ...opening,

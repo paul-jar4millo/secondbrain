@@ -2,11 +2,17 @@ import { z } from "zod";
 
 export class DataError extends Error {
   readonly code: "NOT_FOUND" | "CONFLICT" | "VALIDATION_ERROR";
+  readonly expose: boolean;
 
-  constructor(code: DataError["code"], message: string) {
+  constructor(
+    code: DataError["code"],
+    message: string,
+    options?: { expose?: boolean },
+  ) {
     super(message);
     this.name = "DataError";
     this.code = code;
+    this.expose = options?.expose ?? true;
   }
 }
 
@@ -33,7 +39,9 @@ export function hasDefinedFields(patch: Record<string, unknown>) {
 export function parseInput<T>(schema: z.ZodType<T>, input: unknown): T {
   const parsed = schema.safeParse(input);
   if (!parsed.success) {
-    throw new DataError("VALIDATION_ERROR", z.prettifyError(parsed.error));
+    throw new DataError("VALIDATION_ERROR", z.prettifyError(parsed.error), {
+      expose: false,
+    });
   }
   return parsed.data;
 }
