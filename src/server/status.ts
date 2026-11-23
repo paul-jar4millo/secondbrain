@@ -59,6 +59,14 @@ export interface DeliveryFailure {
 }
 
 export const ALERTS_COMPONENT = "alerts";
+export const NOTES_SYNC_COMPONENT = "notes-sync";
+
+export interface FailureInput {
+  /** Short machine code, sent in alerts. */
+  code: string;
+  /** Fixed text without secrets or note contents; `/status` only. */
+  message: string;
+}
 
 const identifier = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
@@ -101,6 +109,7 @@ function isSatisfied(track: ChannelTrack, severity: AlertSeverity): boolean {
 export class StatusRegistry {
   private readonly components = new Map<string, ComponentStatus>();
   private readonly incidents = new Map<string, Incident>();
+  private readonly failing = new Map<string, Map<string, FailureInput>>();
   private readonly deliveries = new Map<
     string,
     { seq: number; failure?: DeliveryFailure }
@@ -169,6 +178,47 @@ export class StatusRegistry {
       timestamp: nowIso,
     };
     return this.schedule(name, incident);
+  }
+
+  /**
+   * Keeps `component` degraded while any source (a tool, a table) fails.
+   * The usual dedupe and cooldown apply to the alerts this sends.
+   */
+  reportFailure(
+    component: string,
+    source: string,
+    failure: FailureInput,
+  ): Promise<void> {
+    let sources = this.failing.get(component);
+    if (!sources) {
+      sources = new Map();
+      this.failing.set(component, sources);
+    }
+    sources.delete(source);
+    sources.set(source, { ...failure });
+    return this.reportFailing(component, sources);
+  }
+
+  /** Clears a source's failure; the component recovers once none is left. */
+  reportSuccess(component: string, source: string): Promise<void> {
+    const sources = this.failing.get(component);
+    if (!sources?.delete(source)) return Promise.resolve();
+    if (sources.size > 0) return this.reportFailing(component, sources);
+    this.failing.delete(component);
+    return this.report(component, { state: "ok", message: "Recovered" });
+  }
+
+  private reportFailing(
+    component: string,
+    sources: Map<string, FailureInput>,
+  ): Promise<void> {
+    const latest = [...sources.values()].at(-1) as FailureInput;
+    return this.report(component, {
+      state: "degraded",
+      code: latest.code,
+      message: latest.message,
+      details: { failing: [...sources.keys()] },
+    });
   }
 
   getComponent(name: string): ComponentStatus | undefined {

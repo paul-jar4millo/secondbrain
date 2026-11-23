@@ -41,6 +41,7 @@ test.each([
   ["0000", 1],
   ["0001", 2],
   ["0002", 3],
+  ["0003", 4],
 ])(
   "upgrades a populated %s database and supports finance and run records",
   (fromTag, migrationCount) => {
@@ -63,7 +64,7 @@ test.each([
           .prepare("SELECT count(*) FROM __drizzle_migrations")
           .pluck()
           .get(),
-      ).toBe(4);
+      ).toBe(5);
       expect(db.$client.pragma("foreign_key_list(agent_runs)")).toContainEqual(
         expect.objectContaining({ table: "tasks", from: "task_id", to: "id" }),
       );

@@ -100,8 +100,20 @@ to `notes_write` when creating a note. A byte-identical write returns
 `commitOid: null`. If a Git sync conflict pauses writes, reconcile the commits
 and call `notes_sync_resume` with the owner credential. The tool returns the
 same status snapshot as `status_get`. Writes stay paused until the retry
-succeeds. Checkout problems such as uncommitted changes, another branch or an
+succeeds. The pause is saved in SQLite, so it survives a server restart, and
+with a remote configured the first write after a start waits for one sync
+attempt. With the owner credential, `/status` and `status_get` list the
+conflicting paths under `notes-sync`; other credentials and alerts never see
+them. Checkout problems such as uncommitted changes, another branch or an
 unfinished rebase appear under `notes-sync` in `/status` and `status_get`.
+
+Unexpected tool failures mark the `mcp` component degraded with
+`tool_failed`, and database errors in a tool mark `sqlite` degraded with
+the SQLite code, such as `sqlite_busy`. Each recovers once the failing tools
+succeed again; details list the failing tool names only, and the server log
+has the error type. Alerts follow the usual one-per-incident and cooldown rules.
+Alert delivery state lives in memory: after a restart, conditions that still
+hold, such as a persisted sync pause, alert again, and delivery history is gone.
 
 The finance tools need `finance:read` or `finance:write`. Amounts are
 decimal strings of integer minor units, for example `"1250"` for 12.50 EUR.

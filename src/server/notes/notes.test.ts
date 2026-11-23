@@ -25,7 +25,12 @@ import {
   vi,
 } from "vitest";
 import { NotesGit, pendingWriteFile } from "./git.js";
-import type { NotesStoreConfig, SyncState } from "./index.js";
+import type {
+  NotesStoreConfig,
+  SyncLatch,
+  SyncPause,
+  SyncState,
+} from "./index.js";
 import {
   CheckoutError,
   InvalidNotePathError,
@@ -612,6 +617,125 @@ describe("NotesStore", () => {
     expect((await store.read("shared.md")).content).toBe(
       "Remote change on the same line\n",
     );
+  });
+
+  it("persists a conflict pause, restores it on reopen and clears it on a successful resume", async () => {
+    let saved: SyncPause | null = null;
+    const saves: (SyncPause | null)[] = [];
+    const latch: SyncLatch = {
+      load: () => saved,
+      save: (pause) => {
+        saves.push(pause);
+        saved = pause;
+      },
+    };
+    await store.stop();
+    store = await open({ latch });
+    await store.write("shared.md", "Local change\n", { author });
+    const localHead = await git(local, "rev-parse", "HEAD");
+    await pushFromOther(other, "shared.md", "Remote change\n");
+    const upstream = await git(other, "rev-parse", "HEAD");
+
+    const conflict = await store.syncOnce();
+    expect(conflict).toMatchObject({
+      status: "conflict",
+      since: expect.any(String),
+    });
+    expect(saved).toEqual({
+      code: "conflict",
+      since: conflict.since,
+      lastSuccessAt: null,
+      preRebaseOid: localHead,
+      upstreamOid: upstream,
+      paths: ["shared.md"],
+    });
+    await store.stop();
+
+    // A restart: the reopened store is paused before any sync runs.
+    const sync = vi.spyOn(NotesGit.prototype, "sync");
+    store = await open({ latch, syncBeforeFirstWrite: true });
+    expect(store.syncState).toMatchObject({
+      status: "conflict",
+      code: "conflict",
+      since: conflict.since,
+    });
+    expect(store.conflictingPaths).toEqual(["shared.md"]);
+    await expect(
+      store.write("new.md", "Blocked", { author }),
+    ).rejects.toBeInstanceOf(SyncPausedError);
+    expect((await store.syncOnce()).status).toBe("conflict");
+    expect(sync).not.toHaveBeenCalled();
+    expect(await git(local, "rev-parse", "HEAD")).toBe(localHead);
+
+    // A failed resume keeps the original pause.
+    sync.mockResolvedValueOnce({ kind: "error", step: "fetch", cause: null });
+    expect(await store.resume()).toMatchObject({
+      status: "conflict",
+      since: conflict.since,
+    });
+    expect(saved).not.toBeNull();
+
+    sync.mockRestore();
+    await git(local, "reset", "--hard", "origin/main");
+    expect((await store.resume()).status).toBe("ok");
+    expect(saved).toBeNull();
+    expect(saves.at(-1)).toBeNull();
+    await store.stop();
+    store = await open({ latch });
+    expect(store.syncState.status).toBe("idle");
+  });
+
+  it("keeps the pause in memory when the latch cannot save it", async () => {
+    await store.stop();
+    store = await open({
+      latch: {
+        load: () => null,
+        save: () => {
+          throw new Error("Synthetic SQLite failure");
+        },
+      },
+    });
+    await store.write("shared.md", "Local change\n", { author });
+    await pushFromOther(other, "shared.md", "Remote change\n");
+    expect((await store.syncOnce()).status).toBe("conflict");
+    await expect(
+      store.write("new.md", "Blocked", { author }),
+    ).rejects.toBeInstanceOf(SyncPausedError);
+  });
+
+  it("holds the first write after boot until a sync attempt finishes", async () => {
+    await store.write("shared.md", "Local change\n", { author });
+    await store.stop();
+    const release = Promise.withResolvers<void>();
+    const sync = vi
+      .spyOn(NotesGit.prototype, "sync")
+      .mockImplementation(async () => {
+        await release.promise;
+        return { kind: "conflict", paths: ["shared.md"] };
+      });
+    store = await open({ syncBeforeFirstWrite: true });
+    const head = await git(local, "rev-parse", "HEAD");
+    let settled = false;
+    const write = store
+      .write("new.md", "Racing the boot sync", { author })
+      .finally(() => {
+        settled = true;
+      });
+    await vi.waitFor(() => expect(sync).toHaveBeenCalledTimes(1), {
+      timeout: 10_000,
+    });
+    await delay(20);
+    expect(settled).toBe(false);
+    release.resolve();
+    await expect(write).rejects.toBeInstanceOf(SyncPausedError);
+    expect(await git(local, "rev-parse", "HEAD")).toBe(head);
+
+    // Without the option, a write does not wait for sync.
+    await store.stop();
+    sync.mockClear();
+    store = await open();
+    await store.write("other.md", "No gate", { author });
+    expect(sync).not.toHaveBeenCalled();
   });
 
   it("aborts the rebase even when conflict inspection fails", async () => {

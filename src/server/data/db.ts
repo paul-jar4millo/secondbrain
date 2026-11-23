@@ -37,3 +37,15 @@ export function openDatabase(
 }
 
 export type Database = ReturnType<typeof openDatabase>;
+
+/**
+ * Returns a status code such as `sqlite_busy` for a SQLite failure, or
+ * undefined for other errors. SQLite codes are fixed names without data.
+ */
+export function sqliteFailureCode(error: unknown): string | undefined {
+  if (!(error instanceof Error) || !("code" in error)) return undefined;
+  const { code } = error;
+  if (typeof code !== "string" || !/^SQLITE_[A-Z_]{1,50}$/.test(code))
+    return undefined;
+  return code.toLowerCase();
+}

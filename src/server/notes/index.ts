@@ -72,8 +72,29 @@ export interface SyncState {
   readonly lastSuccessAt: string | null;
   readonly code: SyncCode | null;
   readonly lastError: string | null;
+  /** When a conflict pause began; it survives restarts with a latch. */
+  readonly since?: string;
   /** Set when the state change callback threw or rejected for this state. */
   readonly observerFailed?: true;
+}
+
+/** A conflict pause as the latch persists it. */
+export interface SyncPause {
+  code: "conflict";
+  since: string;
+  lastSuccessAt: string | null;
+  preRebaseOid: string | null;
+  upstreamOid: string | null;
+  paths: string[];
+}
+
+/**
+ * Durable storage for a conflict pause, so it survives restarts. `save`
+ * failures are the latch's to report; the store keeps the pause in memory.
+ */
+export interface SyncLatch {
+  load(): SyncPause | null;
+  save(pause: SyncPause | null): void;
 }
 
 export interface NotesStoreConfig {
@@ -87,6 +108,13 @@ export interface NotesStoreConfig {
    * the store; a throw or rejection only sets `observerFailed`.
    */
   onStateChange?: (state: SyncState) => unknown;
+  /** Loaded before the store accepts work; a persisted pause blocks writes. */
+  latch?: SyncLatch;
+  /**
+   * With a remote, the first write waits for a finished sync attempt, so a
+   * restart cannot commit onto a branch that has diverged from upstream.
+   */
+  syncBeforeFirstWrite?: boolean;
 }
 
 export class RevisionConflictError extends Error {
@@ -143,6 +171,9 @@ export class NotesStore {
   #conflictingPaths: readonly string[] = [];
   #syncing: Promise<SyncState> | undefined;
   #timer: NodeJS.Timeout | undefined;
+  readonly #latch: SyncLatch | undefined;
+  #pause: SyncPause | null = null;
+  #firstSyncPending: boolean;
 
   /** Creates a store and checks its working copy before returning it. */
   static async open(config: NotesStoreConfig): Promise<NotesStore> {
@@ -161,7 +192,19 @@ export class NotesStore {
       config.gitTimeoutMs ?? defaultGitTimeoutMs,
     );
     this.#onStateChange = config.onStateChange;
+    this.#latch = config.latch;
+    this.#firstSyncPending = Boolean(
+      config.syncBeforeFirstWrite && this.#remote,
+    );
     this.#state = this.#restingState(null);
+    // Without a remote there is nothing to diverge from or resume, so a
+    // persisted pause only applies while sync is configured.
+    const pause = this.#remote ? (this.#latch?.load() ?? null) : null;
+    if (pause) {
+      this.#pause = pause;
+      this.#conflictingPaths = [...pause.paths];
+      this.#state = this.#pausedState(pause, summaries.conflict);
+    }
   }
 
   /** Checks the working copy and reports a problem as the `blocked` state. */
@@ -190,23 +233,34 @@ export class NotesStore {
     });
   }
 
-  write(input: string, content: string, options: WriteOptions): Promise<Note> {
+  async write(
+    input: string,
+    content: string,
+    options: WriteOptions,
+  ): Promise<Note> {
+    await this.#firstSync();
     return this.#withLock(async () => {
       const { note } = await this.#write(input, content, options);
       return note;
     });
   }
 
-  writeWithCommit(
+  async writeWithCommit(
     input: string,
     content: string,
     options: WriteOptions,
   ): Promise<Note & { commitOid: string | null }> {
+    await this.#firstSync();
     return this.#withLock(async () => {
       const { note, changed } = await this.#write(input, content, options);
       const commitOid = changed ? await this.#git.head() : null;
       return { ...note, commitOid };
     });
+  }
+
+  /** Waits for one finished sync attempt before the first change after boot. */
+  async #firstSync(): Promise<void> {
+    if (this.#firstSyncPending) await this.syncOnce();
   }
 
   async #write(
@@ -225,7 +279,8 @@ export class NotesStore {
     return { note: noteFrom(path, bytes), changed };
   }
 
-  delete(input: string, options: DeleteOptions): Promise<void> {
+  async delete(input: string, options: DeleteOptions): Promise<void> {
+    await this.#firstSync();
     return this.#withLock(async () => {
       const path = normalizeNotePath(input);
       await this.#mutate(path, null, options, `Delete note ${path}`);
@@ -277,6 +332,7 @@ export class NotesStore {
       this.#syncIfAllowed(remote, false),
     ).finally(() => {
       this.#syncing = undefined;
+      this.#firstSyncPending = false;
     });
     return this.#syncing;
   }
@@ -336,15 +392,55 @@ export class NotesStore {
       };
     }
     if (paused && (next.status === "blocked" || next.status === "error")) {
-      return this.#setState({
-        status: "conflict",
-        lastSuccessAt,
-        code: "conflict",
-        lastError: `Notes sync is paused after a conflict. Retry failed: ${next.lastError}`,
-      });
+      return this.#setState(
+        this.#pausedState(
+          this.#pause ?? this.#newPause([], {}),
+          `Notes sync is paused after a conflict. Retry failed: ${next.lastError}`,
+        ),
+      );
     }
-    if (next.status === "ok") this.#conflictingPaths = [];
+    if (next.status === "ok") {
+      this.#conflictingPaths = [];
+      if (paused) {
+        this.#pause = null;
+        this.#persist(null);
+      }
+    }
     return this.#setState(next);
+  }
+
+  #newPause(
+    paths: string[],
+    oids: { preRebaseOid?: string; upstreamOid?: string },
+  ): SyncPause {
+    return {
+      code: "conflict",
+      // A failed resume keeps the pause that it retried.
+      since: this.#pause?.since ?? new Date().toISOString(),
+      lastSuccessAt: this.#state.lastSuccessAt,
+      preRebaseOid: oids.preRebaseOid ?? null,
+      upstreamOid: oids.upstreamOid ?? null,
+      paths: [...paths],
+    };
+  }
+
+  #pausedState(pause: SyncPause, lastError: string): SyncState {
+    return {
+      status: "conflict",
+      lastSuccessAt: pause.lastSuccessAt,
+      code: "conflict",
+      lastError,
+      since: pause.since,
+    };
+  }
+
+  /** Saves the pause before the lock is released; a failure keeps it in memory. */
+  #persist(pause: SyncPause | null): void {
+    try {
+      this.#latch?.save(pause);
+    } catch {
+      // The latch reports its own storage failures; writes stay blocked here.
+    }
   }
 
   #outcomeState(outcome: SyncOutcome): SyncState {
@@ -359,12 +455,10 @@ export class NotesStore {
     }
     if (outcome.kind === "conflict") {
       this.#conflictingPaths = outcome.paths;
-      return {
-        status: "conflict",
-        lastSuccessAt,
-        code: "conflict",
-        lastError: summaries.conflict,
-      };
+      const pause = this.#newPause(outcome.paths, outcome);
+      this.#pause = pause;
+      this.#persist(pause);
+      return this.#pausedState(pause, summaries.conflict);
     }
     const code =
       outcome.cause instanceof GitTimeoutError

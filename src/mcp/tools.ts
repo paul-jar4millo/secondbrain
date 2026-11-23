@@ -42,7 +42,10 @@ export interface ToolDependencies {
   db: Database;
   notes: NotesStore;
   runner: AgentRunner;
-  getStatus: () => StatusSnapshot & { version: string; uptime: number };
+  /** Owner credentials also get the conflicting note paths. */
+  getStatus: (
+    credential: Credential,
+  ) => StatusSnapshot & { version: string; uptime: number };
 }
 
 export function tool<Input>(
@@ -209,15 +212,15 @@ export function createTools({
         "status:read",
         "Get the service status",
         noArguments,
-        () => ({ ...getStatus() }),
+        (_input, credential) => ({ ...getStatus(credential) }),
       ),
       notes_sync_resume: tool(
         "notes:sync",
         "Retry notes sync after a conflict and return service status",
         noArguments,
-        async () => {
+        async (_input, credential) => {
           await notes.resume();
-          return { ...getStatus() };
+          return { ...getStatus(credential) };
         },
       ),
       delegate: tool(

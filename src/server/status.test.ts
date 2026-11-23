@@ -444,6 +444,50 @@ describe("StatusRegistry", () => {
     }
   });
 
+  it("keeps a component degraded while any source fails and recovers once all succeed", async () => {
+    const channel = createChannel();
+    const registry = new StatusRegistry({
+      alerters: [channel.alerter],
+      cooldownMs: 0,
+    });
+    await registry.report("mcp", { state: "ok" });
+    await registry.reportSuccess("mcp", "notes_list");
+    expect(registry.getComponent("mcp")?.state).toBe("ok");
+
+    await registry.reportFailure("mcp", "notes_list", {
+      code: "tool_failed",
+      message: "Fixed text",
+    });
+    await registry.reportFailure("mcp", "tasks_list", {
+      code: "tool_failed",
+      message: "Fixed text",
+    });
+    await registry.reportFailure("mcp", "notes_list", {
+      code: "tool_failed",
+      message: "Fixed text",
+    });
+    expect(registry.getComponent("mcp")).toMatchObject({
+      state: "degraded",
+      code: "tool_failed",
+      message: "Fixed text",
+      details: { failing: ["tasks_list", "notes_list"] },
+    });
+    expect(severities(channel.events)).toEqual(["mcp:degraded"]);
+
+    await registry.reportSuccess("mcp", "notes_list");
+    expect(registry.getComponent("mcp")).toMatchObject({
+      state: "degraded",
+      details: { failing: ["tasks_list"] },
+    });
+    await registry.reportSuccess("mcp", "tasks_list");
+    expect(registry.getComponent("mcp")?.state).toBe("ok");
+    expect(severities(channel.events)).toEqual([
+      "mcp:degraded",
+      "mcp:resolved",
+    ]);
+    expect(channel.events[0]).toMatchObject({ code: "tool_failed" });
+  });
+
   it("rejects component names and codes that are not short slugs", () => {
     const registry = new StatusRegistry();
     expect(() => registry.report("Notes Sync", { state: "ok" })).toThrow(

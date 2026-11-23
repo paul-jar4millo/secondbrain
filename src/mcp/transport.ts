@@ -8,6 +8,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import type { FastifyBaseLogger, FastifyReply, FastifyRequest } from "fastify";
 import type { Credential } from "../server/auth/credentials.js";
+import { sqliteFailureCode } from "../server/data/db.js";
 import { DataError } from "../server/data/shared.js";
 import {
   CheckoutError,
@@ -48,41 +49,74 @@ function toolError(code: ToolErrorCode, message: string) {
   return toolResult({ code, message }, true);
 }
 
-function mapError(error: unknown, logger: FastifyBaseLogger, tool: string) {
+/** Where tool outcomes go, so failures reach `/status` and alerts. */
+export interface ToolHealth {
+  failed(component: "mcp" | "sqlite", tool: string, code: string): void;
+  succeeded(tool: string): void;
+}
+
+interface MappedError {
+  result: CallToolResult;
+  /** Set for failures the owner should see, not for caller mistakes. */
+  failure?: { component: "mcp" | "sqlite"; code: string };
+}
+
+function mapError(
+  error: unknown,
+  logger: FastifyBaseLogger,
+  tool: string,
+): MappedError {
   if (error instanceof DataError) {
-    return toolError(
-      error.code,
-      error.expose ? error.message : "Invalid tool arguments or filters",
-    );
+    return {
+      result: toolError(
+        error.code,
+        error.expose ? error.message : "Invalid tool arguments or filters",
+      ),
+    };
   }
   if (error instanceof InvalidNotePathError) {
-    return toolError(
-      "VALIDATION_ERROR",
-      "Path must refer to a Markdown note in the checkout",
-    );
+    return {
+      result: toolError(
+        "VALIDATION_ERROR",
+        "Path must refer to a Markdown note in the checkout",
+      ),
+    };
   }
   if (error instanceof RevisionConflictError) {
-    return toolError(
-      "CONFLICT",
-      "Note revision differs. Read the note again before retrying.",
-    );
+    return {
+      result: toolError(
+        "CONFLICT",
+        "Note revision differs. Read the note again before retrying.",
+      ),
+    };
   }
   if (error instanceof SyncPausedError) {
-    return toolError("SYNC_PAUSED", error.message);
+    return { result: toolError("SYNC_PAUSED", error.message) };
   }
   if (error instanceof CheckoutError) {
-    // Checkout messages are fixed and carry no paths or Git output.
-    return toolError("UNAVAILABLE", error.message);
+    // Checkout messages are fixed and carry no paths or Git output. The
+    // notes-sync component already reports the checkout problem.
+    return { result: toolError("UNAVAILABLE", error.message) };
   }
   if (isMissing(error)) {
-    return toolError("NOT_FOUND", "Note was not found");
+    return { result: toolError("NOT_FOUND", "Note was not found") };
   }
-  if (
-    error instanceof Error &&
-    "code" in error &&
-    (error.code === "SQLITE_BUSY" || error.code === "SQLITE_LOCKED")
-  ) {
-    return toolError("BUSY", "Database is busy. Try again later.");
+  const sqlite = sqliteFailureCode(error);
+  if (sqlite) {
+    logger.error(
+      { tool, errorType: "SqliteError", code: sqlite },
+      "Tool execution failed",
+    );
+    const busy = sqlite === "sqlite_busy" || sqlite === "sqlite_locked";
+    return {
+      result: busy
+        ? toolError("BUSY", "Database is busy. Try again later.")
+        : toolError(
+            "UNAVAILABLE",
+            "A database operation failed. Check service status.",
+          ),
+      failure: { component: "sqlite", code: sqlite },
+    };
   }
   // Error objects can contain Git output, paths, tool inputs or credentials.
   const errorType =
@@ -94,10 +128,13 @@ function mapError(error: unknown, logger: FastifyBaseLogger, tool: string) {
           ? "TypeError"
           : "UnexpectedError";
   logger.error({ tool, errorType }, "Tool execution failed");
-  return toolError(
-    "UNAVAILABLE",
-    "The operation failed. Check service status or try again.",
-  );
+  return {
+    result: toolError(
+      "UNAVAILABLE",
+      "The operation failed. Check service status or try again.",
+    ),
+    failure: { component: "mcp", code: "tool_failed" },
+  };
 }
 
 export function jsonRpcError(code: ErrorCode, message: string) {
@@ -110,6 +147,7 @@ export async function handleMcp(
   credential: Credential,
   tools: ReturnType<typeof createTools>,
   version: string,
+  health?: ToolHealth,
 ) {
   if (Array.isArray(request.body)) {
     return Response.json(
@@ -137,11 +175,21 @@ export async function handleMcp(
     if (!credential.scopes.has(tool.scope)) {
       return toolError("FORBIDDEN", "The credential lacks the required scope");
     }
+    let result: Record<string, unknown>;
     try {
-      return toolResult(await tool.execute(params.arguments ?? {}, credential));
+      result = await tool.execute(params.arguments ?? {}, credential);
     } catch (error) {
-      return mapError(error, request.log, params.name);
+      const mapped = mapError(error, request.log, params.name);
+      if (mapped.failure)
+        health?.failed(
+          mapped.failure.component,
+          params.name,
+          mapped.failure.code,
+        );
+      return mapped.result;
     }
+    health?.succeeded(params.name);
+    return toolResult(result);
   });
 
   const transport = new WebStandardStreamableHTTPServerTransport({

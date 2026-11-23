@@ -19,6 +19,7 @@ import {
   it,
   vi,
 } from "vitest";
+import { AgentRunner } from "../../src/runner/index.js";
 import type { AlertEvent, Alerter } from "../../src/server/alerts.js";
 import { loadCredentials, scopes } from "../../src/server/auth/credentials.js";
 import { loadConfig } from "../../src/server/config.js";
@@ -35,6 +36,7 @@ vi.setConfig({ testTimeout: 20_000 });
 const gitAuthor = { name: "Synthetic Agent", email: "agent@example.invalid" };
 const ownerToken = randomBytes(32).toString("base64url");
 const readerToken = randomBytes(32).toString("base64url");
+const watcherToken = randomBytes(32).toString("base64url");
 const trustedOrigin = "https://trusted.example.invalid";
 const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
 const sha256 = (token: string) =>
@@ -820,6 +822,18 @@ it("reports a real rebase conflict in both status views and on alert channels, a
   await commitNote(notes, "Local fixture\n");
   await commitNote(other, "Remote fixture\n");
   git(other, "push");
+  await writeFile(
+    credentialsFile,
+    JSON.stringify([
+      { roleId: "owner", token: ownerToken, scopes, gitAuthor },
+      {
+        roleId: "watcher",
+        token: watcherToken,
+        scopes: ["status:read"],
+        gitAuthor,
+      },
+    ]),
+  );
   const server = await start(
     { SB_NOTES_REMOTE: "origin" },
     { status: { alerters: [channel], cooldownMs: 0 } },
@@ -849,7 +863,28 @@ it("reports a real rebase conflict in both status views and on alert channels, a
       alerts: { state: "ok", message: "Alert channels active (fake)" },
     },
   });
-  expect(JSON.stringify(http.json())).not.toContain("shared.md");
+  // Only the owner, who resolves conflicts, sees which notes conflict.
+  const ownerDetails = {
+    lastSuccessAt: null,
+    conflictingPathCount: 1,
+    conflictingPaths: ["shared.md"],
+  };
+  expect(http.json().components["notes-sync"].details).toEqual(ownerDetails);
+  expect(await call(client, "status_get")).toMatchObject({
+    components: { "notes-sync": { details: ownerDetails } },
+  });
+  const watcher = await server.inject({
+    url: "/status",
+    headers: bearer(watcherToken),
+  });
+  expect(watcher.json()).toMatchObject({
+    components: { "notes-sync": notesConflict },
+  });
+  expect(JSON.stringify(watcher.json())).not.toContain("shared.md");
+  const watcherClient = await connect(watcherToken);
+  expect(JSON.stringify(await call(watcherClient, "status_get"))).not.toContain(
+    "shared.md",
+  );
   await expect.poll(() => events).toHaveLength(1);
   expect(events[0]).toStrictEqual({
     component: "notes-sync",
@@ -891,6 +926,177 @@ it("reports a real rebase conflict in both status views and on alert channels, a
   });
   expect(JSON.stringify(events)).not.toContain("shared.md");
 }, 20_000);
+
+it("keeps a conflict pause across a restart even when the remote is unreachable", async () => {
+  const remote = join(root, "remote.git");
+  const other = join(root, "other");
+  git(root, "clone", "--bare", notes, remote);
+  git(notes, "remote", "add", "origin", remote);
+  git(root, "clone", remote, other);
+  await commitNote(notes, "Local fixture\n");
+  await commitNote(other, "Remote fixture\n");
+  git(other, "push");
+  const localHead = git(notes, "rev-parse", "HEAD");
+
+  const first = await start({ SB_NOTES_REMOTE: "origin" });
+  const firstClient = await connect();
+  await expect
+    .poll(() => call(firstClient, "status_get"), { timeout: 10_000 })
+    .toMatchObject({ components: { "notes-sync": { code: "conflict" } } });
+  const pausedSince = (await call(firstClient, "status_get")).components as {
+    "notes-sync": { since: string };
+  };
+  await first.close();
+  app = undefined;
+
+  // After the restart the remote is unreachable, so only the persisted
+  // pause can keep writes off the diverged branch.
+  const sync = vi.spyOn(NotesGit.prototype, "sync").mockResolvedValue({
+    kind: "error",
+    step: "fetch",
+    cause: new Error("Synthetic outage"),
+  });
+  const events: AlertEvent[] = [];
+  const server = await start(
+    { SB_NOTES_REMOTE: "origin" },
+    {
+      status: {
+        alerters: [
+          { name: "fake", send: async (event) => void events.push(event) },
+        ],
+      },
+    },
+  );
+  const client = await connect();
+  const paused = {
+    "notes-sync": {
+      state: "degraded",
+      code: "conflict",
+      since: pausedSince["notes-sync"].since,
+      details: {
+        conflictingPathCount: 1,
+        conflictingPaths: ["shared.md"],
+      },
+    },
+  };
+  expect(await call(client, "status_get")).toMatchObject({
+    overall: "degraded",
+    components: paused,
+  });
+  await expectToolError(
+    client,
+    "notes_write",
+    { path: "new.md", markdown: "After restart", expectedHash: null },
+    "SYNC_PAUSED",
+  );
+  expect(sync).not.toHaveBeenCalled();
+  expect(git(notes, "rev-parse", "HEAD")).toBe(localHead);
+  await expect
+    .poll(() => events)
+    .toContainEqual(
+      expect.objectContaining({ component: "notes-sync", code: "conflict" }),
+    );
+  const http = await server.inject({
+    url: "/status",
+    headers: bearer(ownerToken),
+  });
+  expect(http.json()).toMatchObject({ components: paused });
+
+  sync.mockRestore();
+  git(notes, "reset", "--hard", "origin/main");
+  expect(await call(client, "notes_sync_resume")).toMatchObject({
+    components: { "notes-sync": { state: "ok" } },
+  });
+  await server.close();
+  app = undefined;
+
+  await start({ SB_NOTES_REMOTE: "origin" });
+  const resumed = await connect();
+  expect(
+    await call(resumed, "notes_write", {
+      path: "new.md",
+      markdown: "After resume",
+      expectedHash: null,
+    }),
+  ).toMatchObject({ path: "new.md", commitOid: expect.any(String) });
+}, 30_000);
+
+it("reports unexpected tool and SQLite failures until the tool succeeds again", async () => {
+  const events: AlertEvent[] = [];
+  const server = await start(
+    {},
+    {
+      status: {
+        alerters: [
+          { name: "fake", send: async (event) => void events.push(event) },
+        ],
+        cooldownMs: 0,
+      },
+    },
+  );
+  const client = await connect();
+  const privateDetail = "Private note text and https://user:secret@x.invalid";
+  vi.spyOn(NotesStore.prototype, "list").mockRejectedValueOnce(
+    new Error(privateDetail),
+  );
+  const sqliteError = Object.assign(new Error(privateDetail), {
+    code: "SQLITE_IOERR",
+  });
+  const runs = vi
+    .spyOn(AgentRunner.prototype, "get")
+    .mockImplementationOnce(() => {
+      throw sqliteError;
+    });
+
+  await expectToolError(client, "notes_list", {}, "UNAVAILABLE");
+  await expectToolError(client, "run_get", {}, "UNAVAILABLE");
+  const failing = await server.inject({
+    url: "/status",
+    headers: bearer(ownerToken),
+  });
+  expect(failing.json()).toMatchObject({
+    overall: "degraded",
+    components: {
+      mcp: {
+        state: "degraded",
+        code: "tool_failed",
+        details: { failing: ["notes_list"] },
+      },
+      sqlite: {
+        state: "degraded",
+        code: "sqlite_ioerr",
+        details: { failing: ["run_get"] },
+      },
+    },
+  });
+  expect(JSON.stringify(failing.json())).not.toContain("secret");
+  await expect
+    .poll(() => events.map(({ component, code }) => `${component}:${code}`))
+    .toEqual(
+      expect.arrayContaining(["mcp:tool_failed", "sqlite:sqlite_ioerr"]),
+    );
+
+  // A different tool succeeding does not hide the failure.
+  await call(client, "projects_list");
+  expect(
+    (await call(client, "status_get")).components as Record<string, unknown>,
+  ).toMatchObject({
+    mcp: { state: "degraded" },
+    sqlite: { state: "degraded" },
+  });
+
+  await call(client, "notes_list");
+  runs.mockReturnValueOnce({ id: 1 } as ReturnType<AgentRunner["get"]>);
+  await call(client, "run_get");
+  expect(await call(client, "status_get")).toMatchObject({
+    overall: "ok",
+    components: { mcp: { state: "ok" }, sqlite: { state: "ok" } },
+  });
+  await expect
+    .poll(() => events.filter(({ severity }) => severity === "resolved"))
+    .toHaveLength(2);
+  expect(JSON.stringify(events)).not.toContain("secret");
+});
 
 it("reports a blocked checkout without failing startup and recovers once it is fixed", async () => {
   await writeFile(join(notes, "untracked.md"), "Stray edit\n");

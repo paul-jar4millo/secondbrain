@@ -70,7 +70,13 @@ export class GitTimeoutError extends Error {
 
 export type SyncOutcome =
   | { kind: "ok" }
-  | { kind: "conflict"; paths: string[] }
+  | {
+      kind: "conflict";
+      paths: string[];
+      /** HEAD before the rebase and the fetched upstream, when known. */
+      preRebaseOid?: string;
+      upstreamOid?: string;
+    }
   | { kind: "error"; step: "fetch" | "rebase" | "push"; cause: unknown };
 
 export class NotesGit {
@@ -230,6 +236,10 @@ export class NotesGit {
     } catch (cause) {
       return { kind: "error", step: "fetch", cause };
     }
+    const preRebaseOid = await this.head();
+    const upstreamOid = (
+      await this.run(["rev-parse", "--verify", "FETCH_HEAD"])
+    ).trimEnd();
     try {
       // Replaying every local commit, even when upstream already has the same
       // change, keeps one commit per agent write and so its authorship.
@@ -254,7 +264,7 @@ export class NotesGit {
         await this.#abortRebase();
       }
       return paths.length
-        ? { kind: "conflict", paths }
+        ? { kind: "conflict", paths, preRebaseOid, upstreamOid }
         : { kind: "error", step: "rebase", cause };
     }
     try {

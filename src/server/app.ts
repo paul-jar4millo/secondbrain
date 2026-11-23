@@ -14,10 +14,15 @@ import { z } from "zod";
 import { VERSION } from "../index.js";
 import { createFinanceTools } from "../mcp/finance.js";
 import { createTools, type ToolDependencies } from "../mcp/tools.js";
-import { handleMcp, jsonRpcError } from "../mcp/transport.js";
+import { handleMcp, jsonRpcError, type ToolHealth } from "../mcp/transport.js";
 import type { Credential, Credentials, Scope } from "./auth/credentials.js";
 import { hostName, type ServerConfig } from "./config.js";
-import type { StatusRegistry } from "./status.js";
+import { NOTES_SYNC_COMPONENT, type StatusRegistry } from "./status.js";
+
+const healthMessages = {
+  mcp: "An MCP tool failed unexpectedly; see the server log",
+  sqlite: "A database operation failed; see the server log",
+} as const;
 
 export const healthResponseSchema = z.object({
   status: z.literal("ok"),
@@ -106,13 +111,40 @@ export function buildApp(options: BuildAppOptions) {
     };
   }
 
-  function getStatus() {
+  /**
+   * The owner (the only holder of `notes:sync`) also sees which note paths
+   * conflict; nobody else does, and alerts never carry them.
+   */
+  function getStatus(credential: Credential) {
+    const snapshot = registry.snapshot();
+    const sync = snapshot.components[NOTES_SYNC_COMPONENT];
+    const paths = options.mcp?.notes.conflictingPaths ?? [];
+    if (sync && paths.length > 0 && credential.scopes.has("notes:sync")) {
+      sync.details = {
+        ...sync.details,
+        conflictingPathCount: paths.length,
+        conflictingPaths: [...paths],
+      };
+    }
     return {
-      ...registry.snapshot(),
+      ...snapshot,
       version,
       uptime: Math.max(0, (Date.now() - startedAt) / 1000),
     };
   }
+
+  const health: ToolHealth = {
+    failed(component, tool, code) {
+      void registry.reportFailure(component, tool, {
+        code,
+        message: healthMessages[component],
+      });
+    },
+    succeeded(tool) {
+      void registry.reportSuccess("mcp", tool);
+      void registry.reportSuccess("sqlite", tool);
+    },
+  };
 
   app.get(
     "/healthz",
@@ -136,7 +168,7 @@ export function buildApp(options: BuildAppOptions) {
         },
       },
     },
-    getStatus,
+    (request) => getStatus(request.getDecorator<Credential>("credential")),
   );
 
   if (options.mcp) {
@@ -187,6 +219,7 @@ export function buildApp(options: BuildAppOptions) {
           credential,
           tools,
           version,
+          health,
         );
         if (!response || reply.raw.destroyed) return reply.hijack();
         reply.code(response.status);
