@@ -4,7 +4,7 @@ import { z } from "zod";
 import { ConfigError } from "../config.js";
 import type { GitIdentity } from "../notes/index.js";
 
-export const scopes = [
+const coreScopes = [
   "notes:read",
   "notes:write",
   "tasks:read",
@@ -14,6 +14,8 @@ export const scopes = [
   "status:read",
   "notes:sync",
 ] as const;
+
+export const scopes = [...coreScopes, "finance:read", "finance:write"] as const;
 
 export type Scope = (typeof scopes)[number];
 export interface Credential {
@@ -111,10 +113,14 @@ export function parseCredentials(input: unknown) {
         "Invalid SB_MCP_CREDENTIALS_FILE: notes:sync is reserved for the owner credential",
       );
     }
-    if (roleId === "owner" && allowedScopes.size !== scopes.length) {
-      throw new ConfigError(
-        "Invalid SB_MCP_CREDENTIALS_FILE: owner credential requires all scopes",
-      );
+    if (roleId === "owner") {
+      if (coreScopes.some((scope) => !allowedScopes.has(scope))) {
+        throw new ConfigError(
+          "Invalid SB_MCP_CREDENTIALS_FILE: owner credential requires all core scopes",
+        );
+      }
+      // Older owner rosters already grant full access for their deployed stage.
+      for (const scope of scopes) allowedScopes.add(scope);
     }
     digests.add(key);
     roleIds.add(roleId);

@@ -1,0 +1,289 @@
+import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { loadConfig } from "../../src/server/config.js";
+import { createServerRuntime } from "../../src/server/runtime.js";
+
+const gitAuthor = { name: "Synthetic Agent", email: "agent@example.invalid" };
+const ownerToken = randomBytes(32).toString("base64url");
+const readerToken = randomBytes(32).toString("base64url");
+const notesToken = randomBytes(32).toString("base64url");
+const financeTools = [
+  "finance_accounts",
+  "finance_create_account",
+  "finance_close_account",
+  "finance_movements",
+  "finance_record_movement",
+];
+
+let root: string;
+let app: Awaited<ReturnType<typeof createServerRuntime>> | undefined;
+let url: URL;
+const clients: Client[] = [];
+
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), "secondbrain-finance-mcp-"));
+  const notes = join(root, "notes");
+  execFileSync("git", ["init", "-b", "main", notes], { stdio: "ignore" });
+  const credentialsFile = join(root, "credentials.json");
+  await writeFile(
+    credentialsFile,
+    JSON.stringify([
+      {
+        roleId: "owner",
+        token: ownerToken,
+        scopes: [
+          "notes:read",
+          "notes:write",
+          "tasks:read",
+          "tasks:write",
+          "projects:read",
+          "projects:write",
+          "status:read",
+          "notes:sync",
+        ],
+        gitAuthor,
+      },
+      {
+        roleId: "finance-reader",
+        token: readerToken,
+        scopes: ["finance:read"],
+        gitAuthor,
+      },
+      {
+        roleId: "notes-reader",
+        token: notesToken,
+        scopes: ["notes:read"],
+        gitAuthor,
+      },
+    ]),
+  );
+  app = await createServerRuntime({
+    config: loadConfig({
+      SB_DATA_DIR: join(root, "data"),
+      SB_NOTES_DIR: notes,
+      SB_MCP_CREDENTIALS_FILE: credentialsFile,
+      SB_LOG_LEVEL: "silent",
+    }),
+  });
+  url = new URL(await app.app.listen({ host: "127.0.0.1", port: 0 }));
+});
+
+afterEach(async () => {
+  await Promise.all(clients.splice(0).map((client) => client.close()));
+  await app?.close();
+  app = undefined;
+  await rm(root, { recursive: true, force: true });
+});
+
+async function connect(token: string) {
+  const client = new Client({ name: "finance-test", version: "1" });
+  clients.push(client);
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL("/mcp", url), {
+      requestInit: { headers: { authorization: `Bearer ${token}` } },
+    }),
+  );
+  return client;
+}
+
+async function call(
+  client: Client,
+  name: string,
+  args: Record<string, unknown> = {},
+) {
+  const result = await client.callTool({ name, arguments: args });
+  expect(result.isError).not.toBe(true);
+  return result.structuredContent as Record<string, unknown>;
+}
+
+async function callErrorDetail(
+  client: Client,
+  name: string,
+  args: Record<string, unknown>,
+) {
+  const result = await client.callTool({ name, arguments: args });
+  expect(result.isError).toBe(true);
+  return result.structuredContent as { code: string; message: string };
+}
+
+async function callError(
+  client: Client,
+  name: string,
+  args: Record<string, unknown>,
+) {
+  return (await callErrorDetail(client, name, args)).code;
+}
+
+it("round-trips every finance tool for the owner", async () => {
+  const owner = await connect(ownerToken);
+  const { tools } = await owner.listTools();
+  const names = tools.map(({ name }) => name);
+  expect(names).toEqual(expect.arrayContaining(financeTools));
+  const recordTool = tools.find(
+    ({ name }) => name === "finance_record_movement",
+  );
+  expect(recordTool?.inputSchema.properties?.amountMinor).toMatchObject({
+    type: "string",
+    pattern: "^[1-9][0-9]{0,18}$",
+  });
+
+  const cash = await call(owner, "finance_create_account", {
+    key: "cash",
+    name: "Cash",
+    kind: "asset",
+    currency: "EUR",
+  });
+  expect(cash).toMatchObject({ id: 1, kind: "asset", closedAt: null });
+  const equity = await call(owner, "finance_create_account", {
+    key: "equity",
+    name: "Equity",
+    kind: "equity",
+    currency: "EUR",
+  });
+  const opening = {
+    key: "opening",
+    kind: "opening",
+    debitAccountId: cash.id,
+    creditAccountId: equity.id,
+    currency: "EUR",
+    amountMinor: "12345",
+    effectiveOn: "2026-01-01",
+    memo: "Synthetic opening",
+  };
+  const movement = await call(owner, "finance_record_movement", opening);
+  expect(movement).toMatchObject({
+    id: 1,
+    amountMinor: "12345",
+    memo: "Synthetic opening",
+    reversesId: null,
+  });
+  expect(await call(owner, "finance_record_movement", opening)).toEqual(
+    movement,
+  );
+  expect(
+    await callErrorDetail(owner, "finance_record_movement", {
+      ...opening,
+      amountMinor: "12345.6",
+    }),
+  ).toEqual({
+    code: "VALIDATION_ERROR",
+    message: "Invalid tool arguments or filters",
+  });
+  expect(
+    await callErrorDetail(owner, "finance_record_movement", {
+      ...opening,
+      key: "bad-direction",
+      kind: "payment",
+    }),
+  ).toEqual({
+    code: "VALIDATION_ERROR",
+    message: "A payment cannot debit asset and credit equity",
+  });
+  expect(
+    await callErrorDetail(owner, "finance_record_movement", {
+      ...opening,
+      key: "same-account",
+      creditAccountId: cash.id,
+    }),
+  ).toEqual({
+    code: "VALIDATION_ERROR",
+    message: "A movement needs two different accounts",
+  });
+  expect(
+    await callErrorDetail(owner, "finance_record_movement", {
+      key: "too-early",
+      kind: "reversal",
+      reversesId: movement.id,
+      effectiveOn: "2025-12-31",
+    }),
+  ).toEqual({
+    code: "VALIDATION_ERROR",
+    message: "A reversal cannot take effect before the movement it reverses",
+  });
+  expect(
+    await callError(owner, "finance_record_movement", {
+      ...opening,
+      amountMinor: "1",
+    }),
+  ).toBe("CONFLICT");
+  const reversal = await call(owner, "finance_record_movement", {
+    key: "undo",
+    kind: "reversal",
+    reversesId: movement.id,
+    effectiveOn: "2026-02-01",
+  });
+  expect(reversal).toMatchObject({ reversesId: 1, debitAccountId: equity.id });
+
+  expect(
+    await call(owner, "finance_accounts", { asOf: "2026-01-31" }),
+  ).toMatchObject({
+    items: [
+      { name: "Cash", balanceMinor: "12345" },
+      { name: "Equity", balanceMinor: "12345" },
+    ],
+    nextCursor: null,
+  });
+  expect(await call(owner, "finance_accounts")).toMatchObject({
+    items: [{ balanceMinor: "0" }, { balanceMinor: "0" }],
+  });
+  expect(
+    await call(owner, "finance_movements", {
+      accountId: cash.id,
+      from: "2026-01-15",
+    }),
+  ).toMatchObject({ items: [{ id: reversal.id }], nextCursor: null });
+
+  const closed = await call(owner, "finance_close_account", {
+    key: "close-cash",
+    accountId: cash.id,
+  });
+  expect(closed.closedAt).toEqual(expect.any(Number));
+  expect(
+    await callError(owner, "finance_record_movement", {
+      ...opening,
+      key: "late",
+    }),
+  ).toBe("CONFLICT");
+});
+
+it("lists and enforces finance scopes per credential", async () => {
+  const owner = await connect(ownerToken);
+  await call(owner, "finance_create_account", {
+    key: "cash",
+    name: "Cash",
+    kind: "asset",
+    currency: "EUR",
+  });
+  const reader = await connect(readerToken);
+  expect((await reader.listTools()).tools.map(({ name }) => name)).toEqual([
+    "finance_accounts",
+    "finance_movements",
+  ]);
+  expect(await call(reader, "finance_accounts")).toMatchObject({
+    items: [{ name: "Cash" }],
+  });
+  expect(await call(reader, "finance_movements")).toEqual({
+    items: [],
+    nextCursor: null,
+  });
+  for (const [name, args] of [
+    ["finance_create_account", { key: "x", name: "X", kind: "asset" }],
+    ["finance_close_account", { key: "x", accountId: 1 }],
+    ["finance_record_movement", { key: "x" }],
+  ] as const) {
+    expect(await callError(reader, name, args)).toBe("FORBIDDEN");
+  }
+
+  const notesOnly = await connect(notesToken);
+  const visible = (await notesOnly.listTools()).tools.map(({ name }) => name);
+  expect(visible.filter((name) => name.startsWith("finance_"))).toEqual([]);
+  for (const name of financeTools) {
+    expect(await callError(notesOnly, name, {})).toBe("FORBIDDEN");
+  }
+});

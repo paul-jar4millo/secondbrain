@@ -1,0 +1,818 @@
+{
+  "version": "6",
+  "dialect": "sqlite",
+  "id": "3f34a7e5-4cbe-4d04-8668-feabfa6a7965",
+  "prevId": "eabcb5f0-4b03-4c75-8641-b0eafa78391d",
+  "tables": {
+    "finance_accounts": {
+      "name": "finance_accounts",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "integer",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "currency": {
+          "name": "currency",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "closed_at": {
+          "name": "closed_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "finance_accounts_currency_name": {
+          "name": "finance_accounts_currency_name",
+          "columns": ["currency", "name"],
+          "isUnique": true
+        },
+        "finance_accounts_id_currency": {
+          "name": "finance_accounts_id_currency",
+          "columns": ["id", "currency"],
+          "isUnique": true
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "finance_accounts_id": {
+          "name": "finance_accounts_id",
+          "value": "typeof(\"finance_accounts\".\"id\") = 'integer' AND \"finance_accounts\".\"id\" BETWEEN 1 AND 9007199254740991"
+        },
+        "finance_accounts_name": {
+          "name": "finance_accounts_name",
+          "value": "typeof(\"finance_accounts\".\"name\") = 'text' AND instr(\"finance_accounts\".\"name\", char(0)) = 0\n    AND length(trim(\"finance_accounts\".\"name\", char(9, 10, 11, 12, 13, 32, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197,\n    8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288, 65279))) > 0 AND length(\"finance_accounts\".\"name\") <= 500"
+        },
+        "finance_accounts_kind": {
+          "name": "finance_accounts_kind",
+          "value": "\"finance_accounts\".\"kind\" IN ('asset', 'liability', 'income', 'expense', 'equity')"
+        },
+        "finance_accounts_currency": {
+          "name": "finance_accounts_currency",
+          "value": "typeof(\"finance_accounts\".\"currency\") = 'text' AND length(\"finance_accounts\".\"currency\") = 3\n    AND \"finance_accounts\".\"currency\" GLOB '[A-Z][A-Z][A-Z]'"
+        },
+        "finance_accounts_created_at": {
+          "name": "finance_accounts_created_at",
+          "value": "typeof(\"finance_accounts\".\"created_at\") = 'integer' AND \"finance_accounts\".\"created_at\" BETWEEN 0 AND 9007199254740991"
+        },
+        "finance_accounts_closed_at": {
+          "name": "finance_accounts_closed_at",
+          "value": "\"finance_accounts\".\"closed_at\" IS NULL OR (typeof(\"finance_accounts\".\"closed_at\") = 'integer' AND \"finance_accounts\".\"closed_at\" BETWEEN 0 AND 9007199254740991)"
+        }
+      }
+    },
+    "finance_idempotency_keys": {
+      "name": "finance_idempotency_keys",
+      "columns": {
+        "operation": {
+          "name": "operation",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "key": {
+          "name": "key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "request_hash": {
+          "name": "request_hash",
+          "type": "blob",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "result": {
+          "name": "result",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "finance_idempotency_keys_operation_key_pk": {
+          "columns": ["operation", "key"],
+          "name": "finance_idempotency_keys_operation_key_pk"
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "finance_idempotency_keys_operation": {
+          "name": "finance_idempotency_keys_operation",
+          "value": "\"finance_idempotency_keys\".\"operation\" IN ('create_account', 'close_account', 'record_movement')"
+        },
+        "finance_idempotency_keys_key": {
+          "name": "finance_idempotency_keys_key",
+          "value": "typeof(\"finance_idempotency_keys\".\"key\") = 'text' AND instr(\"finance_idempotency_keys\".\"key\", char(0)) = 0\n    AND length(trim(\"finance_idempotency_keys\".\"key\", char(9, 10, 11, 12, 13, 32, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197,\n    8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288, 65279))) > 0 AND length(\"finance_idempotency_keys\".\"key\") <= 100"
+        },
+        "finance_idempotency_keys_request_hash": {
+          "name": "finance_idempotency_keys_request_hash",
+          "value": "typeof(\"finance_idempotency_keys\".\"request_hash\") = 'blob' AND length(\"finance_idempotency_keys\".\"request_hash\") = 32"
+        },
+        "finance_idempotency_keys_result": {
+          "name": "finance_idempotency_keys_result",
+          "value": "typeof(\"finance_idempotency_keys\".\"result\") = 'text' AND json_valid(\"finance_idempotency_keys\".\"result\")"
+        },
+        "finance_idempotency_keys_created_at": {
+          "name": "finance_idempotency_keys_created_at",
+          "value": "typeof(\"finance_idempotency_keys\".\"created_at\") = 'integer' AND \"finance_idempotency_keys\".\"created_at\" BETWEEN 0 AND 9007199254740991"
+        }
+      }
+    },
+    "finance_movements": {
+      "name": "finance_movements",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "integer",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "debit_account_id": {
+          "name": "debit_account_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "credit_account_id": {
+          "name": "credit_account_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "currency": {
+          "name": "currency",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "amount_minor": {
+          "name": "amount_minor",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "effective_on": {
+          "name": "effective_on",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "memo": {
+          "name": "memo",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "reverses_id": {
+          "name": "reverses_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "finance_movements_reverses_id_unique": {
+          "name": "finance_movements_reverses_id_unique",
+          "columns": ["reverses_id"],
+          "isUnique": true
+        },
+        "finance_movements_debit_effective_on_id": {
+          "name": "finance_movements_debit_effective_on_id",
+          "columns": ["debit_account_id", "effective_on", "id"],
+          "isUnique": false
+        },
+        "finance_movements_credit_effective_on_id": {
+          "name": "finance_movements_credit_effective_on_id",
+          "columns": ["credit_account_id", "effective_on", "id"],
+          "isUnique": false
+        },
+        "finance_movements_effective_on_id": {
+          "name": "finance_movements_effective_on_id",
+          "columns": ["effective_on", "id"],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "finance_movements_reverses_id_finance_movements_id_fk": {
+          "name": "finance_movements_reverses_id_finance_movements_id_fk",
+          "tableFrom": "finance_movements",
+          "tableTo": "finance_movements",
+          "columnsFrom": ["reverses_id"],
+          "columnsTo": ["id"],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "finance_movements_debit_account": {
+          "name": "finance_movements_debit_account",
+          "tableFrom": "finance_movements",
+          "tableTo": "finance_accounts",
+          "columnsFrom": ["debit_account_id", "currency"],
+          "columnsTo": ["id", "currency"],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "finance_movements_credit_account": {
+          "name": "finance_movements_credit_account",
+          "tableFrom": "finance_movements",
+          "tableTo": "finance_accounts",
+          "columnsFrom": ["credit_account_id", "currency"],
+          "columnsTo": ["id", "currency"],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "finance_movements_id": {
+          "name": "finance_movements_id",
+          "value": "typeof(\"finance_movements\".\"id\") = 'integer' AND \"finance_movements\".\"id\" BETWEEN 1 AND 9007199254740991"
+        },
+        "finance_movements_kind": {
+          "name": "finance_movements_kind",
+          "value": "\"finance_movements\".\"kind\" IN ('opening', 'transfer', 'payment', 'income', 'expense', 'refund', 'reversal')"
+        },
+        "finance_movements_legs": {
+          "name": "finance_movements_legs",
+          "value": "typeof(\"finance_movements\".\"amount_minor\") = 'integer' AND \"finance_movements\".\"amount_minor\" > 0\n    AND \"finance_movements\".\"debit_account_id\" <> \"finance_movements\".\"credit_account_id\""
+        },
+        "finance_movements_currency": {
+          "name": "finance_movements_currency",
+          "value": "typeof(\"finance_movements\".\"currency\") = 'text' AND length(\"finance_movements\".\"currency\") = 3\n    AND \"finance_movements\".\"currency\" GLOB '[A-Z][A-Z][A-Z]'"
+        },
+        "finance_movements_effective_on": {
+          "name": "finance_movements_effective_on",
+          "value": "\"finance_movements\".\"effective_on\" IS NULL OR (\n    typeof(\"finance_movements\".\"effective_on\") = 'text'\n    AND \"finance_movements\".\"effective_on\" GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'\n    AND date(\"finance_movements\".\"effective_on\", '+0 days') IS \"finance_movements\".\"effective_on\"\n  )"
+        },
+        "finance_movements_memo": {
+          "name": "finance_movements_memo",
+          "value": "\"finance_movements\".\"memo\" IS NULL OR (typeof(\"finance_movements\".\"memo\") = 'text'\n    AND instr(\"finance_movements\".\"memo\", char(0)) = 0 AND length(\"finance_movements\".\"memo\") <= 1000)"
+        },
+        "finance_movements_reverses_id": {
+          "name": "finance_movements_reverses_id",
+          "value": "(\"finance_movements\".\"kind\" = 'reversal' AND \"finance_movements\".\"reverses_id\" IS NOT NULL\n    AND \"finance_movements\".\"reverses_id\" <> \"finance_movements\".\"id\")\n    OR (\"finance_movements\".\"kind\" <> 'reversal' AND \"finance_movements\".\"reverses_id\" IS NULL)"
+        },
+        "finance_movements_created_at": {
+          "name": "finance_movements_created_at",
+          "value": "typeof(\"finance_movements\".\"created_at\") = 'integer' AND \"finance_movements\".\"created_at\" BETWEEN 0 AND 9007199254740991"
+        }
+      }
+    },
+    "projects": {
+      "name": "projects",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "integer",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "legacy_id": {
+          "name": "legacy_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "title": {
+          "name": "title",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "body_md": {
+          "name": "body_md",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'active'"
+        },
+        "revision": {
+          "name": "revision",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 1
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "projects_legacy_id_unique": {
+          "name": "projects_legacy_id_unique",
+          "columns": ["legacy_id"],
+          "isUnique": true
+        },
+        "projects_status_id": {
+          "name": "projects_status_id",
+          "columns": ["status", "id"],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "projects_id": {
+          "name": "projects_id",
+          "value": "typeof(\"projects\".\"id\") = 'integer' AND \"projects\".\"id\" BETWEEN 1 AND 9007199254740991"
+        },
+        "projects_legacy_id": {
+          "name": "projects_legacy_id",
+          "value": "\"projects\".\"legacy_id\" IS NULL OR (typeof(\"projects\".\"legacy_id\") = 'text' AND instr(\"projects\".\"legacy_id\", char(0)) = 0\n    AND length(trim(\"projects\".\"legacy_id\", char(9, 10, 11, 12, 13, 32, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197,\n    8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288, 65279))) > 0)"
+        },
+        "projects_title": {
+          "name": "projects_title",
+          "value": "typeof(\"projects\".\"title\") = 'text' AND instr(\"projects\".\"title\", char(0)) = 0\n    AND length(trim(\"projects\".\"title\", char(9, 10, 11, 12, 13, 32, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197,\n    8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288, 65279))) > 0 AND length(\"projects\".\"title\") <= 500"
+        },
+        "projects_body_md": {
+          "name": "projects_body_md",
+          "value": "typeof(\"projects\".\"body_md\") = 'text'"
+        },
+        "projects_status": {
+          "name": "projects_status",
+          "value": "\"projects\".\"status\" IN ('active', 'archived')"
+        },
+        "projects_revision": {
+          "name": "projects_revision",
+          "value": "typeof(\"projects\".\"revision\") = 'integer' AND \"projects\".\"revision\" BETWEEN 1 AND 9007199254740991"
+        },
+        "projects_created_at": {
+          "name": "projects_created_at",
+          "value": "typeof(\"projects\".\"created_at\") = 'integer' AND \"projects\".\"created_at\" BETWEEN 0 AND 9007199254740991"
+        },
+        "projects_updated_at": {
+          "name": "projects_updated_at",
+          "value": "typeof(\"projects\".\"updated_at\") = 'integer' AND \"projects\".\"updated_at\" BETWEEN 0 AND 9007199254740991"
+        }
+      }
+    },
+    "notes_sync_state": {
+      "name": "notes_sync_state",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "integer",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "phase": {
+          "name": "phase",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'idle'"
+        },
+        "last_attempt_at": {
+          "name": "last_attempt_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "last_success_at": {
+          "name": "last_success_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "last_pushed_oid": {
+          "name": "last_pushed_oid",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "pre_rebase_oid": {
+          "name": "pre_rebase_oid",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "upstream_oid": {
+          "name": "upstream_oid",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "conflict_upstream_oid": {
+          "name": "conflict_upstream_oid",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "issue_code": {
+          "name": "issue_code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "issue_since": {
+          "name": "issue_since",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "notes_sync_state_singleton": {
+          "name": "notes_sync_state_singleton",
+          "value": "typeof(\"notes_sync_state\".\"id\") = 'integer' AND \"notes_sync_state\".\"id\" = 1"
+        },
+        "notes_sync_state_phase": {
+          "name": "notes_sync_state_phase",
+          "value": "\"notes_sync_state\".\"phase\" IN ('idle', 'syncing', 'degraded', 'paused')"
+        },
+        "notes_sync_state_last_attempt_at": {
+          "name": "notes_sync_state_last_attempt_at",
+          "value": "\"notes_sync_state\".\"last_attempt_at\" IS NULL OR (typeof(\"notes_sync_state\".\"last_attempt_at\") = 'integer' AND \"notes_sync_state\".\"last_attempt_at\" BETWEEN 0 AND 9007199254740991)"
+        },
+        "notes_sync_state_last_success_at": {
+          "name": "notes_sync_state_last_success_at",
+          "value": "\"notes_sync_state\".\"last_success_at\" IS NULL OR (typeof(\"notes_sync_state\".\"last_success_at\") = 'integer' AND \"notes_sync_state\".\"last_success_at\" BETWEEN 0 AND 9007199254740991)"
+        },
+        "notes_sync_state_last_pushed_oid": {
+          "name": "notes_sync_state_last_pushed_oid",
+          "value": "\"notes_sync_state\".\"last_pushed_oid\" IS NULL OR (typeof(\"notes_sync_state\".\"last_pushed_oid\") = 'text' AND instr(\"notes_sync_state\".\"last_pushed_oid\", char(0)) = 0\n    AND length(trim(\"notes_sync_state\".\"last_pushed_oid\", char(9, 10, 11, 12, 13, 32, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197,\n    8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288, 65279))) > 0)"
+        },
+        "notes_sync_state_pre_rebase_oid": {
+          "name": "notes_sync_state_pre_rebase_oid",
+          "value": "\"notes_sync_state\".\"pre_rebase_oid\" IS NULL OR (typeof(\"notes_sync_state\".\"pre_rebase_oid\") = 'text' AND instr(\"notes_sync_state\".\"pre_rebase_oid\", char(0)) = 0\n    AND length(trim(\"notes_sync_state\".\"pre_rebase_oid\", char(9, 10, 11, 12, 13, 32, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197,\n    8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288, 65279))) > 0)"
+        },
+        "notes_sync_state_upstream_oid": {
+          "name": "notes_sync_state_upstream_oid",
+          "value": "\"notes_sync_state\".\"upstream_oid\" IS NULL OR (typeof(\"notes_sync_state\".\"upstream_oid\") = 'text' AND instr(\"notes_sync_state\".\"upstream_oid\", char(0)) = 0\n    AND length(trim(\"notes_sync_state\".\"upstream_oid\", char(9, 10, 11, 12, 13, 32, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197,\n    8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288, 65279))) > 0)"
+        },
+        "notes_sync_state_conflict_upstream_oid": {
+          "name": "notes_sync_state_conflict_upstream_oid",
+          "value": "\"notes_sync_state\".\"conflict_upstream_oid\" IS NULL OR (typeof(\"notes_sync_state\".\"conflict_upstream_oid\") = 'text' AND instr(\"notes_sync_state\".\"conflict_upstream_oid\", char(0)) = 0\n    AND length(trim(\"notes_sync_state\".\"conflict_upstream_oid\", char(9, 10, 11, 12, 13, 32, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197,\n    8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288, 65279))) > 0)"
+        },
+        "notes_sync_state_issue_code": {
+          "name": "notes_sync_state_issue_code",
+          "value": "\"notes_sync_state\".\"issue_code\" IS NULL OR (typeof(\"notes_sync_state\".\"issue_code\") = 'text' AND instr(\"notes_sync_state\".\"issue_code\", char(0)) = 0\n    AND length(trim(\"notes_sync_state\".\"issue_code\", char(9, 10, 11, 12, 13, 32, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197,\n    8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288, 65279))) > 0)"
+        },
+        "notes_sync_state_issue_since": {
+          "name": "notes_sync_state_issue_since",
+          "value": "\"notes_sync_state\".\"issue_since\" IS NULL OR (typeof(\"notes_sync_state\".\"issue_since\") = 'integer' AND \"notes_sync_state\".\"issue_since\" BETWEEN 0 AND 9007199254740991)"
+        },
+        "notes_sync_state_updated_at": {
+          "name": "notes_sync_state_updated_at",
+          "value": "typeof(\"notes_sync_state\".\"updated_at\") = 'integer' AND \"notes_sync_state\".\"updated_at\" BETWEEN 0 AND 9007199254740991"
+        },
+        "notes_sync_state_issue_consistency": {
+          "name": "notes_sync_state_issue_consistency",
+          "value": "(\"notes_sync_state\".\"phase\" IN ('degraded', 'paused') AND \"notes_sync_state\".\"issue_code\" IS NOT NULL AND \"notes_sync_state\".\"issue_since\" IS NOT NULL)\n        OR (\"notes_sync_state\".\"phase\" IN ('idle', 'syncing') AND \"notes_sync_state\".\"issue_code\" IS NULL AND \"notes_sync_state\".\"issue_since\" IS NULL)"
+        },
+        "notes_sync_state_conflict_oid_consistency": {
+          "name": "notes_sync_state_conflict_oid_consistency",
+          "value": "(\"notes_sync_state\".\"phase\" = 'paused' AND \"notes_sync_state\".\"issue_code\" = 'conflict' AND \"notes_sync_state\".\"conflict_upstream_oid\" IS NOT NULL)\n        OR (NOT (\"notes_sync_state\".\"phase\" = 'paused' AND \"notes_sync_state\".\"issue_code\" = 'conflict') AND \"notes_sync_state\".\"conflict_upstream_oid\" IS NULL)"
+        }
+      }
+    },
+    "tasks": {
+      "name": "tasks",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "integer",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "legacy_id": {
+          "name": "legacy_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "project_id": {
+          "name": "project_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "title": {
+          "name": "title",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "body_md": {
+          "name": "body_md",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'pending'"
+        },
+        "priority": {
+          "name": "priority",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": false
+        },
+        "due_on": {
+          "name": "due_on",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "planned_on": {
+          "name": "planned_on",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "recurrence": {
+          "name": "recurrence",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "recurrence_day": {
+          "name": "recurrence_day",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "revision": {
+          "name": "revision",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 1
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "closed_at": {
+          "name": "closed_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "tasks_legacy_id_unique": {
+          "name": "tasks_legacy_id_unique",
+          "columns": ["legacy_id"],
+          "isUnique": true
+        },
+        "tasks_project_id_id": {
+          "name": "tasks_project_id_id",
+          "columns": ["project_id", "id"],
+          "isUnique": false
+        },
+        "tasks_status_id": {
+          "name": "tasks_status_id",
+          "columns": ["status", "id"],
+          "isUnique": false
+        },
+        "tasks_due_on_id": {
+          "name": "tasks_due_on_id",
+          "columns": ["due_on", "id"],
+          "isUnique": false
+        },
+        "tasks_project_id_status_id": {
+          "name": "tasks_project_id_status_id",
+          "columns": ["project_id", "status", "id"],
+          "isUnique": false
+        },
+        "tasks_project_id_due_on_id": {
+          "name": "tasks_project_id_due_on_id",
+          "columns": ["project_id", "due_on", "id"],
+          "isUnique": false
+        },
+        "tasks_status_due_on_id": {
+          "name": "tasks_status_due_on_id",
+          "columns": ["status", "due_on", "id"],
+          "isUnique": false
+        },
+        "tasks_project_id_status_due_on_id": {
+          "name": "tasks_project_id_status_due_on_id",
+          "columns": ["project_id", "status", "due_on", "id"],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "tasks_project_id_projects_id_fk": {
+          "name": "tasks_project_id_projects_id_fk",
+          "tableFrom": "tasks",
+          "tableTo": "projects",
+          "columnsFrom": ["project_id"],
+          "columnsTo": ["id"],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "tasks_id": {
+          "name": "tasks_id",
+          "value": "typeof(\"tasks\".\"id\") = 'integer' AND \"tasks\".\"id\" BETWEEN 1 AND 9007199254740991"
+        },
+        "tasks_legacy_id": {
+          "name": "tasks_legacy_id",
+          "value": "\"tasks\".\"legacy_id\" IS NULL OR (typeof(\"tasks\".\"legacy_id\") = 'text' AND instr(\"tasks\".\"legacy_id\", char(0)) = 0\n    AND length(trim(\"tasks\".\"legacy_id\", char(9, 10, 11, 12, 13, 32, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197,\n    8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288, 65279))) > 0)"
+        },
+        "tasks_title": {
+          "name": "tasks_title",
+          "value": "typeof(\"tasks\".\"title\") = 'text' AND instr(\"tasks\".\"title\", char(0)) = 0\n    AND length(trim(\"tasks\".\"title\", char(9, 10, 11, 12, 13, 32, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197,\n    8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288, 65279))) > 0 AND length(\"tasks\".\"title\") <= 500"
+        },
+        "tasks_body_md": {
+          "name": "tasks_body_md",
+          "value": "typeof(\"tasks\".\"body_md\") = 'text'"
+        },
+        "tasks_status": {
+          "name": "tasks_status",
+          "value": "\"tasks\".\"status\" IN ('pending', 'doing', 'done', 'cancelled')"
+        },
+        "tasks_priority": {
+          "name": "tasks_priority",
+          "value": "\"tasks\".\"priority\" IN (0, 1)"
+        },
+        "tasks_due_on": {
+          "name": "tasks_due_on",
+          "value": "\"tasks\".\"due_on\" IS NULL OR (\n    typeof(\"tasks\".\"due_on\") = 'text'\n    AND \"tasks\".\"due_on\" GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'\n    AND date(\"tasks\".\"due_on\", '+0 days') IS \"tasks\".\"due_on\"\n  )"
+        },
+        "tasks_planned_on": {
+          "name": "tasks_planned_on",
+          "value": "\"tasks\".\"planned_on\" IS NULL OR (\n    typeof(\"tasks\".\"planned_on\") = 'text'\n    AND \"tasks\".\"planned_on\" GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'\n    AND date(\"tasks\".\"planned_on\", '+0 days') IS \"tasks\".\"planned_on\"\n  )"
+        },
+        "tasks_recurrence": {
+          "name": "tasks_recurrence",
+          "value": "\"tasks\".\"recurrence\" IN ('daily', 'weekly', 'monthly')"
+        },
+        "tasks_recurrence_day": {
+          "name": "tasks_recurrence_day",
+          "value": "(\"tasks\".\"recurrence\" IS NOT 'monthly' AND \"tasks\".\"recurrence_day\" IS NULL) OR (\n    \"tasks\".\"recurrence\" IS 'monthly'\n    AND typeof(\"tasks\".\"recurrence_day\") = 'integer'\n    AND \"tasks\".\"recurrence_day\" BETWEEN 1 AND 31\n  )"
+        },
+        "tasks_revision": {
+          "name": "tasks_revision",
+          "value": "typeof(\"tasks\".\"revision\") = 'integer' AND \"tasks\".\"revision\" BETWEEN 1 AND 9007199254740991"
+        },
+        "tasks_created_at": {
+          "name": "tasks_created_at",
+          "value": "typeof(\"tasks\".\"created_at\") = 'integer' AND \"tasks\".\"created_at\" BETWEEN 0 AND 9007199254740991"
+        },
+        "tasks_updated_at": {
+          "name": "tasks_updated_at",
+          "value": "typeof(\"tasks\".\"updated_at\") = 'integer' AND \"tasks\".\"updated_at\" BETWEEN 0 AND 9007199254740991"
+        },
+        "tasks_closed_at": {
+          "name": "tasks_closed_at",
+          "value": "\"tasks\".\"closed_at\" IS NULL OR (\n    typeof(\"tasks\".\"closed_at\") = 'integer' AND \"tasks\".\"closed_at\" BETWEEN 0 AND 9007199254740991 AND \"tasks\".\"status\" IN ('done', 'cancelled')\n  )"
+        }
+      }
+    }
+  },
+  "views": {},
+  "enums": {},
+  "_meta": {
+    "schemas": {},
+    "tables": {},
+    "columns": {}
+  },
+  "internal": {
+    "indexes": {}
+  }
+}
