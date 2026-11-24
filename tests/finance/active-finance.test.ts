@@ -78,3 +78,50 @@ test("stores active records without posting and settles a pending movement once"
   ).toEqual(settled);
   expect(listMovements(db).items).toHaveLength(1);
 });
+
+test("keeps a pending card payment until its funding account is supplied", () => {
+  db = openDatabase(":memory:");
+  const card = createAccount(db, {
+    key: "card",
+    name: "Card",
+    kind: "liability",
+    currency: "MXN",
+  });
+  const bank = createAccount(db, {
+    key: "bank",
+    name: "Bank",
+    kind: "asset",
+    currency: "MXN",
+  });
+  const record = {
+    kind: "pending",
+    label: "Card payment",
+    movement: {
+      kind: "payment",
+      debitAccountId: card.id,
+      currency: "MXN",
+      amountMinor: "150",
+      effectiveOn: "2026-11-24",
+    },
+  };
+  const pending = saveActiveFinance(db, { record });
+  const request = { id: pending.id, expectedRevision: pending.revision };
+  expect(() => settlePendingFinance(db as Database, request)).toThrow(
+    /funding account/,
+  );
+  expect(listMovements(db).items).toHaveLength(0);
+  const funded = saveActiveFinance(db, {
+    ...request,
+    record: {
+      ...record,
+      movement: { ...record.movement, creditAccountId: bank.id },
+    },
+  });
+  expect(
+    settlePendingFinance(db, {
+      id: funded.id,
+      expectedRevision: funded.revision,
+    }).movementId,
+  ).not.toBeNull();
+  expect(listMovements(db).items).toHaveLength(1);
+});

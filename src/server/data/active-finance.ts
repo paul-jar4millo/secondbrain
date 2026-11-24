@@ -25,22 +25,27 @@ const minor = z
       !minorPattern.test(value) || BigInt(value) <= 9223372036854775807n,
   );
 const positiveMinor = recordMovementSchema.shape.amountMinor.unwrap();
-const pendingMovementSchema = z.strictObject({
-  kind: z.enum([
-    "opening",
-    "transfer",
-    "payment",
-    "income",
-    "expense",
-    "refund",
-  ]),
-  debitAccountId: idSchema,
-  creditAccountId: idSchema,
-  currency: recordMovementSchema.shape.currency.unwrap(),
-  amountMinor: positiveMinor,
-  effectiveOn: recordMovementSchema.shape.effectiveOn,
-  memo: recordMovementSchema.shape.memo,
-});
+const pendingMovementSchema = z
+  .strictObject({
+    kind: z.enum([
+      "opening",
+      "transfer",
+      "payment",
+      "income",
+      "expense",
+      "refund",
+    ]),
+    debitAccountId: idSchema,
+    creditAccountId: idSchema.optional(),
+    currency: recordMovementSchema.shape.currency.unwrap(),
+    amountMinor: positiveMinor,
+    effectiveOn: recordMovementSchema.shape.effectiveOn,
+    memo: recordMovementSchema.shape.memo,
+  })
+  .refine(
+    (value) => value.kind === "payment" || value.creditAccountId !== undefined,
+    "Credit account is required",
+  );
 export const activeFinanceRecordSchema = z.discriminatedUnion("kind", [
   z
     .strictObject({
@@ -230,6 +235,12 @@ export function settlePendingFinance(db: Database, raw: unknown) {
       if (row.movementId !== null && row.revision === expectedRevision + 1)
         return row;
       assertEditable(row, expectedRevision);
+      if (row.record.movement.creditAccountId === undefined) {
+        throw new DataError(
+          "VALIDATION_ERROR",
+          "Set the funding account on this pending payment before settling it",
+        );
+      }
       const movement = recordMovement(db, {
         ...row.record.movement,
         key: `pending-finance:${id}`,

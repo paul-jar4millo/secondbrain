@@ -128,7 +128,9 @@ export type PlannedActiveFinanceRecord =
       accountRef?: string;
     })
   | (Omit<Extract<ActiveFinanceRecord, { kind: "pending" }>, "movement"> & {
-      movement: PlannedFinanceMovement;
+      movement: Omit<PlannedFinanceMovement, "creditAccountRef"> & {
+        creditAccountRef?: string;
+      };
     });
 
 export interface FinanceImportPlan {

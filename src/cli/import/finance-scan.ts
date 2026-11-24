@@ -837,15 +837,7 @@ function processStructuredNote(
     }
 
     const absMinor = amount < 0n ? -amount : amount;
-    if (txType === "payment") {
-      if (status === "pending") {
-        err(
-          "missing-reference",
-          "Pending payment requires a funding account.",
-          rawId,
-        );
-        continue;
-      }
+    if (txType === "payment" && status === "posted") {
       skippedPaymentCount++;
       skippedPaymentTotalMinor += absMinor;
       continue;
@@ -878,6 +870,31 @@ function processStructuredNote(
       ctx,
     );
     if (memo === undefined) continue;
+
+    if (txType === "payment") {
+      activeRecords.push({
+        kind: "pending",
+        legacyId: rawId,
+        label: descResult.value,
+        movement: {
+          idempotencyKey: buildFinanceImportKey("mov-s", rawId, [
+            "structured-tx",
+            currency,
+            rawId,
+          ]),
+          sourceKind: "structured-tx",
+          sourcePath: relativePath,
+          legacyId: rawId,
+          kind: "payment",
+          debitAccountRef: card.accountRef,
+          currency,
+          amountMinor: absMinor.toString(),
+          effectiveOn: entry.date,
+          memo,
+        },
+      });
+      continue;
+    }
 
     // Ledger `income` only debits assets, so card cashback/reversals post as `refund` crediting Expense:<category>.
     const category =

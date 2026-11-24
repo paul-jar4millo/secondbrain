@@ -397,7 +397,9 @@ export async function applyFinanceImport(
               movement: {
                 kind,
                 debitAccountId: accountId(debitAccountRef),
-                creditAccountId: accountId(creditAccountRef),
+                ...(creditAccountRef !== undefined && {
+                  creditAccountId: accountId(creditAccountRef),
+                }),
                 currency,
                 amountMinor,
                 effectiveOn,
