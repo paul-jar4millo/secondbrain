@@ -124,6 +124,33 @@ files. An interrupted run can resume against the same notes checkout and
 database using `vault-import-manifest.json` in `SB_IMPORT_STATE_DIR`, which
 defaults to `SB_DATA_DIR`.
 
+### Offline legacy finance import
+
+With the server stopped, inspect a frozen, read-only copy of the legacy finance
+sources (a vault root or finance directory containing `Datos-financieros.md`
+and/or typed finance notes). Dry-run is the default.
+
+```sh
+sb import finance --source /path/to/legacy-vault-copy
+```
+
+Review the accounts, opening and regular movements, excluded items (such as
+cash projections, obligations, or unfunded entries), and any warnings or
+blocking errors. When ready, run with `--apply` against a fresh finance ledger
+in `SB_DATA_DIR`. Pass `--expected-balances <file>` to verify the imported
+account balances inside the same transaction; any mismatch rolls back all
+ledger writes and exits non-zero.
+
+```sh
+SB_DATA_DIR=/path/to/data \
+  sb import finance --source /path/to/legacy-vault-copy --apply \
+  --expected-balances /path/to/expected-balances.json
+```
+
+`--apply` writes `finance-import-manifest.json` under `SB_IMPORT_STATE_DIR`
+(defaults to `SB_DATA_DIR`) so an already-applied snapshot is idempotent on
+rerun.
+
 ## Deploy
 
 The server ships as a container image (`ghcr.io/paul-jar4millo/secondbrain-mcp`)
