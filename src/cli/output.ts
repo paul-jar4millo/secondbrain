@@ -67,6 +67,30 @@ const listColumns: Record<string, [label: string, field: string][]> = {
     ["Due", "dueOn"],
     ["Revision", "revision"],
   ],
+  run_events: [
+    ["Seq", "seq"],
+    ["Kind", "kind"],
+    ["Detail", "payload"],
+  ],
+  finance_accounts: [
+    ["ID", "id"],
+    ["Name", "name"],
+    ["Kind", "kind"],
+    ["Currency", "currency"],
+    ["Balance (minor)", "balanceMinor"],
+    ["Closed at", "closedAt"],
+  ],
+  finance_movements: [
+    ["ID", "id"],
+    ["Date", "effectiveOn"],
+    ["Kind", "kind"],
+    ["Debit", "debitAccountId"],
+    ["Credit", "creditAccountId"],
+    ["Currency", "currency"],
+    ["Amount (minor)", "amountMinor"],
+    ["Reverses", "reversesId"],
+    ["Memo", "memo"],
+  ],
 };
 
 function fields(result: Result) {
@@ -74,6 +98,11 @@ function fields(result: Result) {
 }
 
 export function formatResult(tool: string, result: Result) {
+  if (tool === "delegate") return cell(result.id);
+  if (tool === "run_log_header") return `Run ${cell(result.id)}`;
+  if (tool === "run_event") {
+    return [result.seq, result.kind, result.payload].map(cell).join("  ");
+  }
   const columns = listColumns[tool];
   if (columns && Array.isArray(result.items)) {
     const rows = result.items.map((item) =>
@@ -85,6 +114,7 @@ export function formatResult(tool: string, result: Result) {
           rows,
         )
       : "No results.";
+    if (tool === "run_events") return `Run ${cell(result.runId)}\n${list}`;
     return typeof result.nextCursor === "string"
       ? `${list}\n\nNext cursor: ${cell(result.nextCursor)}`
       : list;

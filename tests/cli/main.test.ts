@@ -536,3 +536,204 @@ it("keeps the command result when closing the client fails", async () => {
     closeSpy.mockRestore();
   }
 });
+
+it("creates and closes accounts, lists balances and movements, and records idempotently", async () => {
+  async function create(name: string, kind: string) {
+    return json([
+      "finance",
+      "account",
+      "create",
+      "--name",
+      name,
+      "--kind",
+      kind,
+      "--currency",
+      "KWD",
+      "--idempotency-key",
+      name,
+    ]);
+  }
+  const cash = await create("Cash", "asset");
+  const equity = await create("Equity", "equity");
+  const closeable = await create("Unused", "asset");
+  const base = [
+    "finance",
+    "record",
+    "--kind",
+    "opening",
+    "--currency",
+    "KWD",
+    "--debit-account-id",
+    String(cash.id),
+    "--credit-account-id",
+    String(equity.id),
+    "--effective-on",
+    "2099-01-02",
+    "--memo",
+    "Opening fixture",
+    "--idempotency-key",
+    "opening",
+  ];
+  const posted = await json([...base, "--amount", "9007199254740.993"]);
+  expect(posted).toMatchObject({
+    amountMinor: "9007199254740993",
+    memo: "Opening fixture",
+  });
+  expect(await json([...base, "--amount-minor", "9007199254740993"])).toEqual(
+    posted,
+  );
+  expect(await run([...base, "--amount", "1.0001"])).toMatchObject({
+    code: 2,
+    stderr: expect.stringMatching(/--amount.*3/),
+  });
+  expect(
+    await run([...base, "--amount", "9223372036854775.808"]),
+  ).toMatchObject({
+    code: 2,
+    stderr: expect.stringMatching(/--amount\..*64 bits/),
+  });
+  expect(
+    await run([...base, "--amount", "1", "--amount-minor", "1"]),
+  ).toMatchObject({
+    code: 2,
+    stderr: expect.stringContaining("--amount-minor"),
+  });
+  expect(await run([...base, "--amount", "1"])).toMatchObject({
+    code: 1,
+    stderr: expect.stringContaining("CONFLICT"),
+  });
+
+  const accountList = ["finance", "accounts", "--as-of", "2099-01-02"];
+  const page = await json([...accountList, "--limit", "1"]);
+  expect(page).toMatchObject({
+    items: [{ id: cash.id, balanceMinor: "9007199254740993" }],
+    nextCursor: expect.any(String),
+  });
+  expect(
+    await json([...accountList, "--limit", "1", "--cursor", page.nextCursor]),
+  ).toMatchObject({
+    items: [{ id: equity.id }],
+  });
+  expect(
+    await json(["finance", "accounts", "--as-of", "2099-01-01"]),
+  ).toMatchObject({
+    items: expect.arrayContaining([
+      expect.objectContaining({ id: cash.id, balanceMinor: "0" }),
+    ]),
+  });
+  expect((await run(accountList)).stdout).toMatch(
+    /Balance \(minor\)[\s\S]+Cash.*9007199254740993/,
+  );
+
+  const reversal = await json([
+    "finance",
+    "record",
+    "--kind",
+    "reversal",
+    "--reverses-id",
+    String(posted.id),
+    "--effective-on",
+    "2099-01-03",
+    "--idempotency-key",
+    "correction",
+  ]);
+  expect(reversal).toMatchObject({
+    reversesId: posted.id,
+    creditAccountId: cash.id,
+  });
+  const movements = [
+    "finance",
+    "movements",
+    "--account",
+    String(cash.id),
+    "--from",
+    "2099-01-01",
+    "--to",
+    "2099-01-02",
+  ];
+  expect(await json(movements)).toEqual({ items: [posted], nextCursor: null });
+  expect((await run(movements)).stdout).toMatch(
+    /Amount \(minor\)[\s\S]+opening/,
+  );
+  expect(
+    await json([
+      "finance",
+      "account",
+      "close",
+      String(closeable.id),
+      "--idempotency-key",
+      "close-unused",
+    ]),
+  ).toMatchObject({ id: closeable.id, closedAt: expect.any(Number) });
+});
+
+it("explains finance amount, currency and date-range mistakes precisely", async () => {
+  const record = (...flags: string[]) => [
+    "finance",
+    "record",
+    "--kind",
+    "opening",
+    "--debit-account-id",
+    "1",
+    "--credit-account-id",
+    "2",
+    "--effective-on",
+    "2099-01-02",
+    "--idempotency-key",
+    "precision",
+    ...flags,
+  ];
+  const cases: [string[], RegExp][] = [
+    [
+      record("--currency", "MXN", "--amount", "0"),
+      /^--amount must be a positive decimal string\.$/m,
+    ],
+    [
+      record("--currency", "MXN", "--amount", "0.00"),
+      /^--amount must be a positive decimal string\.$/m,
+    ],
+    [
+      record("--currency", "MXN", "--amount", "100000000000000000.00"),
+      /Invalid --amount\..*fits 64 bits/,
+    ],
+    [
+      record("--currency", "MXN", "--amount-minor", "10000000000000000000"),
+      /Invalid --amount-minor\..*fits 64 bits/,
+    ],
+    [
+      record("--currency", "mxn", "--amount", "10"),
+      /Invalid --currency\..*three-letter uppercase/,
+    ],
+    [
+      record("--currency", "US", "--amount", "10"),
+      /Invalid --currency\..*three-letter uppercase/,
+    ],
+    [
+      record("--currency", "XXX", "--amount", "10"),
+      /Use --amount-minor for other codes/,
+    ],
+    [
+      record("--currency", "MXN"),
+      /Invalid --amount or --amount-minor\. Required/,
+    ],
+    [
+      ["finance", "movements", "--from", "invalid", "--to", "2026-11-23"],
+      /Invalid --from\./,
+    ],
+    [
+      ["finance", "movements", "--from", "2026-11-23", "--to", "2026-02-30"],
+      /Invalid --to\./,
+    ],
+    [
+      ["finance", "movements", "--from", "2026-11-23", "--to", "2026-11-22"],
+      /^--from must be on or before --to\.$/m,
+    ],
+  ];
+  for (const [args, message] of cases) {
+    const result = await run(args, { config: {} });
+    expect(result, args.join(" ")).toMatchObject({
+      code: 2,
+      stderr: expect.stringMatching(message),
+    });
+  }
+});
