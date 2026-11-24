@@ -67,6 +67,25 @@ const listColumns: Record<string, [label: string, field: string][]> = {
     ["Due", "dueOn"],
     ["Revision", "revision"],
   ],
+  finance_accounts: [
+    ["ID", "id"],
+    ["Name", "name"],
+    ["Kind", "kind"],
+    ["Currency", "currency"],
+    ["Balance (minor)", "balanceMinor"],
+    ["Closed at", "closedAt"],
+  ],
+  finance_movements: [
+    ["ID", "id"],
+    ["Date", "effectiveOn"],
+    ["Kind", "kind"],
+    ["Debit", "debitAccountId"],
+    ["Credit", "creditAccountId"],
+    ["Currency", "currency"],
+    ["Amount (minor)", "amountMinor"],
+    ["Reverses", "reversesId"],
+    ["Memo", "memo"],
+  ],
 };
 
 function fields(result: Result) {

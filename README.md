@@ -90,6 +90,18 @@ For project and task updates, pass the current `revision` to `--revision`.
 Use the owner token for `sb notes sync resume`, which prints the service
 status after the retry.
 
+### Finance commands
+
+```sh
+sb finance accounts --as-of 2026-11-23
+sb finance movements --account 1 --from 2026-11-01 --to 2026-11-23
+sb finance account create --name Checking --kind asset --currency MXN --idempotency-key checking
+sb finance account create --name Equity --kind equity --currency MXN --idempotency-key equity
+sb finance record --kind opening --debit-account-id 1 --credit-account-id 2 --currency MXN --amount 125.50 --effective-on 2026-11-23 --idempotency-key opening-checking
+sb finance record --kind reversal --reverses-id 1 --effective-on 2026-11-23 --idempotency-key reverse-opening
+sb finance account close 1 --idempotency-key close-checking
+```
+
 ### Offline legacy vault import
 
 With the server stopped, inspect a frozen, read-only copy of the legacy vault.
