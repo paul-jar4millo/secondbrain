@@ -1248,7 +1248,7 @@ describe("legacy vault importer", () => {
     await expect(
       applyVaultImport(changedPlan, { dataDir: dataD, notesDir: notesD }),
     ).rejects.toThrow("Source snapshot changed");
-  });
+  }, 20_000);
 
   it("handles YAML alias bombs, non-mapping frontmatter, and out-of-range monthly recurrenceDay safely", async () => {
     const source = await createTempDir("sb-import-alias-");

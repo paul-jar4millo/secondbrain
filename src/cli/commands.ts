@@ -39,6 +39,7 @@ const options = {
   "due-before": stringOption,
   source: stringOption,
   apply: { type: "boolean" },
+  "expected-balances": stringOption,
 } as const;
 
 function parseOptions(args: string[]) {
@@ -56,7 +57,7 @@ type ToolArguments = Record<string, unknown>;
 
 interface Command {
   tool?: string;
-  offline?: "import-vault";
+  offline?: "import-vault" | "import-finance";
   schema: z.ZodType<ToolArguments>;
   operand?: string;
   flags?: readonly (keyof Values)[];
@@ -111,6 +112,15 @@ const importVaultSchema = z.strictObject({
     .trim()
     .min(1, "--source must be a nonblank directory path"),
   apply: z.boolean().default(false),
+});
+const importFinanceSchema = z.strictObject({
+  source: z.string().trim().min(1, "--source must be a nonblank path"),
+  apply: z.boolean().default(false),
+  expectedBalances: z
+    .string()
+    .trim()
+    .min(1, "--expected-balances must be a nonblank file path")
+    .optional(),
 });
 
 const commands: Record<string, Command> = {
@@ -228,6 +238,19 @@ const commands: Record<string, Command> = {
       apply: values.apply ?? false,
     }),
   },
+  "import finance": {
+    offline: "import-finance",
+    schema: importFinanceSchema,
+    flags: ["source", "apply", "expected-balances"],
+    usage: "--source <path> [--apply] [--expected-balances <file>]",
+    input: (values) => ({
+      source: values.source,
+      apply: values.apply ?? false,
+      ...(values["expected-balances"] !== undefined && {
+        expectedBalances: values["expected-balances"],
+      }),
+    }),
+  },
 };
 
 function synopsis(name: string, { operand, usage }: Command) {
@@ -248,8 +271,9 @@ function help(entries: [string, Command][]) {
     "Online commands use SB_MCP_URL (full /mcp URL) and SB_MCP_TOKEN_FILE",
     "(file containing the role's Bearer token).",
     "",
-    "Offline import (`sb import vault`) runs with the server stopped. Dry-run",
-    "is the default; pass --apply with SB_DATA_DIR and SB_NOTES_DIR set.",
+    "Offline import (`sb import vault`, `sb import finance`) runs with the server",
+    "stopped. Dry-run is the default; pass --apply with SB_DATA_DIR (and SB_NOTES_DIR",
+    "for vault import) set.",
     "",
     "Notes write reads stdin unless --file is supplied. Omit --hash or pass",
     "--hash null to create a note. For edits, use the hash from notes read.",
@@ -267,6 +291,7 @@ const flagByField: Record<string, string> = {
   dueOn: "--due-on",
   plannedOn: "--planned-on",
   dueBefore: "--due-before",
+  expectedBalances: "--expected-balances",
 };
 
 function validationMessage(error: z.ZodError, operand: string | undefined) {
@@ -296,6 +321,14 @@ type ParsedCommand =
       kind: "import-vault";
       source: string;
       apply: boolean;
+      json: boolean;
+    }
+  | {
+      help?: undefined;
+      kind: "import-finance";
+      source: string;
+      apply: boolean;
+      expectedBalances?: string;
       json: boolean;
     };
 
@@ -341,9 +374,20 @@ export function parseCommand(argv: string[]): ParsedCommand {
   );
   if (!data.success)
     throw new Error(validationMessage(data.error, command.operand));
-  if (command.offline === "import-vault") {
+  if (command.offline === "import-finance") {
     return {
-      kind: "import-vault",
+      kind: "import-finance",
+      source: String(data.data.source),
+      apply: Boolean(data.data.apply),
+      ...(data.data.expectedBalances !== undefined && {
+        expectedBalances: String(data.data.expectedBalances),
+      }),
+      json: values.json ?? false,
+    };
+  }
+  if (command.offline) {
+    return {
+      kind: command.offline,
       source: String(data.data.source),
       apply: Boolean(data.data.apply),
       json: values.json ?? false,
