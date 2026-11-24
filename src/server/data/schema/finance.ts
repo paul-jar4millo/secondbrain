@@ -183,6 +183,11 @@ export const financeImportState = sqliteTable(
   {
     id: integer().primaryKey(),
     snapshotDigest: text("snapshot_digest").notNull(),
+    activeRecordsImported: integer("active_records_imported", {
+      mode: "boolean",
+    })
+      .notNull()
+      .default(false),
   },
   (table) => [check("finance_import_state_singleton", sql`${table.id} = 1`)],
 );

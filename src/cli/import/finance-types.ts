@@ -1,4 +1,5 @@
 /** Shared types for the offline legacy finance importer. */
+import type { ActiveFinanceRecord } from "../../server/data/active-finance.js";
 import type { AccountKind, MovementKind } from "../../server/data/finance.js";
 
 export type LegacyFinanceSourceKind =
@@ -118,6 +119,20 @@ export interface PlannedFinanceMovement {
   memo: string | null;
 }
 
+export type PlannedActiveFinanceRecord =
+  | (Omit<
+      Extract<ActiveFinanceRecord, { kind: "installment" }>,
+      "accountId"
+    > & { accountRef?: string })
+  | (Omit<Extract<ActiveFinanceRecord, { kind: "recurring" }>, "accountId"> & {
+      accountRef?: string;
+    })
+  | (Omit<Extract<ActiveFinanceRecord, { kind: "pending" }>, "movement"> & {
+      movement: Omit<PlannedFinanceMovement, "creditAccountRef"> & {
+        creditAccountRef?: string;
+      };
+    });
+
 export interface FinanceImportPlan {
   sourceRoot: string;
   sourceIsFile: boolean;
@@ -126,6 +141,7 @@ export interface FinanceImportPlan {
   sources: DiscoveredFinanceSource[];
   accounts: PlannedFinanceAccount[];
   movements: PlannedFinanceMovement[];
+  activeRecords: PlannedActiveFinanceRecord[];
   exclusions: FinanceExclusion[];
   warnings: FinanceImportWarning[];
   errors: FinanceImportErrorItem[];
@@ -165,6 +181,7 @@ export interface FinanceImportApplySummary {
   manifestPath: string;
   accountsCreated: number;
   movementsCreated: number;
+  activeRecordsCreated: number;
   accountsClosed: number;
   reconciliation?: FinanceReconciliation;
 }
@@ -184,6 +201,7 @@ export interface FinanceImportReport {
     openingMovements: number;
     regularMovements: number;
     totalMovements: number;
+    activeRecords: Record<PlannedActiveFinanceRecord["kind"], number>;
     accountsToClose: number;
     exclusions: number;
     exclusionsByCategory: Partial<Record<FinanceExclusionCategory, number>>;

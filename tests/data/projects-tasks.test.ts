@@ -54,7 +54,7 @@ test("initializes an empty file, applies connection settings, and reopens withou
       .prepare("SELECT count(*) FROM __drizzle_migrations")
       .pluck()
       .get(),
-  ).toBe(6);
+  ).toBe(7);
   expect(getProject(db, { id: project.id })).toEqual(project);
   expect(getTask(db, { id: task.id })).toEqual(task);
 });

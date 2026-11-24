@@ -1,3 +1,12 @@
+import {
+  activeFinanceRevisionSchema,
+  archiveActiveFinance,
+  listActiveFinance,
+  listActiveFinanceSchema,
+  saveActiveFinance,
+  saveActiveFinanceSchema,
+  settlePendingFinance,
+} from "../server/data/active-finance.js";
 import type { Database } from "../server/data/db.js";
 import {
   closeAccount,
@@ -16,6 +25,30 @@ import { tool } from "./tools.js";
 export function createFinanceTools(db: Database) {
   return new Map(
     Object.entries({
+      finance_active_records: tool(
+        "finance:read",
+        "List installment plans, recurring charges and pending movements",
+        listActiveFinanceSchema,
+        (input) => listActiveFinance(db, input),
+      ),
+      finance_save_active_record: tool(
+        "finance:write",
+        "Create or update an installment plan, recurring charge or pending movement",
+        saveActiveFinanceSchema,
+        (input) => saveActiveFinance(db, input),
+      ),
+      finance_archive_active_record: tool(
+        "finance:write",
+        "Archive an active finance record using its current revision",
+        activeFinanceRevisionSchema,
+        (input) => archiveActiveFinance(db, input),
+      ),
+      finance_settle_pending: tool(
+        "finance:write",
+        "Post a pending movement exactly once using its current revision",
+        activeFinanceRevisionSchema,
+        (input) => settlePendingFinance(db, input),
+      ),
       finance_accounts: tool(
         "finance:read",
         "List finance accounts with balances in minor units, through asOf inclusive when given",

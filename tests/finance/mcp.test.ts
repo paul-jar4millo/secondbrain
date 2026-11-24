@@ -14,6 +14,10 @@ const ownerToken = randomBytes(32).toString("base64url");
 const readerToken = randomBytes(32).toString("base64url");
 const notesToken = randomBytes(32).toString("base64url");
 const financeTools = [
+  "finance_active_records",
+  "finance_save_active_record",
+  "finance_archive_active_record",
+  "finance_settle_pending",
   "finance_accounts",
   "finance_create_account",
   "finance_close_account",
@@ -262,6 +266,7 @@ it("lists and enforces finance scopes per credential", async () => {
   });
   const reader = await connect(readerToken);
   expect((await reader.listTools()).tools.map(({ name }) => name)).toEqual([
+    "finance_active_records",
     "finance_accounts",
     "finance_movements",
   ]);
@@ -286,4 +291,27 @@ it("lists and enforces finance scopes per credential", async () => {
   for (const name of financeTools) {
     expect(await callError(notesOnly, name, {})).toBe("FORBIDDEN");
   }
+});
+
+it("edits and archives an installment plan through MCP", async () => {
+  const owner = await connect(ownerToken);
+  const record = {
+    kind: "installment",
+    label: "Laptop",
+    months: 12,
+    paid: 3,
+    monthlyMinor: "500",
+  };
+  const initial = await call(owner, "finance_save_active_record", { record });
+  const updated = await call(owner, "finance_save_active_record", {
+    id: initial.id,
+    expectedRevision: initial.revision,
+    record: { ...record, paid: 4 },
+  });
+  expect(updated.record).toMatchObject({ paid: 4 });
+  await call(owner, "finance_archive_active_record", {
+    id: updated.id,
+    expectedRevision: updated.revision,
+  });
+  expect((await call(owner, "finance_active_records")).items).toEqual([]);
 });

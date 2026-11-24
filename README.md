@@ -65,6 +65,19 @@ Grant `finance:read` to list accounts, balances, and movements. Grant
 `finance:write` to create or close accounts and record movements. Finance writes
 use an idempotency key. Correct a posted movement with a reversal.
 
+### Active finance records
+
+Use the MCP tools `finance_active_records` and
+`finance_save_active_record` for installment plans, recurring charges, and
+pending movements. List records to obtain their IDs and current revisions.
+Pass both values when replacing a record or archiving it through
+`finance_archive_active_record`. For installments, update the paid count
+and any explicitly tracked remaining amount together.
+
+Active records do not change posted balances. To post a pending movement,
+use `finance_settle_pending` with the ID and revision originally used for
+the request. Retrying those same values returns the existing result.
+
 ## sb CLI
 
 Set `SB_MCP_URL` to the full endpoint URL, such as

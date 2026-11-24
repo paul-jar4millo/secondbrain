@@ -9,6 +9,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import path from "node:path";
+import { saveActiveFinance } from "../../server/data/active-finance.js";
 import { type Database, openDatabase } from "../../server/data/db.js";
 import {
   type AccountWithBalance,
@@ -32,6 +33,7 @@ const financeTables = [
   "finance_accounts",
   "finance_movements",
   "finance_idempotency_keys",
+  "active_finance_records",
 ] as const;
 
 export interface ApplyFinanceOptions {
@@ -318,6 +320,7 @@ export async function applyFinanceImport(
 
   let accountsCreated = 0;
   let movementsCreated = 0;
+  let activeRecordsCreated = 0;
   let accountsClosed = 0;
   let rolledBack = false;
   let reconciliation: FinanceReconciliation | undefined;
@@ -326,8 +329,11 @@ export async function applyFinanceImport(
   try {
     const runAtomic = db.$client.transaction(() => {
       const completed = db.$client
-        .prepare<[], { snapshot_digest: string }>(
-          "SELECT snapshot_digest FROM finance_import_state WHERE id = 1",
+        .prepare<
+          [],
+          { snapshot_digest: string; active_records_imported: number }
+        >(
+          "SELECT snapshot_digest, active_records_imported FROM finance_import_state WHERE id = 1",
         )
         .get();
       if (completed) {
@@ -336,12 +342,20 @@ export async function applyFinanceImport(
             "Finance import already completed for a different source snapshot. Use a fresh destination to re-import.",
           );
         }
-        alreadyCompleted = true;
-        return;
+        if (completed.active_records_imported) {
+          alreadyCompleted = true;
+          return;
+        }
+      } else {
+        assertEmptyFinanceLedger(db);
       }
-      assertEmptyFinanceLedger(db);
       const accountIdsByRef = new Map<string, number>();
+      const accountExists = db.$client.prepare<[string, string]>(
+        "SELECT 1 FROM finance_accounts WHERE currency = ? AND name = ?",
+      );
       for (const p of plan.accounts) {
+        const exists =
+          completed && accountExists.get(p.currency, p.name) !== undefined;
         const acct = createAccount(db, {
           key: p.idempotencyKey,
           name: p.name,
@@ -349,9 +363,9 @@ export async function applyFinanceImport(
           currency: p.currency,
         });
         accountIdsByRef.set(p.ref, acct.id);
-        accountsCreated++;
+        if (!exists) accountsCreated++;
       }
-      for (const m of plan.movements) {
+      for (const m of completed ? [] : plan.movements) {
         const debitAccountId = accountIdsByRef.get(m.debitAccountRef);
         const creditAccountId = accountIdsByRef.get(m.creditAccountRef);
         if (debitAccountId === undefined || creditAccountId === undefined) {
@@ -371,6 +385,58 @@ export async function applyFinanceImport(
         });
         movementsCreated++;
       }
+      const accountId = (ref: string) => {
+        const id = accountIdsByRef.get(ref);
+        if (id === undefined)
+          throw new Error("Unresolved active finance account reference.");
+        return id;
+      };
+      for (const planned of plan.activeRecords) {
+        if (planned.kind === "pending") {
+          const {
+            kind,
+            debitAccountRef,
+            creditAccountRef,
+            currency,
+            amountMinor,
+            effectiveOn,
+            memo,
+          } = planned.movement;
+          saveActiveFinance(db, {
+            record: {
+              ...planned,
+              movement: {
+                kind,
+                debitAccountId: accountId(debitAccountRef),
+                ...(creditAccountRef !== undefined && {
+                  creditAccountId: accountId(creditAccountRef),
+                }),
+                currency,
+                amountMinor,
+                effectiveOn,
+                ...(memo !== null && { memo }),
+              },
+            },
+          });
+        } else {
+          const { accountRef, ...record } = planned;
+          saveActiveFinance(db, {
+            record: {
+              ...record,
+              ...(accountRef && { accountId: accountId(accountRef) }),
+            },
+          });
+        }
+        activeRecordsCreated++;
+      }
+      if (completed) {
+        db.$client
+          .prepare(
+            "UPDATE finance_import_state SET active_records_imported = 1 WHERE id = 1",
+          )
+          .run();
+        return;
+      }
       for (const p of plan.accounts) {
         if (!p.closed || !p.closeIdempotencyKey) continue;
         const accountId = accountIdsByRef.get(p.ref);
@@ -387,7 +453,7 @@ export async function applyFinanceImport(
       if (!result.ok) throw new ReconciliationRollbackError(result);
       db.$client
         .prepare(
-          "INSERT INTO finance_import_state (id, snapshot_digest) VALUES (1, ?)",
+          "INSERT INTO finance_import_state (id, snapshot_digest, active_records_imported) VALUES (1, ?, 1)",
         )
         .run(plan.snapshotDigest);
       return result;
@@ -401,6 +467,7 @@ export async function applyFinanceImport(
       rolledBack = true;
       accountsCreated = 0;
       movementsCreated = 0;
+      activeRecordsCreated = 0;
       accountsClosed = 0;
     }
   } finally {
@@ -423,6 +490,7 @@ export async function applyFinanceImport(
     manifestPath,
     accountsCreated,
     movementsCreated,
+    activeRecordsCreated,
     accountsClosed,
     ...(reconciliation && { reconciliation }),
   };
