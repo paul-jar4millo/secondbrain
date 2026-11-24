@@ -12,6 +12,7 @@ import type {
   FinanceImportPlan,
   FinanceImportWarning,
   FinanceWarningCode,
+  PlannedActiveFinanceRecord,
   PlannedFinanceAccount,
   PlannedFinanceMovement,
 } from "./finance-types.js";
@@ -527,6 +528,7 @@ function processStructuredNote(
   note: { relativePath: string; metadata: MetadataObject },
   collector: AccountCollector,
   movements: PlannedFinanceMovement[],
+  activeRecords: PlannedActiveFinanceRecord[],
   ctx: ScanContext,
   sourceDates: DateRange,
 ) {
@@ -775,16 +777,7 @@ function processStructuredNote(
     err,
   )) {
     const status = entry.status == null ? "posted" : normStr(entry.status);
-    if (status === "pending") {
-      ctx.exclude(
-        "pending-transaction",
-        relativePath,
-        `Pending card transaction (${String(entry.date ?? "undated")}, card=${String(entry.card ?? "unknown")}, amountMinor=${String(entry.amountMinor ?? "?")}) does not affect the legacy closing balance`,
-        { legacyId: rawId, label: trimStr(entry.desc) || undefined },
-      );
-      continue;
-    }
-    if (status !== "posted") {
+    if (status !== "posted" && status !== "pending") {
       err(
         "invalid-transaction",
         `Transaction "${rawId}" has unsupported status "${String(entry.status)}".`,
@@ -845,6 +838,14 @@ function processStructuredNote(
 
     const absMinor = amount < 0n ? -amount : amount;
     if (txType === "payment") {
+      if (status === "pending") {
+        err(
+          "missing-reference",
+          "Pending payment requires a funding account.",
+          rawId,
+        );
+        continue;
+      }
       skippedPaymentCount++;
       skippedPaymentTotalMinor += absMinor;
       continue;
@@ -892,22 +893,7 @@ function processStructuredNote(
     if (!categoryRef) continue;
 
     const isCharge = txType === "charge";
-    card.postedDelta += amount;
-    card.hasPostedTx = true;
-    if (card.earliestTxDate === null || entry.date < card.earliestTxDate) {
-      card.earliestTxDate = entry.date;
-    }
-    const cardAsOf = card.asOf ?? reconciledAt;
-    if (cardAsOf && entry.date > cardAsOf) {
-      ctx.warn(
-        "post-asof-transaction",
-        relativePath,
-        `Posted transaction "${rawId}" on ${entry.date} is dated after ${card.name} asOf (${cardAsOf}).`,
-        rawId,
-      );
-    }
-
-    movements.push({
+    const movement: PlannedFinanceMovement = {
       idempotencyKey: buildFinanceImportKey("mov-s", rawId, [
         "structured-tx",
         currency,
@@ -923,7 +909,32 @@ function processStructuredNote(
       amountMinor: absMinor.toString(),
       effectiveOn: entry.date,
       memo,
-    });
+    };
+    if (status === "pending") {
+      activeRecords.push({
+        kind: "pending",
+        legacyId: rawId,
+        label: descResult.value,
+        movement,
+      });
+      continue;
+    }
+    card.postedDelta += amount;
+    card.hasPostedTx = true;
+    if (card.earliestTxDate === null || entry.date < card.earliestTxDate) {
+      card.earliestTxDate = entry.date;
+    }
+    const cardAsOf = card.asOf ?? reconciledAt;
+    if (cardAsOf && entry.date > cardAsOf) {
+      ctx.warn(
+        "post-asof-transaction",
+        relativePath,
+        `Posted transaction "${rawId}" on ${entry.date} is dated after ${card.name} asOf (${cardAsOf}).`,
+        rawId,
+      );
+    }
+
+    movements.push(movement);
     recordDateRange(sourceDates, entry.date);
   }
 
@@ -1027,20 +1038,106 @@ function processStructuredNote(
     }
   };
 
-  excludeList("installments", "installment-plan", "installment", (e) => ({
-    label: trimStr(e.label) || undefined,
-    detail: `Installment plan (MSI) not represented in ledger (${String(e.paid ?? 0)}/${String(e.months ?? "?")} paid, monthlyMinor=${String(e.monthlyMinor ?? "?")}, remainingMinor=${String(e.remainingMinor ?? "?")}${e.card ? `, card=${String(e.card)}` : ""})`,
-  }));
-  excludeList("commitments", "recurring-charge", "commitment", (e) => ({
-    label: trimStr(e.label) || undefined,
-    detail: `Recurring/fixed charge not represented in ledger (${formatKeyValues(
-      [
-        ["amountMinor", e.amountMinor ?? "?"],
-        ["dayOfMonth", e.dayOfMonth],
-        ["card", e.card],
-      ],
-    )})`,
-  }));
+  for (const section of ["installments", "commitments"] as const) {
+    for (const { id: legacyId, entry } of iterKeyedEntries(
+      arrayField(section),
+      section,
+      "malformed-field",
+      err,
+    )) {
+      const label = validateName(entry.label);
+      const cardId = trimStr(entry.card);
+      const card = cardById.get(cardId);
+      if (!label.ok || (cardId && !card)) {
+        err(
+          "malformed-field",
+          "Active finance record has an invalid label or card.",
+          legacyId,
+        );
+        continue;
+      }
+      const base = {
+        legacyId,
+        label: label.value,
+        ...(card && { accountRef: card.accountRef }),
+      };
+      if (section === "installments") {
+        const months = entry.months;
+        const paid = entry.paid ?? 0;
+        const monthly = parseExactInteger(entry.monthlyMinor);
+        const remaining =
+          entry.remainingMinor == null
+            ? undefined
+            : parseExactInteger(entry.remainingMinor);
+        const original =
+          entry.originalMinor == null
+            ? undefined
+            : parseExactInteger(entry.originalMinor);
+        if (
+          typeof months !== "number" ||
+          !Number.isSafeInteger(months) ||
+          months < 1 ||
+          typeof paid !== "number" ||
+          !Number.isSafeInteger(paid) ||
+          paid < 0 ||
+          paid > months ||
+          monthly === null ||
+          monthly <= 0n ||
+          remaining === null ||
+          original === null ||
+          (remaining !== undefined && remaining < 0n) ||
+          (original !== undefined && original < 0n)
+        ) {
+          err(
+            "malformed-field",
+            "Invalid installment amount or progress.",
+            legacyId,
+          );
+          continue;
+        }
+        activeRecords.push({
+          ...base,
+          kind: "installment",
+          months,
+          paid,
+          monthlyMinor: monthly.toString(),
+          ...(remaining !== undefined && {
+            remainingMinor: remaining.toString(),
+          }),
+          ...(original !== undefined && { originalMinor: original.toString() }),
+          ...(typeof entry.estimated === "boolean" && {
+            estimated: entry.estimated,
+          }),
+        });
+      } else {
+        const amount = parseExactInteger(entry.amountMinor);
+        const day = entry.dayOfMonth;
+        if (
+          amount === null ||
+          amount <= 0n ||
+          (day != null &&
+            (typeof day !== "number" ||
+              !Number.isInteger(day) ||
+              day < 1 ||
+              day > 31))
+        ) {
+          err(
+            "malformed-field",
+            "Invalid recurring charge amount or day.",
+            legacyId,
+          );
+          continue;
+        }
+        activeRecords.push({
+          ...base,
+          kind: "recurring",
+          amountMinor: amount.toString(),
+          ...(typeof day === "number" && { dayOfMonth: day }),
+          ...(typeof entry.note === "string" && { note: entry.note }),
+        });
+      }
+    }
+  }
   excludeList("questions", "question", "question", (e) => ({
     detail: `Open finance question not represented in ledger${trimStr(e.text) ? `: ${trimStr(e.text)}` : ""}`,
   }));
@@ -1050,6 +1147,7 @@ function processTypedNotes(
   notes: ScannedTypedNote[],
   collector: AccountCollector,
   movements: PlannedFinanceMovement[],
+  activeRecords: PlannedActiveFinanceRecord[],
   ctx: ScanContext,
   sourceDates: DateRange,
 ) {
@@ -1181,7 +1279,7 @@ function processTypedNotes(
     const { relativePath, metadata, sb, body } = note;
     if (skipTombstone(note, "finance transaction")) continue;
     const status = normStr(metadata.status ?? sb.status);
-    if (status !== "confirmed") {
+    if (status !== "confirmed" && status !== "pending") {
       ctx.exclude(
         "pending-transaction",
         relativePath,
@@ -1371,14 +1469,7 @@ function processTypedNotes(
       continue;
     }
 
-    if (debitRef === account.ref) account.debits += amount;
-    if (creditRef === account.ref) account.credits += amount;
-    if (other) {
-      if (debitRef === other.ref) other.debits += amount;
-      if (creditRef === other.ref) other.credits += amount;
-    }
-
-    movements.push({
+    const movement: PlannedFinanceMovement = {
       idempotencyKey: buildFinanceImportKey("mov-t", legacyId, [
         "typed-tx",
         currency,
@@ -1394,7 +1485,25 @@ function processTypedNotes(
       amountMinor: amount.toString(),
       effectiveOn: rawDate,
       memo,
-    });
+    };
+    if (status === "pending") {
+      const label = validateName(titleCandidate);
+      activeRecords.push({
+        kind: "pending",
+        legacyId,
+        label: label.ok ? label.value : legacyId,
+        movement,
+      });
+      continue;
+    }
+    if (debitRef === account.ref) account.debits += amount;
+    if (creditRef === account.ref) account.credits += amount;
+    if (other) {
+      if (debitRef === other.ref) other.debits += amount;
+      if (creditRef === other.ref) other.credits += amount;
+    }
+
+    movements.push(movement);
     recordDateRange(sourceDates, rawDate);
   }
 
@@ -1416,6 +1525,33 @@ function processTypedNotes(
     const label = String(
       resolveDocumentTitle(relativePath, metadata, sb, body) ?? "",
     );
+    if (note.kind === "obligation") {
+      const amount = parseExactInteger(metadata.amountMinor ?? sb.amountMinor);
+      const dueOn = metadata.dueDate ?? sb.dueDate;
+      const recurrence = trimStr(metadata.recurrence ?? sb.recurrence);
+      if (
+        amount === null ||
+        amount <= 0n ||
+        (dueOn != null && !isValidDay(dueOn))
+      ) {
+        ctx.err(
+          "malformed-field",
+          relativePath,
+          "Invalid recurring obligation amount or due date.",
+          legacyId,
+        );
+        continue;
+      }
+      activeRecords.push({
+        kind: "recurring",
+        legacyId,
+        label: label || legacyId,
+        amountMinor: amount.toString(),
+        ...(isValidDay(dueOn) && { dueOn }),
+        ...(recurrence && { recurrence }),
+      });
+      continue;
+    }
     const parts = formatKeyValues(
       note.kind === "statement"
         ? [
@@ -1683,11 +1819,26 @@ export async function scanLegacyFinance(
       `Multiple structured finance documents found (${structuredNotes.map((n) => n.relativePath).join(", ")}); pass one authoritative --source.`,
     );
   }
+  const activeRecords: PlannedActiveFinanceRecord[] = [];
   for (const note of structuredNotes) {
-    processStructuredNote(note, collector, movements, ctx, structuredDates);
+    processStructuredNote(
+      note,
+      collector,
+      movements,
+      activeRecords,
+      ctx,
+      structuredDates,
+    );
   }
   if (typedNotes.length > 0) {
-    processTypedNotes(typedNotes, collector, movements, ctx, typedDates);
+    processTypedNotes(
+      typedNotes,
+      collector,
+      movements,
+      activeRecords,
+      ctx,
+      typedDates,
+    );
   }
 
   const seenAccountKey = new Map<string, PlannedFinanceAccount>();
@@ -1780,6 +1931,7 @@ export async function scanLegacyFinance(
     sources,
     accounts,
     movements,
+    activeRecords,
     exclusions,
     warnings,
     errors,

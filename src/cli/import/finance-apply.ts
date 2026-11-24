@@ -9,6 +9,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import path from "node:path";
+import { saveActiveFinance } from "../../server/data/active-finance.js";
 import { type Database, openDatabase } from "../../server/data/db.js";
 import {
   type AccountWithBalance,
@@ -32,6 +33,7 @@ const financeTables = [
   "finance_accounts",
   "finance_movements",
   "finance_idempotency_keys",
+  "active_finance_records",
 ] as const;
 
 export interface ApplyFinanceOptions {
@@ -318,6 +320,7 @@ export async function applyFinanceImport(
 
   let accountsCreated = 0;
   let movementsCreated = 0;
+  let activeRecordsCreated = 0;
   let accountsClosed = 0;
   let rolledBack = false;
   let reconciliation: FinanceReconciliation | undefined;
@@ -371,6 +374,48 @@ export async function applyFinanceImport(
         });
         movementsCreated++;
       }
+      const accountId = (ref: string) => {
+        const id = accountIdsByRef.get(ref);
+        if (id === undefined)
+          throw new Error("Unresolved active finance account reference.");
+        return id;
+      };
+      for (const planned of plan.activeRecords) {
+        if (planned.kind === "pending") {
+          const {
+            kind,
+            debitAccountRef,
+            creditAccountRef,
+            currency,
+            amountMinor,
+            effectiveOn,
+            memo,
+          } = planned.movement;
+          saveActiveFinance(db, {
+            record: {
+              ...planned,
+              movement: {
+                kind,
+                debitAccountId: accountId(debitAccountRef),
+                creditAccountId: accountId(creditAccountRef),
+                currency,
+                amountMinor,
+                effectiveOn,
+                ...(memo !== null && { memo }),
+              },
+            },
+          });
+        } else {
+          const { accountRef, ...record } = planned;
+          saveActiveFinance(db, {
+            record: {
+              ...record,
+              ...(accountRef && { accountId: accountId(accountRef) }),
+            },
+          });
+        }
+        activeRecordsCreated++;
+      }
       for (const p of plan.accounts) {
         if (!p.closed || !p.closeIdempotencyKey) continue;
         const accountId = accountIdsByRef.get(p.ref);
@@ -401,6 +446,7 @@ export async function applyFinanceImport(
       rolledBack = true;
       accountsCreated = 0;
       movementsCreated = 0;
+      activeRecordsCreated = 0;
       accountsClosed = 0;
     }
   } finally {
@@ -423,6 +469,7 @@ export async function applyFinanceImport(
     manifestPath,
     accountsCreated,
     movementsCreated,
+    activeRecordsCreated,
     accountsClosed,
     ...(reconciliation && { reconciliation }),
   };

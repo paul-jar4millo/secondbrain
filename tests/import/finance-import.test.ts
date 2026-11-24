@@ -18,6 +18,7 @@ import {
 import { scanLegacyFinance } from "../../src/cli/import/finance-scan.js";
 import type { FinanceImportReport } from "../../src/cli/import/finance-types.js";
 import { main } from "../../src/cli/main.js";
+import { listActiveFinance } from "../../src/server/data/active-finance.js";
 import { openDatabase } from "../../src/server/data/db.js";
 import * as financeData from "../../src/server/data/finance.js";
 import {
@@ -325,11 +326,13 @@ describe("legacy finance importer", () => {
     ).toHaveLength(1);
 
     // Both cash[] entries excluded as cash-flow-projection; 2 payments summarized as 1 unfunded-card-payment.
+    expect(report.counts.activeRecords).toEqual({
+      installment: 1,
+      recurring: 1,
+      pending: 1,
+    });
     expect(report.counts.exclusionsByCategory).toMatchObject({
-      "installment-plan": 1,
-      "recurring-charge": 1,
       statement: 3,
-      "pending-transaction": 1,
       "cash-flow-projection": 2,
       "unfunded-card-payment": 1,
       "legacy-receipts": 1,
@@ -440,6 +443,25 @@ describe("legacy finance importer", () => {
       });
     } finally {
       db.$client.close();
+    }
+
+    const active = openDatabase(dbPath);
+    try {
+      expect(
+        listActiveFinance(active, {}).items.map(({ record }) => record),
+      ).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            kind: "installment",
+            legacyId: "m01",
+            paid: 2,
+          }),
+          expect.objectContaining({ kind: "recurring", legacyId: "c01" }),
+          expect.objectContaining({ kind: "pending", legacyId: "t006" }),
+        ]),
+      );
+    } finally {
+      active.$client.close();
     }
 
     // A lost JSON report must not make a committed import unrecoverable.
@@ -647,10 +669,13 @@ describe("legacy finance importer", () => {
         sourcePath: "02-Areas/Finanzas/App/acc-savings.md",
       }),
     );
+    expect(report.counts.activeRecords).toEqual({
+      installment: 0,
+      recurring: 1,
+      pending: 1,
+    });
     expect(report.counts.exclusionsByCategory).toMatchObject({
-      "pending-transaction": 1,
       statement: 1,
-      "recurring-charge": 1,
       tombstone: 1,
     });
 

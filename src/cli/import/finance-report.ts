@@ -44,6 +44,8 @@ export function buildFinanceImportReport(
       (exclusionsByCategory[exclusion.category] ?? 0) + 1;
   }
 
+  const activeRecords = { installment: 0, recurring: 0, pending: 0 };
+  for (const record of plan.activeRecords) activeRecords[record.kind]++;
   let ok = plan.errors.length === 0;
   let failureSummary: string | undefined;
   if (plan.errors.length > 0) {
@@ -68,6 +70,7 @@ export function buildFinanceImportReport(
       openingMovements,
       regularMovements: plan.movements.length - openingMovements,
       totalMovements: plan.movements.length,
+      activeRecords,
       accountsToClose: plan.accounts.filter((account) => account.closed).length,
       exclusions: plan.exclusions.length,
       exclusionsByCategory,
@@ -133,6 +136,10 @@ export function formatFinanceImportReport(report: FinanceImportReport): string {
     `  Accounts: ${report.counts.totalAccounts} (${report.counts.legacyAccounts} legacy, ${report.counts.contraAccounts} ledger contra)`,
     `  Movements: ${report.counts.totalMovements} (${report.counts.openingMovements} opening, ${report.counts.regularMovements} regular)`,
   ];
+  const active = report.counts.activeRecords;
+  lines.push(
+    `  Active records: ${active.installment} installments, ${active.recurring} recurring charges, ${active.pending} pending movements`,
+  );
   if (report.counts.accountsToClose > 0) {
     lines.push(`  Accounts to close: ${report.counts.accountsToClose}`);
   }
@@ -242,6 +249,7 @@ export function formatFinanceImportReport(report: FinanceImportReport): string {
       lines.push(
         `  Accounts created: ${report.apply.accountsCreated}`,
         `  Movements created: ${report.apply.movementsCreated}`,
+        `  Active records created: ${report.apply.activeRecordsCreated}`,
       );
       if (report.apply.accountsClosed > 0) {
         lines.push(`  Accounts closed: ${report.apply.accountsClosed}`);
