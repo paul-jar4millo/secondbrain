@@ -9,7 +9,6 @@ import {
   writeFile,
 } from "node:fs/promises";
 import path from "node:path";
-import SQLite from "better-sqlite3";
 import { type Database, openDatabase } from "../../server/data/db.js";
 import {
   type AccountWithBalance,
@@ -145,7 +144,7 @@ async function writeManifest(
   }
 }
 
-async function assertEmptyFinanceLedger(databasePath: string): Promise<void> {
+async function assertDatabaseFile(databasePath: string): Promise<void> {
   const info = await lstat(databasePath).catch((error: unknown) => {
     if (!isMissing(error)) throw error;
   });
@@ -155,28 +154,17 @@ async function assertEmptyFinanceLedger(databasePath: string): Promise<void> {
       "SB_DATA_DIR must hold a regular, unlinked SQLite database.",
     );
   }
-  const db = new SQLite(databasePath, { readonly: true, fileMustExist: true });
-  try {
-    const tables = new Set(
-      db
-        .prepare<[], { name: string }>(
-          "SELECT name FROM sqlite_schema WHERE type = 'table'",
-        )
-        .all()
-        .map((row) => row.name),
-    );
-    for (const table of financeTables) {
-      if (
-        tables.has(table) &&
-        db.prepare(`SELECT 1 FROM "${table}" LIMIT 1`).get() !== undefined
-      ) {
-        throw new Error(
-          `Refusing to overwrite an active finance ledger (table "${table}" has rows). Use a fresh SB_DATA_DIR to run a new import.`,
-        );
-      }
+}
+
+function assertEmptyFinanceLedger(db: Database): void {
+  for (const table of financeTables) {
+    if (
+      db.$client.prepare(`SELECT 1 FROM "${table}" LIMIT 1`).get() !== undefined
+    ) {
+      throw new Error(
+        `Refusing to overwrite an active finance ledger (table "${table}" has rows). Use a fresh SB_DATA_DIR to run a new import.`,
+      );
     }
-  } finally {
-    db.close();
   }
 }
 
@@ -318,30 +306,13 @@ export async function applyFinanceImport(
   const databasePath = path.join(dataDir, "secondbrain.sqlite");
   const manifestPath = path.join(stateDir, "finance-import-manifest.json");
   const manifest = await readManifest(manifestPath);
-  if (manifest) {
-    if (manifest.databasePath !== databasePath) {
-      throw new Error(
-        "Finance import manifest belongs to a different database. Check SB_DATA_DIR and SB_IMPORT_STATE_DIR.",
-      );
-    }
-    if (manifest.snapshotDigest !== plan.snapshotDigest) {
-      throw new Error(
-        "Finance import already completed for a different source snapshot. Use a fresh destination to re-import.",
-      );
-    }
-    return {
-      applied: false,
-      alreadyCompleted: true,
-      rolledBack: false,
-      databasePath,
-      manifestPath,
-      accountsCreated: 0,
-      movementsCreated: 0,
-      accountsClosed: 0,
-    };
+  if (manifest && manifest.databasePath !== databasePath) {
+    throw new Error(
+      "Finance import manifest belongs to a different database. Check SB_DATA_DIR and SB_IMPORT_STATE_DIR.",
+    );
   }
 
-  await assertEmptyFinanceLedger(databasePath);
+  await assertDatabaseFile(databasePath);
   await mkdir(dataDir, { recursive: true });
   const db = openDatabase(databasePath);
 
@@ -349,10 +320,26 @@ export async function applyFinanceImport(
   let movementsCreated = 0;
   let accountsClosed = 0;
   let rolledBack = false;
-  let reconciliation: FinanceReconciliation;
+  let reconciliation: FinanceReconciliation | undefined;
+  let alreadyCompleted = false;
 
   try {
     const runAtomic = db.$client.transaction(() => {
+      const completed = db.$client
+        .prepare<[], { snapshot_digest: string }>(
+          "SELECT snapshot_digest FROM finance_import_state WHERE id = 1",
+        )
+        .get();
+      if (completed) {
+        if (completed.snapshot_digest !== plan.snapshotDigest) {
+          throw new Error(
+            "Finance import already completed for a different source snapshot. Use a fresh destination to re-import.",
+          );
+        }
+        alreadyCompleted = true;
+        return;
+      }
+      assertEmptyFinanceLedger(db);
       const accountIdsByRef = new Map<string, number>();
       for (const p of plan.accounts) {
         const acct = createAccount(db, {
@@ -398,6 +385,11 @@ export async function applyFinanceImport(
         options.expectedBalances,
       );
       if (!result.ok) throw new ReconciliationRollbackError(result);
+      db.$client
+        .prepare(
+          "INSERT INTO finance_import_state (id, snapshot_digest) VALUES (1, ?)",
+        )
+        .run(plan.snapshotDigest);
       return result;
     });
 
@@ -424,14 +416,14 @@ export async function applyFinanceImport(
   }
 
   return {
-    applied: !rolledBack,
-    alreadyCompleted: false,
+    applied: !rolledBack && !alreadyCompleted,
+    alreadyCompleted,
     rolledBack,
     databasePath,
     manifestPath,
     accountsCreated,
     movementsCreated,
     accountsClosed,
-    reconciliation,
+    ...(reconciliation && { reconciliation }),
   };
 }

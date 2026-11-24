@@ -147,9 +147,10 @@ SB_DATA_DIR=/path/to/data \
   --expected-balances /path/to/expected-balances.json
 ```
 
-`--apply` writes `finance-import-manifest.json` under `SB_IMPORT_STATE_DIR`
-(defaults to `SB_DATA_DIR`) so an already-applied snapshot is idempotent on
-rerun.
+SQLite records completion in the same transaction as the ledger writes.
+Repeating the same snapshot leaves the ledger untouched and regenerates
+`finance-import-manifest.json` under `SB_IMPORT_STATE_DIR` (defaults to
+`SB_DATA_DIR`) if the report was lost.
 
 ## Deploy
 

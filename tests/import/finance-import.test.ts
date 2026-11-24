@@ -442,7 +442,12 @@ describe("legacy finance importer", () => {
       db.$client.close();
     }
 
-    // Repeat apply after live post-cutover writes returns alreadyCompleted (exit 0) without reconciling.
+    // A lost JSON report must not make a committed import unrecoverable.
+    const manifestPath = path.join(
+      path.dirname(dbPath),
+      "finance-import-manifest.json",
+    );
+    await rm(manifestPath);
     const repeat = await runCli(
       ["--json", "import", "finance", "--source", source, "--apply"],
       env,
@@ -460,6 +465,10 @@ describe("legacy finance importer", () => {
       accountsClosed: 0,
     });
     expect(repeatReport.apply?.reconciliation).toBeUndefined();
+    expect(JSON.parse(await readFile(manifestPath, "utf8"))).toMatchObject({
+      completed: true,
+      databasePath: dbPath,
+    });
 
     // Still exact counts (+1 post-cutover live movement, no duplicate import rows).
     expect(countTableRows(dbPath, "finance_accounts")).toBe(
@@ -1054,6 +1063,19 @@ describe("legacy finance importer", () => {
     );
     expect(diffDb.code).toBe(1);
     expect(diffDb.stderr).toContain("different database");
+
+    // Restoring an empty database must not inherit the old JSON report.
+    const databasePath = path.join(data1, "secondbrain.sqlite");
+    await rm(databasePath);
+    const restored = await runCli(
+      ["--json", "import", "finance", "--source", source, "--apply"],
+      { SB_DATA_DIR: data1, SB_IMPORT_STATE_DIR: state },
+    );
+    expect(restored.code).toBe(0);
+    expect(JSON.parse(restored.stdout).apply).toMatchObject({
+      applied: true,
+      alreadyCompleted: false,
+    });
 
     const datosPath = path.join(
       source,
