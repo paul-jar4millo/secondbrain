@@ -125,3 +125,20 @@ test("keeps a pending card payment until its funding account is supplied", () =>
   ).not.toBeNull();
   expect(listMovements(db).items).toHaveLength(1);
 });
+
+test("completed installments remain visible in history only", () => {
+  db = openDatabase(":memory:");
+  const plan = saveActiveFinance(db, {
+    record: {
+      kind: "installment",
+      label: "Completed plan",
+      months: 3,
+      paid: 3,
+      monthlyMinor: "150",
+    },
+  });
+  expect(listActiveFinance(db, {}).items).toEqual([]);
+  expect(listActiveFinance(db, { includeInactive: true }).items).toEqual([
+    plan,
+  ]);
+});

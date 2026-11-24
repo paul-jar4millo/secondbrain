@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "274e8cc6-a448-4b34-b945-a40c0265e7a2",
+  "id": "33dcd57c-b21c-4f6e-89aa-113a549949df",
   "prevId": "4b553ade-9f88-407b-9d7e-db323158b8b4",
   "tables": {
     "active_finance_records": {
@@ -245,6 +245,14 @@
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
+        },
+        "active_records_imported": {
+          "name": "active_records_imported",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": false
         }
       },
       "indexes": {},

@@ -464,6 +464,27 @@ describe("legacy finance importer", () => {
       active.$client.close();
     }
 
+    // Simulate upgrading an import completed before active records were supported.
+    const upgraded = openDatabase(dbPath);
+    try {
+      upgraded.$client.exec(
+        "DELETE FROM active_finance_records; UPDATE finance_import_state SET active_records_imported = 0",
+      );
+    } finally {
+      upgraded.$client.close();
+    }
+    const backfill = await runCli(
+      ["--json", "import", "finance", "--source", source, "--apply"],
+      env,
+    );
+    expect(backfill.code).toBe(0);
+    expect(JSON.parse(backfill.stdout).apply).toMatchObject({
+      applied: true,
+      alreadyCompleted: false,
+      movementsCreated: 0,
+      activeRecordsCreated: 3,
+    });
+
     // A lost JSON report must not make a committed import unrecoverable.
     const manifestPath = path.join(
       path.dirname(dbPath),

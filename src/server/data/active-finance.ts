@@ -152,6 +152,8 @@ export function listActiveFinance(db: Database, raw: unknown) {
           : and(
               eq(activeFinanceRecords.archived, false),
               isNull(activeFinanceRecords.movementId),
+              sql`(json_extract(${activeFinanceRecords.record}, '$.kind') != 'installment'
+                OR json_extract(${activeFinanceRecords.record}, '$.paid') < json_extract(${activeFinanceRecords.record}, '$.months'))`,
             ),
       ),
     )
