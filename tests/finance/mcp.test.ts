@@ -6,7 +6,6 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { scopes } from "../../src/server/auth/credentials.js";
 import { loadConfig } from "../../src/server/config.js";
 import { createServerRuntime } from "../../src/server/runtime.js";
 
@@ -35,7 +34,21 @@ beforeEach(async () => {
   await writeFile(
     credentialsFile,
     JSON.stringify([
-      { roleId: "owner", token: ownerToken, scopes, gitAuthor },
+      {
+        roleId: "owner",
+        token: ownerToken,
+        scopes: [
+          "notes:read",
+          "notes:write",
+          "tasks:read",
+          "tasks:write",
+          "projects:read",
+          "projects:write",
+          "status:read",
+          "notes:sync",
+        ],
+        gitAuthor,
+      },
       {
         roleId: "finance-reader",
         token: readerToken,
