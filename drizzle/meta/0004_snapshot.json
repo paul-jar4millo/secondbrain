@@ -53,18 +53,12 @@
       "indexes": {
         "finance_accounts_currency_name": {
           "name": "finance_accounts_currency_name",
-          "columns": [
-            "currency",
-            "name"
-          ],
+          "columns": ["currency", "name"],
           "isUnique": true
         },
         "finance_accounts_id_currency": {
           "name": "finance_accounts_id_currency",
-          "columns": [
-            "id",
-            "currency"
-          ],
+          "columns": ["id", "currency"],
           "isUnique": true
         }
       },
@@ -141,10 +135,7 @@
       "foreignKeys": {},
       "compositePrimaryKeys": {
         "finance_idempotency_keys_operation_key_pk": {
-          "columns": [
-            "operation",
-            "key"
-          ],
+          "columns": ["operation", "key"],
           "name": "finance_idempotency_keys_operation_key_pk"
         }
       },
@@ -249,35 +240,22 @@
       "indexes": {
         "finance_movements_reverses_id_unique": {
           "name": "finance_movements_reverses_id_unique",
-          "columns": [
-            "reverses_id"
-          ],
+          "columns": ["reverses_id"],
           "isUnique": true
         },
         "finance_movements_debit_effective_on_id": {
           "name": "finance_movements_debit_effective_on_id",
-          "columns": [
-            "debit_account_id",
-            "effective_on",
-            "id"
-          ],
+          "columns": ["debit_account_id", "effective_on", "id"],
           "isUnique": false
         },
         "finance_movements_credit_effective_on_id": {
           "name": "finance_movements_credit_effective_on_id",
-          "columns": [
-            "credit_account_id",
-            "effective_on",
-            "id"
-          ],
+          "columns": ["credit_account_id", "effective_on", "id"],
           "isUnique": false
         },
         "finance_movements_effective_on_id": {
           "name": "finance_movements_effective_on_id",
-          "columns": [
-            "effective_on",
-            "id"
-          ],
+          "columns": ["effective_on", "id"],
           "isUnique": false
         }
       },
@@ -286,12 +264,8 @@
           "name": "finance_movements_reverses_id_finance_movements_id_fk",
           "tableFrom": "finance_movements",
           "tableTo": "finance_movements",
-          "columnsFrom": [
-            "reverses_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["reverses_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
@@ -299,14 +273,8 @@
           "name": "finance_movements_debit_account",
           "tableFrom": "finance_movements",
           "tableTo": "finance_accounts",
-          "columnsFrom": [
-            "debit_account_id",
-            "currency"
-          ],
-          "columnsTo": [
-            "id",
-            "currency"
-          ],
+          "columnsFrom": ["debit_account_id", "currency"],
+          "columnsTo": ["id", "currency"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
@@ -314,14 +282,8 @@
           "name": "finance_movements_credit_account",
           "tableFrom": "finance_movements",
           "tableTo": "finance_accounts",
-          "columnsFrom": [
-            "credit_account_id",
-            "currency"
-          ],
-          "columnsTo": [
-            "id",
-            "currency"
-          ],
+          "columnsFrom": ["credit_account_id", "currency"],
+          "columnsTo": ["id", "currency"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         }
@@ -428,17 +390,12 @@
       "indexes": {
         "projects_legacy_id_unique": {
           "name": "projects_legacy_id_unique",
-          "columns": [
-            "legacy_id"
-          ],
+          "columns": ["legacy_id"],
           "isUnique": true
         },
         "projects_status_id": {
           "name": "projects_status_id",
-          "columns": [
-            "status",
-            "id"
-          ],
+          "columns": ["status", "id"],
           "isUnique": false
         }
       },
@@ -736,70 +693,42 @@
       "indexes": {
         "tasks_legacy_id_unique": {
           "name": "tasks_legacy_id_unique",
-          "columns": [
-            "legacy_id"
-          ],
+          "columns": ["legacy_id"],
           "isUnique": true
         },
         "tasks_project_id_id": {
           "name": "tasks_project_id_id",
-          "columns": [
-            "project_id",
-            "id"
-          ],
+          "columns": ["project_id", "id"],
           "isUnique": false
         },
         "tasks_status_id": {
           "name": "tasks_status_id",
-          "columns": [
-            "status",
-            "id"
-          ],
+          "columns": ["status", "id"],
           "isUnique": false
         },
         "tasks_due_on_id": {
           "name": "tasks_due_on_id",
-          "columns": [
-            "due_on",
-            "id"
-          ],
+          "columns": ["due_on", "id"],
           "isUnique": false
         },
         "tasks_project_id_status_id": {
           "name": "tasks_project_id_status_id",
-          "columns": [
-            "project_id",
-            "status",
-            "id"
-          ],
+          "columns": ["project_id", "status", "id"],
           "isUnique": false
         },
         "tasks_project_id_due_on_id": {
           "name": "tasks_project_id_due_on_id",
-          "columns": [
-            "project_id",
-            "due_on",
-            "id"
-          ],
+          "columns": ["project_id", "due_on", "id"],
           "isUnique": false
         },
         "tasks_status_due_on_id": {
           "name": "tasks_status_due_on_id",
-          "columns": [
-            "status",
-            "due_on",
-            "id"
-          ],
+          "columns": ["status", "due_on", "id"],
           "isUnique": false
         },
         "tasks_project_id_status_due_on_id": {
           "name": "tasks_project_id_status_due_on_id",
-          "columns": [
-            "project_id",
-            "status",
-            "due_on",
-            "id"
-          ],
+          "columns": ["project_id", "status", "due_on", "id"],
           "isUnique": false
         }
       },
@@ -808,12 +737,8 @@
           "name": "tasks_project_id_projects_id_fk",
           "tableFrom": "tasks",
           "tableTo": "projects",
-          "columnsFrom": [
-            "project_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["project_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         }

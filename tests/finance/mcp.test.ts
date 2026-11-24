@@ -8,7 +8,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { scopes } from "../../src/server/auth/credentials.js";
 import { loadConfig } from "../../src/server/config.js";
-import { buildServer } from "../../src/server/runtime.js";
+import { createServerRuntime } from "../../src/server/runtime.js";
 
 const gitAuthor = { name: "Synthetic Agent", email: "agent@example.invalid" };
 const ownerToken = randomBytes(32).toString("base64url");
@@ -23,7 +23,7 @@ const financeTools = [
 ];
 
 let root: string;
-let app: Awaited<ReturnType<typeof buildServer>> | undefined;
+let app: Awaited<ReturnType<typeof createServerRuntime>> | undefined;
 let url: URL;
 const clients: Client[] = [];
 
@@ -50,15 +50,15 @@ beforeEach(async () => {
       },
     ]),
   );
-  app = await buildServer(
-    loadConfig({
+  app = await createServerRuntime({
+    config: loadConfig({
       SB_DATA_DIR: join(root, "data"),
       SB_NOTES_DIR: notes,
-      SB_CREDENTIALS_FILE: credentialsFile,
+      SB_MCP_CREDENTIALS_FILE: credentialsFile,
       SB_LOG_LEVEL: "silent",
     }),
-  );
-  url = new URL(await app.listen({ host: "127.0.0.1", port: 0 }));
+  });
+  url = new URL(await app.app.listen({ host: "127.0.0.1", port: 0 }));
 });
 
 afterEach(async () => {
