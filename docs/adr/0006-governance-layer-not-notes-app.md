@@ -1,6 +1,6 @@
 # 0006. Build the agent governance layer, not a notes app
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-25
 
 ## Context and problem
