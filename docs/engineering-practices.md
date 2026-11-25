@@ -17,7 +17,7 @@ flowchart LR
   S -- no --> B
   D --> B["Branch<br/>tests first"]
   B --> P["Pull request<br/>self-review + /code-review"]
-  P --> C["CI<br/>typecheck, lint, tests,<br/>image, secrets scan"]
+  P --> C["CI<br/>typecheck, lint, tests,<br/>image, commit checks"]
   C --> G["Squash merge<br/>to main"]
   G --> T["Release tag<br/>image on GHCR"]
   T --> O["Deploy to CT 205<br/>watch /status"]
@@ -110,7 +110,7 @@ flowchart TB
 | --- | --- |
 | Least privilege | Scoped tokens per role today; per-action policies from v0.2 ([ADR-0004](adr/0004-policy-engine.md)). |
 | Network isolation | Tailnet only; agents behind an allowlisted egress proxy. |
-| Secrets | Outside the repository, mounted as files, redacted in logs; gitleaks in CI. |
+| Secrets | Outside the repository, mounted as files, redacted in logs. Secret scanning with gitleaks in CI is planned (v0.1, E0). |
 | Supply chain | Actions pinned by commit SHA, Dependabot, lockfile installs; SBOM and provenance attestations for images by v1.0 (the SLSA build-provenance idea). |
 | Web | OWASP ASVS level 1 as the checklist for the web app: authentication by tailnet identity, CSRF protection on state-changing routes, a Content Security Policy. |
 | Agents | OWASP Top 10 for Agentic Applications as the checklist; prompts are never the only control. |
