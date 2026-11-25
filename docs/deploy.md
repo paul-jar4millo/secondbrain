@@ -105,16 +105,56 @@ Two volumes hold all state:
 If the host cannot pull the image, `docker compose up -d --build` builds it
 from a checkout of this repository instead.
 
-## Upgrade
+## Releases and image tags
+
+Production runs a **released version**, never the rolling `main` tag. Each
+release is a Git tag `vX.Y.Z` with a GitHub Release and an entry in
+[`CHANGELOG.md`](../CHANGELOG.md). The image workflow publishes:
+
+| Image tag | Moves? | Use |
+| --- | --- | --- |
+| `X.Y.Z` | No | Production pin. |
+| `X.Y` | Yes, to the latest fix | Not for production. |
+| `main` | Yes, every merge | Trying unreleased changes. |
+| `sha-<short>` | No | Pinning an exact build. |
+
+To cut a release: bump the version in `package.json` and `src/index.ts`
+(a test checks they match), move the `Unreleased` changelog entries under
+the new version, merge, then tag the merge commit and publish the release:
 
 ```sh
-docker compose pull && docker compose up -d
+git tag -a vX.Y.Z -m "vX.Y.Z" <merge-commit> && git push origin vX.Y.Z
+gh release create vX.Y.Z --title vX.Y.Z --notes-file <notes>
 ```
 
-`main` is a rolling tag. Every build also has an immutable `sha-<short>` tag;
-to roll back, set `image:` in `compose.yml` to that tag and run `up -d`.
-SQLite migrations run at startup and are applied forward only, so take a
-backup before upgrading.
+## Upgrade
+
+Take a backup first (below): SQLite migrations run at startup and are
+applied forward only. Then set `SB_IMAGE` in `.env` to the new version and
+recreate the container:
+
+```sh
+# .env: SB_IMAGE=ghcr.io/paul-jar4millo/secondbrain-mcp:X.Y.Z
+docker compose pull && docker compose up -d
+docker compose ps          # wait for "healthy"
+```
+
+A host that cannot pull from GHCR builds the same release from its tag
+instead and pins that local tag:
+
+```sh
+git -C <checkout> fetch --tags && git -C <checkout> checkout vX.Y.Z
+docker build -t secondbrain-mcp:X.Y.Z <checkout>
+# .env: SB_IMAGE=secondbrain-mcp:X.Y.Z
+docker compose up -d
+```
+
+## Rollback
+
+Set `SB_IMAGE` back to the previous version and run `docker compose up -d`.
+Because migrations only move forward, a release that adds a migration must
+keep working with the previous release's code for one version, or the
+rollback must restore the backup taken before the upgrade.
 
 ## Backup and restore
 

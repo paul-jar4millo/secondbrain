@@ -1,0 +1,36 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+While the version is `0.y.z`, `y` grows with each roadmap version and `z` with
+fixes (see [docs/engineering-practices.md](docs/engineering-practices.md#5-releases)).
+
+## [Unreleased]
+
+## [0.0.1] - 2026-11-25
+
+Baseline release: what runs in production since 2026-11-24.
+
+### Added
+
+- MCP server over stateless Streamable HTTP with scoped bearer tokens per role:
+  notes, projects, tasks, status and finance tools.
+- Notes store on a Git working copy with one commit per write, periodic fetch
+  and rebase, and a sync pause on conflict that survives restarts.
+- Projects and tasks in SQLite with Drizzle migrations.
+- Double-entry finance ledger with idempotent writes, reversals, account
+  closure, and active records (installments, recurring charges, pending
+  movements).
+- `sb` CLI for notes, projects, tasks, finance and status.
+- Offline import of the legacy vault and legacy finance data, with dry-run
+  reports and resumable apply.
+- `/healthz`, `/status` and alerts to ntfy and Discord.
+- Container image, Compose deployment and CI (typecheck, lint, tests, build,
+  container startup test, Conventional Commits).
+- Roadmap, C4 architecture, ADRs 0001 to 0005, threat model and engineering
+  practices documentation.
+
+[Unreleased]: https://github.com/paul-jar4millo/secondbrain-mcp/compare/v0.0.1...HEAD
+[0.0.1]: https://github.com/paul-jar4millo/secondbrain-mcp/releases/tag/v0.0.1
