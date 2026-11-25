@@ -4,7 +4,10 @@ A self-hosted personal control plane where AI agents (Claude Code, Codex, and
 any ACP agent) run sandboxed, collaborate through MCP tools, and read and write
 notes, tasks, and projects safely.
 
-**Status:** in development.
+**Status:** in development. See the [roadmap](docs/roadmap.md), the
+[architecture](docs/architecture/README.md), the
+[decision records](docs/adr/README.md), and how the project is built in
+[engineering practices](docs/engineering-practices.md).
 
 ## Requirements
 

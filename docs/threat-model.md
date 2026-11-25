@@ -1,0 +1,94 @@
+# Threat model
+
+Status: **initial, design-level** (2026-11-25). It covers the surfaces that
+v0.1 adds: the web chat, agent sessions, and memory proposals. A full
+repository-level analysis with the `threat-model-analyst` skill (STRIDE-A,
+data-flow diagrams, CVSS-rated findings) is a v0.2 exit criterion and is
+refreshed before v1.0.
+
+Method: [STRIDE](https://learn.microsoft.com/en-us/azure/security/develop/threat-modeling-tool-threats)
+per trust boundary, plus the
+[OWASP Top 10 for Agentic Applications](https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications/)
+(ASI01 to ASI10) for risks specific to agents.
+
+## Assets
+
+| Asset | Sensitivity | Where |
+| --- | --- | --- |
+| Profile, health measurements, conversations | High (personal, health) | Notes, SQLite |
+| Finance ledger | High | SQLite |
+| Notes | Medium to high | Git working copy, private GitHub repository |
+| Role tokens, Git credentials, agent logins | Critical (they grant the above) | Secret files, agent login volume |
+| Integrity of the owner's truth | High | Everything agents can write |
+
+## Trust boundaries
+
+```mermaid
+flowchart LR
+  subgraph T0["Tailnet (owner devices)"]
+    P["Phone PWA"]
+    PC["PC: CLI, desktop agents"]
+  end
+  subgraph T1["CT 205: server network"]
+    TS["Tailscale Serve"]
+    S["Server"]
+    DB[("SQLite")]
+    N[("Notes")]
+  end
+  subgraph T2["CT 205: agents-internal network"]
+    W["Worker"]
+    A["Agent process"]
+    X["Egress proxy"]
+  end
+  subgraph T3["Internet"]
+    M["Model provider"]
+    G["GitHub"]
+  end
+  P -- "HTTPS + tailnet identity" --> TS --> S
+  PC -- "MCP + bearer token" --> TS
+  S --> DB
+  S --> N
+  S -- "Unix socket" --> W --> A
+  A -- "MCP + role token" --> S
+  A --> X -- "allowlisted HTTPS" --> M
+  N -- "Git over HTTPS" --> G
+```
+
+The two boundaries that matter most: **B1**, between the agent process and
+the server (the agent is untrusted: it acts on model output that may be
+steered by injected content), and **B2**, the data that leaves for the model
+provider.
+
+## STRIDE for the v0.1 surfaces
+
+| ID | Threat | Category | Mitigation | Milestone |
+| --- | --- | --- | --- | --- |
+| T1 | A device on the tailnet that is not the owner's calls the chat API | Spoofing | Tailscale identity headers checked against an owner allowlist; headers trusted only from localhost (Tailscale Serve). Tailnet ACLs restrict who can reach CT 205. | v0.1 |
+| T2 | A web page in the browser makes a state-changing request to the API (CSRF) | Tampering | Same-origin checks, no cookies-only authentication on state-changing routes, strict CORS and Content Security Policy. | v0.1 |
+| T3 | The agent writes the profile or measurements directly | Elevation of privilege | The general role's token has no write scope for them; it can only call `memory_propose`. | v0.1 |
+| T4 | An approval overwrites a profile edited after the proposal | Tampering | Base-revision check; stale approvals become `conflict`. | v0.1 |
+| T5 | Sensitive data in logs or alerts | Information disclosure | pino redaction extended to message bodies; logs carry ids, not content. | v0.1 |
+| T6 | A runaway session consumes quota or CPU | Denial of service | Idle timeout, one session per conversation, container CPU and memory limits, run budget. | v0.1 |
+| T7 | No record of who approved what | Repudiation | Proposals keep actor, approver, and timestamps; full audit log in v0.2. | v0.1 → v0.2 |
+| T8 | Agent escapes to the LAN or the host | Elevation of privilege | Sandbox container (non-root, read-only rootfs, no capabilities), internal network, proxy blocks private ranges (PR #2). | v0.1 |
+
+## Agentic risks (OWASP ASI)
+
+| OWASP | How it shows up here | Control | Milestone |
+| --- | --- | --- | --- |
+| ASI01 Agent goal hijack | A note, web page, or imported file contains instructions the agent follows. | Policies decide, not prompts ([ADR-0004](adr/0004-policy-engine.md)); proposals for every write; injection evals. | v0.1 partial, v0.2 |
+| ASI02 Tool misuse | The agent calls a legitimate tool with harmful arguments (for example, overwriting a note). | Per-action policy with resource conditions; revision checks; Git history for revert. | v0.2 |
+| ASI03 Identity and privilege abuse | One role's token used for another role's actions. | One token per role, scopes checked on every call, tokens mounted only into that role's process. | v0.1 |
+| ASI04 Agentic supply chain | A compromised agent adapter, MCP server, or npm package. | Pinned adapter versions, allowlisted executables in the worker, Dependabot, egress allowlist. | v0.1 |
+| ASI06 Memory and context poisoning | A bad proposal approved once poisons every future session. | Proposals show a diff; profile is versioned in Git and revertible; owner approval required. | v0.1 |
+| ASI08 Cascading failures | Agents delegate to each other in a loop. | Maximum delegation depth, run budget, deduplication. | v0.4 |
+| ASI10 Rogue agents | An agent acts outside its role over time. | Deny by default, audit log review, kill switch per role. | v0.2 |
+
+The other ASI entries are reviewed in the full v0.2 analysis.
+
+## Accepted risks
+
+| Risk | Why accepted | Revisit when |
+| --- | --- | --- |
+| Prompts with profile and health data are processed by the model provider | No local model matches the harness quality; the owner accepts the provider's data terms. | A local model is good enough for the general agent. |
+| Single host, no high availability | Personal system; RTO of 2 hours is acceptable. | Downtime blocks daily use. |

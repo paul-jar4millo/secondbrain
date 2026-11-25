@@ -1,0 +1,52 @@
+name: Roadmap issue
+description: One pull request's worth of roadmap work.
+labels: ["roadmap"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        An issue is ready to start when every required field is filled in
+        (Definition of Ready, see docs/engineering-practices.md).
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Outcome
+      description: What the owner can do, or what is true, once this ships.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Checkable statements. Each one maps to a test or a manual check.
+      placeholder: |
+        - [ ] ...
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope and contracts touched
+      description: Files, tables, API routes, MCP tools. Link the spec or ADR if there is one.
+    validations:
+      required: true
+  - type: textarea
+    id: tests
+    attributes:
+      label: Test plan
+    validations:
+      required: true
+  - type: textarea
+    id: out
+    attributes:
+      label: Out of scope
+  - type: dropdown
+    id: size
+    attributes:
+      label: Size
+      options:
+        - S (under 3 h)
+        - M (3 to 8 h)
+        - L (over 8 h, consider splitting)
+    validations:
+      required: true
