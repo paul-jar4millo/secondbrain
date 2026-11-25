@@ -15,6 +15,12 @@ This project keeps the memory in systems the owner controls, reuses the best
 existing harnesses instead of writing a new one, and puts every agent action
 behind a policy, an approval when it matters, and an audit trail.
 
+Vault connectors (Obsidian's, for example) already let agents read and write
+shared notes. They do not decide what an agent may change, ask the owner
+first, or record who did what. That control layer is what this project builds;
+the notes stay a plain vault that any Markdown editor, Obsidian included, can
+open ([ADR-0006](docs/adr/0006-governance-layer-not-notes-app.md)).
+
 ## Status
 
 | | |

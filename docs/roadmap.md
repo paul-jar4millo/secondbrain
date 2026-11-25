@@ -33,6 +33,7 @@ Three ideas carry the vision:
 | The owner stays in control | Anything that changes the owner's truth or leaves the system is proposed first, until a policy says otherwise. |
 | Private by default | Reachable only on the owner's tailnet. No public endpoint unless an ADR says so. |
 | Reuse harnesses, build the control plane | Never write an agent harness over raw model APIs. |
+| Govern memory, do not rebuild the notebook | Notes stay a plain vault any Markdown editor (Obsidian included) can open; no note editing, rendering or graph features ([ADR-0006](adr/0006-governance-layer-not-notes-app.md)). |
 | One home per datum | Notes in Git, structured data in SQLite, no mirrors. |
 | Boring technology where possible | New dependencies need a reason in the pull request. |
 
@@ -118,7 +119,7 @@ memory), and it is something the owner can use every day from week one.
 
 | Must | Should | Could | Won't (this version) |
 | --- | --- | --- | --- |
-| Merge the agent runtime stack. Multi-turn chat with the general agent. Profile note loaded into every chat. Measurements table. Proposals approved in the chat. PWA over HTTPS on the tailnet. Chat history in SQLite. | Search past conversations (SQLite FTS5). Resume a conversation after a server restart. Adoption metric on `/status`. | Voice input via the browser. Dark mode polish. Attachments (images). | Roles other than the general agent, background runs, schedules, policy engine, push notifications, other providers. |
+| Merge the agent runtime stack. Multi-turn chat with the general agent. Profile note loaded into every chat. Measurements table. Proposals approved in the chat. PWA over HTTPS on the tailnet. Chat history in SQLite. | Search past conversations (SQLite FTS5). Resume a conversation after a server restart. Adoption metric on `/status`. | Voice input via the browser. Dark mode polish. Attachments (images). | Roles other than the general agent, background runs, schedules, policy engine, push notifications, other providers, a note editor or viewer in the web app. |
 
 **Epics and issues.**
 
@@ -298,4 +299,5 @@ added to a version, something else moves to the next one.
 | Scope creep | A version's issue count grows by more than 30 % | Move issues to the next version in the same review. |
 | Provider lock-in or quota limits | A provider changes terms or quotas | ACP keeps providers swappable; memory stays in the owner's systems. |
 | Long-lived stacked pull requests | A pull request open longer than two weeks | Merge or close it; never stack more than two. |
+| Building a commodity (vault connectors such as Obsidian's already give agents shared notes) | An issue adds a note feature a free editor or connector already has | Drop it and point to ADR-0006; spend the time on policies, approvals and audit. |
 | Agent misuse of tools (prompt injection) | An eval or audit entry shows an unexpected write | Policy denies by default; fix the policy, not the prompt. |

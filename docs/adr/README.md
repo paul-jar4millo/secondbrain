@@ -20,6 +20,7 @@ options considered, and the consequences. Format: [MADR](https://adr.github.io/m
 | [0003](0003-private-pwa-over-tailnet.md) | Own PWA on the tailnet instead of remote MCP connectors | Accepted |
 | [0004](0004-policy-engine.md) | Govern agent actions with per-role policies: auto, propose, deny | Accepted |
 | [0005](0005-web-stack.md) | Web stack: React, Vite, PWA plugin, assistant-ui; server stays on Node 24 | Accepted |
+| [0006](0006-governance-layer-not-notes-app.md) | Build the agent governance layer, not a notes app | Proposed |
 
 ## Template
 
