@@ -1,0 +1,153 @@
+# Engineering practices
+
+How this project is built. Each practice says what it is, where the industry
+uses it, how it applies here, and what is deliberately skipped because it is
+ceremony for a team, not value for a solo project. Repository rules
+(branches, commits, pull requests) are in [`AGENTS.md`](../AGENTS.md); this
+document explains the practices behind them.
+
+## The workflow at a glance
+
+```mermaid
+flowchart LR
+  R["Roadmap<br/>outcome per version"] --> M["Milestone<br/>exit criteria"]
+  M --> I["Issue<br/>ready to start"]
+  I --> S{"Design<br/>needed?"}
+  S -- "new contract,<br/>data model, or risk" --> D["Short spec<br/>+ ADR if expensive<br/>to reverse"]
+  S -- no --> B
+  D --> B["Branch<br/>tests first"]
+  B --> P["Pull request<br/>self-review + /code-review"]
+  P --> C["CI<br/>typecheck, lint, tests,<br/>image, secrets scan"]
+  C --> G["Squash merge<br/>to main"]
+  G --> T["Release tag<br/>image on GHCR"]
+  T --> O["Deploy to CT 205<br/>watch /status"]
+  O --> F["Measure<br/>adoption, SLOs"]
+  F --> R
+```
+
+## 1. Planning
+
+| Practice | What it is | Here | Skip |
+| --- | --- | --- | --- |
+| Outcome-based roadmap | Versions named by what users can do, not by components; Now / Next / Later confidence. | [`roadmap.md`](roadmap.md). | Gantt charts and fixed dates for "Later". |
+| Milestones and issues | One GitHub milestone per version; one issue per pull request. | Issues carry the Definition of Ready. | Epics in a separate tool. |
+| Definition of Ready | An issue can start when it has: the outcome, acceptance criteria, the files or contracts touched, and how it will be tested. | Template in `.github/ISSUE_TEMPLATE`. | Refinement meetings. |
+| Definition of Done | Merged, CI green, documented where behavior changed, deployed, and visible on `/status` if it can fail. | Checked in the pull request template. | Sign-offs by roles that do not exist. |
+| WIP limit | Limit work started but not finished. | One issue in progress, two open pull requests at most. | Velocity and story points. |
+| Prioritization | MoSCoW to scope a version; RICE only when comparing many candidates. | MoSCoW table per version. | Scoring every small task. |
+
+## 2. Design
+
+| Practice | What it is | Here |
+| --- | --- | --- |
+| Spec or design doc | One or two pages before code: problem, goals, non-goals, contract, alternatives, test plan (the Google design doc or RFC style). | One per epic that adds a contract or a table. Skill: `spec-driven-development`. |
+| ADR | A record of one decision that is expensive to reverse. | [`docs/adr/`](adr/README.md). Skill: `documentation-and-adrs`. |
+| C4 diagrams | Architecture at context, container, deployment, and dynamic levels. | [`docs/architecture/`](architecture/README.md). Skill: `c4-architecture`. |
+| Spike | Time-boxed experiment to remove an unknown; output is knowledge, not production code. | Four hours maximum; ends in an ADR or a note in the issue. |
+| Threat modeling | Systematic review of what can go wrong: STRIDE per data flow, plus the OWASP Top 10 for Agentic Applications for agent risks. | [`threat-model.md`](threat-model.md); full run in v0.2. Skill: `threat-model-analyst`. |
+
+## 3. Code and review
+
+| Practice | Here |
+| --- | --- |
+| Trunk-based development | Short-lived branches from `main`, merged within days. Lesson from the 8-PR stack: stacks rot; never stack more than two. |
+| Conventional Commits | Enforced by the hook and CI; they drive the changelog and the next version number. |
+| Small pull requests | Aim for under 400 changed lines excluding lockfiles and generated files. A bigger change is split, or explained. |
+| Review | Self-review of the diff first, then `/code-review`. Findings are posted on the pull request and resolved there (see `AGENTS.md`). |
+| Dependencies | Each new dependency is justified in the pull request with alternatives; versions are pinned; Dependabot proposes updates. |
+
+## 4. Testing
+
+```mermaid
+flowchart TB
+  E["End-to-end: Playwright smoke<br/>a few critical journeys"]
+  EV["Agent evals<br/>golden conversations, injection cases"]
+  I["Integration<br/>Fastify inject, MCP client, real SQLite and Git in temp dirs"]
+  U["Unit<br/>pure logic: policy decisions, ledger math, parsers"]
+  E --- EV --- I --- U
+```
+
+- **Unit and integration** (Vitest) are the bulk. They already use temporary
+  folders and synthetic data; never the real vault or database.
+- **Contract tests** pin the shapes other parts depend on: the SSE event
+  stream, MCP tool schemas, and `/status`.
+- **End-to-end** (Playwright, from v0.1): send a message, receive a streamed
+  answer, approve a proposal. Few tests, run on every pull request that
+  touches the web or the chat API.
+- **Agent evals** (from v0.2): agents are non-deterministic, so they are
+  tested like models, not like functions. A fixed set of scenarios runs
+  against a fake or a real provider, and the results are scored: did the
+  policy block the injected write, did the agent use the profile. Real
+  provider runs are manual or nightly, never on every pull request.
+- **Skip:** coverage targets as goals. Coverage is read to find untested
+  risk, not chased to a number.
+
+## 5. Releases
+
+| Practice | Here |
+| --- | --- |
+| Semantic Versioning | `0.y.z` while the roadmap runs: `y` per roadmap version, `z` for fixes. `1.0.0` at the public release. |
+| Changelog | [Keep a Changelog](https://keepachangelog.com) sections (Added, Changed, Fixed, Security), written from Conventional Commits. |
+| Tags and images | Each release is a Git tag, a GitHub Release, and a GHCR image tagged with the version. Production pins a version, not `main`. |
+| Rollback | Pin the previous version tag and redeploy. Migrations are forward-only, so every migration must be compatible with the previous release's code for one version. |
+| Automation | Manual tags until v1.0; then release-please or equivalent. |
+
+## 6. Operations
+
+| Practice | What it is | Here |
+| --- | --- | --- |
+| SLI and SLO | A measured indicator and its target, with an error budget. | Draft in the [roadmap](roadmap.md#6-service-levels-draft-measured-from-v03); measured from v0.3. |
+| Structured logs | JSON logs with request ids and redaction. | pino, already in place. |
+| Tracing | One trace per request or agent run across components. | OpenTelemetry from v0.3, following the GenAI semantic conventions for model and tool spans. |
+| Alerting | Page on symptoms the owner must act on, not on every error. | ntfy and Discord; "an error the owner should see never lives only in a log". |
+| Backups | RPO (how much data you can lose) and RTO (how long recovery may take), proven by restore drills. | RPO 24 h, RTO 2 h, quarterly drill. The 2026-11-24 encrypted restore was the first drill. |
+| Runbooks | Step-by-step fixes for known failures. | One per alert, linked from the alert text. |
+| Blameless postmortem | After an incident: timeline, impact, causes, actions; no blame. | Short, in `docs/incidents/` when something breaks in production. |
+
+## 7. Security
+
+| Practice | Here |
+| --- | --- |
+| Least privilege | Scoped tokens per role today; per-action policies from v0.2 ([ADR-0004](adr/0004-policy-engine.md)). |
+| Network isolation | Tailnet only; agents behind an allowlisted egress proxy. |
+| Secrets | Outside the repository, mounted as files, redacted in logs; gitleaks in CI. |
+| Supply chain | Actions pinned by commit SHA, Dependabot, lockfile installs; SBOM and provenance attestations for images by v1.0 (the SLSA build-provenance idea). |
+| Web | OWASP ASVS level 1 as the checklist for the web app: authentication by tailnet identity, CSRF protection on state-changing routes, a Content Security Policy. |
+| Agents | OWASP Top 10 for Agentic Applications as the checklist; prompts are never the only control. |
+| Data classification | Health and finance data are **sensitive**: kept minimal in prompts, never in logs, never in tests. |
+
+## 8. Measuring the work
+
+The four DORA metrics (deployment frequency, lead time for changes, change
+failure rate, time to restore) are how the industry measures delivery. For
+one person, read them lightly at each version close: how often you
+deployed, how long a typical pull request lived, how many deploys needed a
+fix. The product metric that matters more is the north star: **active days
+per week**.
+
+## 9. What not to copy from large teams
+
+Sprints and their ceremonies, story points, velocity charts, microservices,
+Kubernetes, a separate staging cluster, 100 % coverage targets, and approval
+chains. These solve coordination between people; this project has one
+person and needs focus instead.
+
+## 10. Skills for each activity
+
+| Activity | Skill |
+| --- | --- |
+| Stress-test an idea or plan | `grill-me`, `decision-auditor` |
+| Write a spec before an epic | `spec-driven-development` |
+| Break a spec into steps | `writing-plans`, `incremental-implementation` |
+| Design an API or contract | `api-and-interface-design` |
+| Architecture diagrams | `c4-architecture` |
+| Record a decision | `documentation-and-adrs` |
+| Threat model | `threat-model-analyst` |
+| Build the UI | `frontend-ui-engineering`, `browser-testing-with-devtools` |
+| Tests first | `test-driven-development` |
+| Debug | `systematic-debugging` |
+| Review before merge | `/code-review` |
+| Security pass | `security-and-hardening`, `/security-review` |
+| Logs, metrics, traces | `observability-and-instrumentation` |
+| CI and release | `ci-cd-and-automation`, `git-workflow-and-versioning`, `shipping-and-launch` |
+| Roadmap review | `roadmap-update` |

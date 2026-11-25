@@ -1,0 +1,38 @@
+# Architecture decision records
+
+An ADR records one decision that is expensive to reverse: its context, the
+options considered, and the consequences. Format: [MADR](https://adr.github.io/madr/)
+(Markdown Architectural Decision Records), short version.
+
+## Rules
+
+- One decision per file, numbered `NNNN-title.md`, never renumbered.
+- Status: `Proposed` → `Accepted` → `Superseded by ADR-NNNN` or `Deprecated`.
+- An accepted ADR is not edited to change the decision; a new ADR supersedes it.
+- The owner can explain every accepted ADR in their own words. If not, it is not accepted.
+
+## Index
+
+| ADR | Decision | Status |
+| --- | --- | --- |
+| [0001](0001-hybrid-storage.md) | Notes in Git, structured data in SQLite | Accepted |
+| [0002](0002-agents-over-acp.md) | Run agents through ACP, Claude Code first | Accepted |
+| [0003](0003-private-pwa-over-tailnet.md) | Own PWA on the tailnet instead of remote MCP connectors | Accepted |
+| [0004](0004-policy-engine.md) | Govern agent actions with per-role policies: auto, propose, deny | Accepted |
+| [0005](0005-web-stack.md) | Web stack: React, Vite, PWA plugin, assistant-ui; server stays on Node 24 | Accepted |
+
+## Template
+
+```markdown
+# NNNN. Title in imperative mood
+
+- Status: Proposed
+- Date: YYYY-MM-DD
+
+## Context and problem
+## Decision drivers
+## Considered options
+## Decision
+## Consequences
+(Good, bad, and what would make us revisit it.)
+```
