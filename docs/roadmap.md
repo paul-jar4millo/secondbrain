@@ -124,6 +124,7 @@ memory), and it is something the owner can use every day from week one.
 
 - **E0 · Release process** (small, first)
   - [ ] `chore(release)`: version `0.0.1`, tag, GitHub Release, GHCR image tag by version; create `CHANGELOG.md` with Keep a Changelog sections; production pins the version tag instead of `main`.
+  - [ ] `ci`: secret scanning with gitleaks on every pull request.
 - **E1 · Agent runtime foundation** (review the open stack against this roadmap, then merge)
   - [ ] Owner decisions pending in the PRs: `@agentclientprotocol/sdk` pin, Squid egress proxy, worker supervisor over a Unix socket.
   - [ ] Rebase and merge in order: #7 → #2 → #10 → #8 → #11 → #12 → #13 → #14. Close any PR whose scope no longer fits and say why in the PR.

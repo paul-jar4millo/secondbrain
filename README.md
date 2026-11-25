@@ -1,13 +1,68 @@
 # secondbrain-mcp
 
-A self-hosted personal control plane where AI agents (Claude Code, Codex, and
-any ACP agent) run sandboxed, collaborate through MCP tools, and read and write
-notes, tasks, and projects safely.
+A private office of AI agents with memory, self-hosted on a homelab. Real
+agent harnesses (Claude Code first, any [ACP](https://agentclientprotocol.com)
+agent later) run in a sandbox, share one memory (the owner's notes and
+structured data), and act under per-role rules that the owner sets and
+approves. The owner reaches it from a phone or a PC over a private network.
 
-**Status:** in development. See the [roadmap](docs/roadmap.md), the
-[architecture](docs/architecture/README.md), the
-[decision records](docs/adr/README.md), and how the project is built in
-[engineering practices](docs/engineering-practices.md).
+## Why
+
+Chat assistants forget you between conversations. Memory you give them is
+tied to one provider and kept up to date by hand. And an agent that can act
+on your notes, money, or code needs limits that do not depend on its prompt.
+This project keeps the memory in systems the owner controls, reuses the best
+existing harnesses instead of writing a new one, and puts every agent action
+behind a policy, an approval when it matters, and an audit trail.
+
+## Status
+
+| | |
+| --- | --- |
+| In production | Since 2026-11-24 on one Proxmox container, deployed with Compose from GHCR images. |
+| Works today | MCP server over Streamable HTTP with scoped tokens; notes in Git with per-write commits and conflict-safe sync; projects, tasks and a double-entry finance ledger in SQLite; `sb` CLI; `/status` with ntfy and Discord alerts; legacy vault and finance import. |
+| Next: v0.1 | Chat from the phone with a general agent that knows the owner and proposes profile updates for approval. |
+| Visibility | Private until v1.0, then MIT under a new name. |
+
+The [roadmap](docs/roadmap.md) has every version with its scope and exit
+criteria; progress is tracked in GitHub milestones and the project board.
+
+## How it works
+
+```mermaid
+flowchart LR
+  O["Owner<br/>phone PWA · PC"] -- "tailnet only" --> S["Server<br/>Fastify · MCP · chat API"]
+  S --> D[("SQLite<br/>tasks · finance · chats")]
+  S --> N[("Notes<br/>Git repository")]
+  S -- "Unix socket" --> W["Sandbox<br/>agent worker"]
+  W -- "ACP" --> A["Agent<br/>Claude Code"]
+  A -- "MCP, role token" --> S
+  A -- "allowlisted egress" --> M["Model provider"]
+```
+
+- **Only the server writes data.** Agents reach memory through MCP with a
+  token scoped to their role, never through the filesystem.
+- **Agents are untrusted.** They run non-root in an isolated container whose
+  only routes are the server and an allowlisted egress proxy.
+- **Policies decide, not prompts.** Each action is `auto`, `propose`, or
+  `deny` per role; proposals wait for the owner (from v0.2; memory proposals
+  in v0.1).
+- **No public endpoint.** Everything is reachable only on the owner's
+  Tailscale network.
+
+More in [architecture](docs/architecture/README.md) (C4 diagrams),
+[decision records](docs/adr/README.md), and the
+[threat model](docs/threat-model.md).
+
+## How it is built
+
+One pull request per change, Conventional Commits, CI on every pull request
+(typecheck, lint, tests, build, container image with a Compose startup
+test, commit message checks), squash merges,
+ADRs for decisions that are expensive to reverse, and versioned releases.
+[Engineering practices](docs/engineering-practices.md) explains each
+practice, why it is used, and what is deliberately skipped for a one-person
+project. Contribution rules are in [AGENTS.md](AGENTS.md).
 
 ## Requirements
 
