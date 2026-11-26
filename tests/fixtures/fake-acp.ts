@@ -107,6 +107,7 @@ const app = agent()
     if (mode === "model") assert.equal(selectedModel, "selected");
     await message("First message");
     if (mode === "crash") process.exit(7);
+    if (mode === "cancelled") return { stopReason: "cancelled" };
     if (mode === "incomplete") return { stopReason: "max_tokens" };
     if (mode === "uncooperative") {
       // The grandchild shares the process group and ignores graceful termination.

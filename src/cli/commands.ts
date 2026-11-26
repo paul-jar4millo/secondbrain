@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { parseArgs } from "node:util";
 import { z } from "zod";
 import {
@@ -6,6 +7,7 @@ import {
   notesSearchSchema,
   notesWriteSchema,
 } from "../mcp/note-inputs.js";
+import { delegateSchema, runGetSchema } from "../runner/store.js";
 import {
   closeAccountSchema,
   createAccountSchema,
@@ -46,6 +48,9 @@ const options = {
   "due-on": stringOption,
   "planned-on": stringOption,
   "due-before": stringOption,
+  role: stringOption,
+  "start-key": stringOption,
+  follow: { type: "boolean" },
   "as-of": stringOption,
   account: stringOption,
   from: stringOption,
@@ -85,6 +90,7 @@ interface Command {
   schema: z.ZodType<ToolArguments>;
   operand?: string;
   operandField?: string;
+  optionalOperand?: boolean;
   flags?: readonly (keyof Values)[];
   usage?: string;
   input?: (values: Values, operand: string | undefined) => ToolArguments;
@@ -293,6 +299,29 @@ const commands: Record<string, Command> = {
       patch: { ...taskFields(values), status: values.status },
     }),
   },
+  "task run": {
+    tool: "delegate",
+    schema: delegateSchema,
+    operand: "id",
+    operandField: "taskId",
+    flags: ["role", "start-key", "follow"],
+    usage: "--role <role> [--start-key <key>] [--follow]",
+    input: ({ role, "start-key": startKey }, id) => ({
+      taskId: integer(id),
+      role,
+      startKey: startKey ?? randomUUID(),
+    }),
+  },
+  "task log": {
+    tool: "run_get",
+    schema: runGetSchema,
+    operand: "run-id",
+    operandField: "runId",
+    optionalOperand: true,
+    flags: ["follow"],
+    usage: "[--follow]",
+    input: (_values, runId) => ({ runId: integer(runId) }),
+  },
   "finance accounts": {
     tool: "finance_accounts",
     schema: listAccountsSchema,
@@ -385,8 +414,9 @@ const commands: Record<string, Command> = {
   },
 };
 
-function synopsis(name: string, { operand, usage }: Command) {
-  const argument = operand && `<${operand}>`;
+function synopsis(name: string, { operand, optionalOperand, usage }: Command) {
+  const argument =
+    operand && (optionalOperand ? `[${operand}]` : `<${operand}>`);
   return ["  sb", name, argument, usage].filter(Boolean).join(" ");
 }
 
@@ -409,7 +439,11 @@ function help(entries: [string, Command][]) {
     "Notes write reads stdin unless --file is supplied. Omit --hash or pass",
     "--hash null to create a note. For edits, use the hash from notes read.",
     "",
-    "Exit codes: 0 success, 1 command/tool error, 2 usage, 3 config/connection/auth.",
+    "Task log defaults to the latest run. --follow streams events until the run",
+    "ends and emits JSON Lines with --json.",
+    "",
+    "Exit codes: 0 success, 1 command/tool error or failed/interrupted run,",
+    "2 usage, 3 config/connection/auth, 4 agent slot busy.",
     "",
   ].join("\n");
 }
@@ -471,6 +505,7 @@ type ParsedCommand =
       tool: string;
       args: ToolArguments;
       json: boolean;
+      follow: boolean;
       file?: string;
     }
   | {
@@ -518,7 +553,7 @@ export function parseCommand(argv: string[]): ParsedCommand {
   const operandCount = command.operand ? 1 : 0;
   if (
     operands.length > operandCount ||
-    (!values.help && operands.length < operandCount)
+    (!values.help && !command.optionalOperand && operands.length < operandCount)
   ) {
     throw new Error(`Usage: ${synopsis(name, command).trim()}`);
   }
@@ -555,6 +590,7 @@ export function parseCommand(argv: string[]): ParsedCommand {
     tool: command.tool ?? "",
     args: data.data,
     json: values.json ?? false,
+    follow: values.follow ?? false,
     file: values.file,
   };
 }
