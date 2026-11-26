@@ -1,5 +1,11 @@
 import { ToolSchema } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
+import type { AgentRunner } from "../runner/index.js";
+import {
+  delegateSchema,
+  runEventsSchema,
+  runGetSchema,
+} from "../runner/store.js";
 import type { Credential, Scope } from "../server/auth/credentials.js";
 import type { Database } from "../server/data/db.js";
 import {
@@ -35,6 +41,7 @@ import {
 export interface ToolDependencies {
   db: Database;
   notes: NotesStore | undefined;
+  runner?: AgentRunner;
   getStatus: () => StatusSnapshot & { version: string; uptime: number };
 }
 
@@ -80,10 +87,20 @@ function decodeNoteCursor(cursor: string | undefined, prefix: string) {
   );
 }
 
-export function createTools({ db, notes, getStatus }: ToolDependencies) {
+export function createTools({
+  db,
+  notes,
+  runner,
+  getStatus,
+}: ToolDependencies) {
   function notesStore(): NotesStore {
     if (!notes) throw new DataError("UNAVAILABLE", "Notes are not configured");
     return notes;
+  }
+  function agentRunner(): AgentRunner {
+    if (!runner)
+      throw new DataError("UNAVAILABLE", "Agent runner is not configured");
+    return runner;
   }
   return new Map(
     Object.entries({
@@ -208,6 +225,24 @@ export function createTools({ db, notes, getStatus }: ToolDependencies) {
           await notesStore().resume();
           return { ...getStatus() };
         },
+      ),
+      delegate: tool(
+        "delegate:run",
+        "Start one agent on a task. Reuse the same start key to retry that request",
+        delegateSchema,
+        (input, { roleId }) => agentRunner().delegate(input, roleId),
+      ),
+      run_get: tool(
+        "runs:read",
+        "Get a run by ID, the latest run for a task, or the latest run overall",
+        runGetSchema,
+        (input) => agentRunner().get(input),
+      ),
+      run_events: tool(
+        "runs:read",
+        "Read redacted run events in sequence order",
+        runEventsSchema,
+        (input) => agentRunner().events(input),
       ),
     }),
   );

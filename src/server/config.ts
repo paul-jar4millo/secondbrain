@@ -35,6 +35,8 @@ export interface ServerConfig {
   mcpAllowedOrigins?: string[];
   port: number;
   dataDir: string;
+  mcpUrl?: string;
+  runnerProfilesFile?: string;
   ntfyUrl?: string;
   discordWebhookUrl?: string;
   notes?: NotesConfig;
@@ -183,6 +185,12 @@ const envSchema = z.object({
   SB_DATA_DIR: optionalTrimmedString,
   SB_NTFY_URL: httpUrlSchema,
   SB_DISCORD_WEBHOOK_URL: httpUrlSchema,
+  SB_MCP_URL: httpUrlSchema.refine((value) => {
+    if (value === undefined || !URL.canParse(value)) return true;
+    const url = new URL(value);
+    return url.pathname === "/mcp" && !url.search && !url.hash;
+  }, "must point to /mcp without query parameters or a fragment"),
+  SB_RUNNER_PROFILES_FILE: optionalTrimmedString,
   SB_NOTES_DIR: optionalTrimmedString,
   SB_NOTES_REMOTE: optionalTrimmedString,
   SB_NOTES_BRANCH: optionalTrimmedString,
@@ -297,6 +305,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     SB_DATA_DIR: dataDir.value,
     SB_NTFY_URL: ntfyUrl.value,
     SB_DISCORD_WEBHOOK_URL: discordWebhookUrl.value,
+    SB_MCP_URL: env.SB_MCP_URL,
+    SB_RUNNER_PROFILES_FILE: env.SB_RUNNER_PROFILES_FILE,
     SB_NOTES_DIR: notesDir.value,
     SB_NOTES_REMOTE: env.SB_NOTES_REMOTE,
     SB_NOTES_BRANCH: env.SB_NOTES_BRANCH,
@@ -329,6 +339,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     ...(parsed.SB_ALLOWED_HOSTS && { allowedHosts: parsed.SB_ALLOWED_HOSTS }),
     ...(parsed.SB_MCP_ALLOWED_ORIGINS && {
       mcpAllowedOrigins: parsed.SB_MCP_ALLOWED_ORIGINS,
+    }),
+    ...(parsed.SB_MCP_URL && { mcpUrl: parsed.SB_MCP_URL }),
+    ...(parsed.SB_RUNNER_PROFILES_FILE && {
+      runnerProfilesFile: parsed.SB_RUNNER_PROFILES_FILE,
     }),
   };
 

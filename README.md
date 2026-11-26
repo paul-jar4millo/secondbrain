@@ -242,6 +242,59 @@ Repeating the same snapshot leaves the ledger untouched and regenerates
 `finance-import-manifest.json` under `SB_IMPORT_STATE_DIR` (defaults to
 `SB_DATA_DIR`) if the report was lost.
 
+## One agent run
+
+Use the local launcher with a synthetic vault while the sandbox worker
+connection (#10) is pending. Set `SB_RUNNER_PROFILES_FILE` to an external JSON
+file keyed by role ID. Set `SB_MCP_URL` to the server's `/mcp` endpoint as
+seen by the agent. Include its hostname in `SB_ALLOWED_HOSTS` when needed.
+For local development, `http://127.0.0.1:8787/mcp` works with the defaults.
+
+```json
+{
+  "research": {
+    "agentCommand": "claude-agent-acp",
+    "agentRef": "@agentclientprotocol/claude-agent-acp@0.112.0",
+    "args": [],
+    "cwd": "/absolute/path/to/workspace",
+    "tokenFile": "/absolute/path/to/research.token",
+    "permission": "reject"
+  }
+}
+```
+
+Pin the ACP executable separately and record that pin in `agentRef`. Each
+`tokenFile` contains the bearer token for the matching server credential in
+`SB_MCP_CREDENTIALS_FILE`. Keep credentials and profiles outside the repository.
+The runner passes the role token to ACP as an HTTP MCP header and uses the
+agent's CLI login for model access. An optional `model` selects a model
+advertised through ACP session configuration. Restart the server to reload
+profiles and tokens.
+
+The default `reject` mode selects a one-time rejection when offered. Use
+`allow` inside an enforced sandbox to select one-time approval when offered.
+ACP client-side terminal and filesystem access are disabled. The agent's own
+native sandbox and the container enforce what the agent can access directly.
+
+- Call `delegate` with `taskId`, `role` and a caller-generated `startKey`.
+  Use the same key to retry that request. A second run returns `BUSY` while
+  the slot is occupied. The tool requires `delegate:run`.
+- Use `run_get` with a `runId` or `taskId`, or with no filter for the latest run.
+  Use `run_events` with `runId` and its returned cursor to follow events by
+  sequence. Both tools require `runs:read`, which grants access to run history
+  across roles. Message text is bounded and credential-redacted. Tool events
+  contain the ACP tool kind and state.
+- `/status` shows agent activity and the latest actionable run failure.
+  Startup has a 15-second limit and a prompt turn has a 30-minute limit.
+  Shutdown cancels an active turn and terminates the local process tree.
+  Boot reconciliation assumes a full restart of the server container, which
+  stops all of the previous container's local ACP processes. The new server
+  marks stale runs as `interrupted` before accepting delegation. For local
+  development outside Docker, stop any surviving agent and its descendants
+  before restarting after a forced server exit. Windows tree cleanup uses
+  `taskkill` and requires the agent process to still be alive to identify its
+  descendants.
+
 ## Deploy
 
 The server ships as a container image (`ghcr.io/paul-jar4millo/secondbrain-mcp`)

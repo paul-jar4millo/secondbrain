@@ -15,7 +15,13 @@ const coreScopes = [
   "notes:sync",
 ] as const;
 
-export const scopes = [...coreScopes, "finance:read", "finance:write"] as const;
+export const scopes = [
+  ...coreScopes,
+  "finance:read",
+  "finance:write",
+  "delegate:run",
+  "runs:read",
+] as const;
 
 export type Scope = (typeof scopes)[number];
 export interface Credential {

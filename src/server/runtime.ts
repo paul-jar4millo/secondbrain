@@ -1,10 +1,12 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Logger } from "pino";
+import { AgentRunner } from "../runner/index.js";
+import { loadRunnerProfiles } from "../runner/profiles.js";
 import { type Alerter, createAlertersFromConfig } from "./alerts.js";
 import { buildApp } from "./app.js";
 import { loadCredentials } from "./auth/credentials.js";
-import type { ServerConfig } from "./config.js";
+import { ConfigError, type ServerConfig } from "./config.js";
 import { type Database, openDatabase } from "./data/db.js";
 import { createLogger } from "./logger.js";
 import { NotesStore, type SyncState } from "./notes/index.js";
@@ -30,6 +32,7 @@ export interface ServerRuntime {
   readonly app: ReturnType<typeof buildApp>;
   readonly db: Database;
   readonly notes: NotesStore | undefined;
+  readonly runner: AgentRunner;
   readonly registry: StatusRegistry;
   readonly logger: Logger;
   close(): Promise<void>;
@@ -85,11 +88,23 @@ export async function createServerRuntime(
   const credentials = config.credentialsFile
     ? await loadCredentials(config.credentialsFile)
     : undefined;
+  if (config.runnerProfilesFile && !credentials) {
+    throw new ConfigError(
+      "SB_MCP_CREDENTIALS_FILE is required when SB_RUNNER_PROFILES_FILE is set",
+    );
+  }
+  const profiles = credentials
+    ? await loadRunnerProfiles(config.runnerProfilesFile, credentials)
+    : new Map();
+  if (profiles.size > 0 && !config.mcpUrl) {
+    throw new ConfigError("SB_MCP_URL is required for configured runner roles");
+  }
   const alerters = options.alerters ?? createAlertersFromConfig(config);
   const registry = new StatusRegistry({ alerters, logger });
 
   let db: Database | undefined;
   let notes: NotesStore | undefined;
+  let runner: AgentRunner | undefined;
   let app: ReturnType<typeof buildApp> | undefined;
 
   const cleanup = async (): Promise<void> => {
@@ -98,6 +113,13 @@ export async function createServerRuntime(
     if (app) {
       try {
         await app.close();
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+    if (runner) {
+      try {
+        await runner.stop();
       } catch (error) {
         errors.push(error);
       }
@@ -182,12 +204,13 @@ export async function createServerRuntime(
       );
     }
 
+    runner = new AgentRunner(db, registry, profiles, config.mcpUrl);
     app = buildApp({
       config,
       registry,
       logger,
       credentials,
-      mcp: { db, notes },
+      mcp: { db, notes, runner },
     });
   } catch (error) {
     await cleanup().catch((cleanupError: unknown) => {
@@ -205,5 +228,5 @@ export async function createServerRuntime(
     return closing;
   };
 
-  return { app, db, notes, registry, logger, close };
+  return { app, db, notes, runner, registry, logger, close };
 }

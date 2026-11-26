@@ -101,7 +101,7 @@ export function createTask(db: Database, input: unknown): Task {
   );
 }
 
-export function getTask(db: Database, input: unknown): Task {
+export function getTask(db: Pick<Database, "select">, input: unknown): Task {
   const { id } = parseInput(getTaskSchema, input);
   const task = db.select(taskColumns).from(tasks).where(eq(tasks.id, id)).get();
   if (!task) throw new DataError("NOT_FOUND", `Task ${id} was not found`);
