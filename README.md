@@ -162,11 +162,30 @@ sb task list --status pending
 
 `--json` writes the tool result to stdout. Errors go to stderr. Exit codes
 are `0` for success, `1` for a command or tool error, `2` for invalid usage,
-and `3` for configuration, connection, or authorization errors. Note writes
-read stdin by default. To create a note, omit `--hash` or use `--hash null`.
+`3` for configuration, connection, or authorization errors, and `4` when the
+agent slot is busy. Note writes read stdin by default. To create a note,
+omit `--hash` or use `--hash null`.
 For project and task updates, pass the current `revision` to `--revision`.
 Use the owner token for `sb notes sync resume`, which prints the service
 status after the retry.
+
+### Agent runs
+
+```sh
+sb task run 12 --role reader --start-key task-12-review --follow
+sb task log 7
+sb task log --follow
+```
+
+`task run` prints the run ID as soon as the server accepts the request. It
+generates a start key by default. Supply your own `--start-key` and reuse it
+with the same task and role when retrying a request. `task log` reads the latest
+run when you omit the ID. Both commands accept `--follow` to print events as
+they arrive, with exit code `0` for a successful run and `1` for a failed or
+interrupted run. With `--json --follow`, the first line is the run object (with
+its `id`) and each subsequent line contains one JSON event. With `--json` alone,
+`task log` returns one object with `runId` and `items`. Starting a run requires
+`delegate:run`, and reading or following a log requires `runs:read`.
 
 ### Finance commands
 
