@@ -26,6 +26,9 @@ import {
   SyncPausedError,
 } from "./index.js";
 
+// Every test here spawns real Git processes; Windows under load needs more than 5 s.
+vi.setConfig({ testTimeout: 20_000 });
+
 const author = { name: "Synthetic Agent", email: "agent@example.test" };
 const committer = { name: "Notes Service", email: "service@example.test" };
 const manualEditor = { name: "Manual Editor", email: "editor@example.test" };
@@ -277,9 +280,7 @@ describe("NotesStore", () => {
     ).rejects.toMatchObject({ code: "ENOENT" });
   });
 
-  it("blocks writes and sync on a dirty, detached or wrong-branch checkout and reports it", {
-    timeout: 15_000,
-  }, async () => {
+  it("blocks writes and sync on a dirty, detached or wrong-branch checkout and reports it", async () => {
     const head = await git(local, "rev-parse", "HEAD");
     const setups: [string, () => Promise<void>, () => Promise<void>][] = [
       [
@@ -466,9 +467,7 @@ describe("NotesStore", () => {
     expect(await git(other, "show", "HEAD:remote.md")).toBe("Remote edit");
   });
 
-  it("times out a stalled transport and releases the lock", {
-    timeout: 15_000,
-  }, async () => {
+  it("times out a stalled transport and releases the lock", async () => {
     await git(local, "remote", "add", "stalled", "ssh://stalled.invalid/x.git");
     await git(
       local,
@@ -519,9 +518,7 @@ describe("NotesStore", () => {
     }
   });
 
-  it("aborts a real rebase conflict and pauses periodic sync until resumed", {
-    timeout: 15_000,
-  }, async () => {
+  it("aborts a real rebase conflict and pauses periodic sync until resumed", async () => {
     await store.write("shared.md", "Local change on the same line\n", {
       author,
     });
@@ -554,9 +551,7 @@ describe("NotesStore", () => {
     );
   });
 
-  it("keeps the conflict pause and blocks writes until a resume succeeds", {
-    timeout: 15_000,
-  }, async () => {
+  it("keeps the conflict pause and blocks writes until a resume succeeds", async () => {
     const original = await store.read("shared.md");
     const { revision } = await store.write("shared.md", "Local change\n", {
       author,
@@ -677,9 +672,7 @@ describe("NotesStore", () => {
     expect((await store.read("shared.md")).content).toBe("Local change\n");
   });
 
-  it("contains a rejecting asynchronous observer on timer-driven sync", {
-    timeout: 15_000,
-  }, async () => {
+  it("contains a rejecting asynchronous observer on timer-driven sync", async () => {
     const unhandled = vi.fn();
     process.on("unhandledRejection", unhandled);
     try {
@@ -728,9 +721,7 @@ describe("NotesStore", () => {
     await expect(notGit.read("note.md")).rejects.toBeInstanceOf(CheckoutError);
   });
 
-  it("persists a Git conflict pause in SQLite across restart until resume succeeds", {
-    timeout: 15_000,
-  }, async () => {
+  it("persists a Git conflict pause in SQLite across restart until resume succeeds", async () => {
     const dbPath = join(temp, "sync.sqlite");
     const db1 = openDatabase(dbPath);
     try {

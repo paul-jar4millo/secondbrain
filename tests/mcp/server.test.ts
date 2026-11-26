@@ -26,6 +26,9 @@ import {
   createServerRuntime,
 } from "../../src/server/runtime.js";
 
+// Tests here run real Git sync and rebase flows; Windows under load needs more than 5 s.
+vi.setConfig({ testTimeout: 20_000 });
+
 const gitAuthor = { name: "Synthetic Agent", email: "agent@example.invalid" };
 const ownerToken = randomBytes(32).toString("base64url");
 const readerToken = randomBytes(32).toString("base64url");
@@ -610,9 +613,7 @@ it.each(["delegate:run", "runs:read"])(
   },
 );
 
-it("reads, searches, paginates and writes notes with hash checks", {
-  timeout: 20_000,
-}, async () => {
+it("reads, searches, paginates and writes notes with hash checks", async () => {
   await start();
   const client = await connect();
   const created = await call(client, "notes_write", {
@@ -877,7 +878,7 @@ it("reports a real rebase conflict in both status views and on alert channels, a
     components: { notes: { state: "ok" } },
   });
   expect(JSON.stringify(events)).not.toContain("shared.md");
-}, 20_000);
+});
 
 it("reports a blocked checkout without failing startup and recovers once it is fixed", async () => {
   await writeFile(join(notes, "untracked.md"), "Stray edit\n");
