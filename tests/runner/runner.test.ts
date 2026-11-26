@@ -266,7 +266,7 @@ it.each(["starting", "running"] as const)(
     ).toThrow(/UNIQUE constraint failed/);
     const active = start("success", { permission: "allow" });
     await expect
-      .poll(() => alerts)
+      .poll(() => alerts, pollOptions)
       .toContainEqual(
         expect.objectContaining({
           severity: "degraded",
@@ -302,7 +302,7 @@ it("hydrates a historical failure silently and reports a disabled runner", async
   const active = start("crash");
   const run = delegate(active);
   await expect
-    .poll(() => active.get({ runId: run.id }))
+    .poll(() => active.get({ runId: run.id }), pollOptions)
     .toMatchObject({
       status: "failed",
     });
@@ -327,7 +327,7 @@ it("clears previous failures when starting a run and alerts on the next failure"
   const active = start("crash");
   const first = delegate(active);
   await expect
-    .poll(() => alerts)
+    .poll(() => alerts, pollOptions)
     .toContainEqual(
       expect.objectContaining({ severity: "degraded", code: "agent_exited" }),
     );
@@ -338,18 +338,23 @@ it("clears previous failures when starting a run and alerts on the next failure"
     details: { activity: "running", runId: second.id },
   });
   await expect
-    .poll(() => alerts.filter(({ severity }) => severity === "degraded"))
+    .poll(
+      () => alerts.filter(({ severity }) => severity === "degraded"),
+      pollOptions,
+    )
     .toHaveLength(2);
 });
 
 it("keeps status healthy across a clean interruption after a failure", async () => {
   const active = start("crash");
   delegate(active);
-  await expect.poll(() => active.get({}).status).toBe("failed");
+  await expect.poll(() => active.get({}).status, pollOptions).toBe("failed");
   await active.stop();
   const replacement = start("hang");
   delegate(replacement, "clean-shutdown");
-  await expect.poll(() => replacement.get({}).status).toBe("running");
+  await expect
+    .poll(() => replacement.get({}).status, pollOptions)
+    .toBe("running");
   await replacement.stop();
   expect(replacement.get({})).toMatchObject({
     status: "interrupted",
@@ -369,7 +374,7 @@ it.each(["started", "record", "finish"] as const)(
     const active = start("success");
     const run = delegate(active);
     await expect
-      .poll(() => active.get({ runId: run.id }))
+      .poll(() => active.get({ runId: run.id }), pollOptions)
       .toMatchObject({
         status: "failed",
         errorCode: "run_store_failed",
@@ -380,7 +385,7 @@ it.each(["started", "record", "finish"] as const)(
     });
     const next = delegate(active, "after-busy");
     await expect
-      .poll(() => active.get({ runId: next.id }).status)
+      .poll(() => active.get({ runId: next.id }).status, pollOptions)
       .toBe("succeeded");
   },
 );
@@ -392,7 +397,7 @@ it("leaves delegation unavailable if a run cannot be finalized", async () => {
   const active = start("success");
   delegate(active);
   await expect
-    .poll(() => registry.getComponent("agents"))
+    .poll(() => registry.getComponent("agents"), pollOptions)
     .toMatchObject({
       state: "down",
       code: "run_store_failed",
@@ -430,7 +435,7 @@ it("selects the configured ACP model and only records updates after entering run
   const active = start("model", { model: "selected" });
   const run = delegate(active);
   await expect
-    .poll(() => active.get({ runId: run.id }).status)
+    .poll(() => active.get({ runId: run.id }).status, pollOptions)
     .toBe("succeeded");
   const { items } = active.events({ runId: run.id, limit: 50 });
   expect(items.slice(0, 3).map(({ payload }) => payload)).toEqual([
@@ -453,7 +458,7 @@ it.each([
   const active = start(mode, overrides);
   const run = delegate(active);
   await expect
-    .poll(() => active.get({ runId: run.id }))
+    .poll(() => active.get({ runId: run.id }), pollOptions)
     .toMatchObject({
       status: "failed",
       errorCode,
