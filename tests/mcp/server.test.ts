@@ -1,9 +1,10 @@
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { cp, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { request as httpRequest } from "node:http";
+import { createServer, request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -100,6 +101,161 @@ beforeEach(async () => {
   );
 });
 
+it("delegates over MCP with the selected role token and reports agent failures", async () => {
+  const fixture = fileURLToPath(
+    new URL("../fixtures/fake-acp.ts", import.meta.url),
+  );
+  const agentToken = randomBytes(32).toString("base64url");
+  const tokenFile = join(root, "agent.token");
+  const profiles = join(root, "profiles.json");
+  await writeFile(
+    credentialsFile,
+    JSON.stringify([
+      { roleId: "owner", token: ownerToken, scopes, gitAuthor },
+      {
+        roleId: "agent",
+        tokenSha256: sha256(agentToken),
+        scopes: ["notes:read"],
+        gitAuthor,
+      },
+      {
+        roleId: "broken",
+        token: readerToken,
+        scopes: ["notes:read"],
+        gitAuthor,
+      },
+    ]),
+  );
+  await writeFile(tokenFile, `${agentToken}\n`);
+  const brokenTokenFile = join(root, "broken.token");
+  await writeFile(brokenTokenFile, readerToken);
+  await writeFile(
+    profiles,
+    JSON.stringify({
+      agent: {
+        agentCommand: process.execPath,
+        args: [fixture, "mcp"],
+        cwd: root,
+        tokenFile,
+        agentRef: "fake-acp@1.0.0",
+      },
+      broken: {
+        agentCommand: join(root, "missing-executable"),
+        cwd: root,
+        tokenFile: brokenTokenFile,
+        agentRef: "fake-acp@1.0.0",
+      },
+    }),
+  );
+
+  // Reserve a live endpoint before constructing the server and forward the
+  // child's MCP request to that same server once it is listening.
+  const { promise: testsReady, resolve: allowAgentMcp } =
+    Promise.withResolvers<void>();
+  const bridge = createServer(async (request, response) => {
+    await testsReady;
+    const forward = httpRequest(
+      new URL("/mcp", url),
+      {
+        method: request.method,
+        headers: { ...request.headers, host: url.host },
+      },
+      (upstream) => {
+        response.writeHead(upstream.statusCode ?? 500, upstream.headers);
+        upstream.pipe(response);
+      },
+    );
+    forward.on("error", () => response.destroy());
+    request.pipe(forward);
+  });
+  await new Promise<void>((resolve) => bridge.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = bridge.address();
+    if (!address || typeof address === "string")
+      throw new Error("MCP bridge did not bind a port");
+    const alerts: AlertEvent[] = [];
+    const server = await start(
+      {
+        SB_RUNNER_PROFILES_FILE: profiles,
+        SB_MCP_URL: `http://127.0.0.1:${address.port}/mcp`,
+      },
+      {
+        alerters: [
+          {
+            name: "fixture",
+            async send(event) {
+              alerts.push(event);
+            },
+          },
+        ],
+      },
+    );
+    const owner = await connect();
+    const task = await call(owner, "tasks_create", {
+      title: "Fixture title",
+      bodyMd: "Fixture body",
+    });
+    const input = { taskId: task.id, role: "agent", startKey: "fixture" };
+    const run = await call(owner, "delegate", input);
+    const [retry] = await Promise.all([
+      call(owner, "delegate", input),
+      expectToolError(
+        owner,
+        "delegate",
+        { ...input, startKey: "concurrent" },
+        "BUSY",
+      ),
+    ]);
+    expect(retry).toMatchObject({ id: run.id });
+    allowAgentMcp();
+    await expect
+      .poll(() => call(owner, "run_get", { taskId: task.id }), {
+        timeout: 10_000,
+      })
+      .toMatchObject({ id: run.id, status: "succeeded" });
+    expect(await call(owner, "run_events", { runId: run.id })).toMatchObject({
+      items: [
+        expect.objectContaining({ seq: 1, payload: { status: "starting" } }),
+        expect.objectContaining({ seq: 2, payload: { status: "running" } }),
+        expect.objectContaining({ seq: 3, kind: "message" }),
+        expect.objectContaining({ seq: 4, kind: "tool" }),
+        expect.objectContaining({ seq: 5, kind: "tool" }),
+        expect.objectContaining({ seq: 6, kind: "message" }),
+        expect.objectContaining({ seq: 7, payload: { status: "succeeded" } }),
+      ],
+    });
+    await call(owner, "delegate", {
+      ...input,
+      role: "broken",
+      startKey: "failure",
+    });
+    await expect
+      .poll(() => call(owner, "run_get"), { timeout: 10_000 })
+      .toMatchObject({ status: "failed", errorCode: "spawn_failed" });
+    const status = await server.inject({
+      url: "/status",
+      headers: bearer(ownerToken),
+    });
+    expect(status.json()).toMatchObject({
+      components: {
+        agents: {
+          state: "degraded",
+          code: "spawn_failed",
+          details: { activity: "idle" },
+        },
+      },
+    });
+    await expect
+      .poll(() => alerts, { timeout: 5_000 })
+      .toContainEqual(
+        expect.objectContaining({ component: "agents", code: "spawn_failed" }),
+      );
+  } finally {
+    allowAgentMcp();
+    await new Promise<void>((resolve) => bridge.close(() => resolve()));
+  }
+});
+
 afterEach(async () => {
   await Promise.all(clients.splice(0).map((client) => client.close()));
   await runtime?.close();
@@ -185,6 +341,9 @@ it("negotiates the protocol and enforces composable scopes on discovery and call
     "tasks_update",
     "status_get",
     "notes_sync_resume",
+    "delegate",
+    "run_get",
+    "run_events",
     "finance_active_records",
     "finance_save_active_record",
     "finance_archive_active_record",
@@ -208,6 +367,9 @@ it("negotiates the protocol and enforces composable scopes on discovery and call
   await expectToolError(reader, "projects_list", {}, "FORBIDDEN");
   await expectToolError(reader, "notes_write", {}, "FORBIDDEN");
   await expectToolError(reader, "notes_sync_resume", {}, "FORBIDDEN");
+  await expectToolError(reader, "delegate", {}, "FORBIDDEN");
+  await expectToolError(reader, "run_get", {}, "FORBIDDEN");
+  await expectToolError(reader, "run_events", {}, "FORBIDDEN");
   expect(
     (
       await server.inject({
@@ -424,6 +586,29 @@ it("refuses to start when a non-owner credential holds notes:sync", async () => 
     /notes:sync is reserved for the owner credential/,
   );
 });
+
+it.each(["delegate:run", "runs:read"])(
+  "grants %s to an existing owner credential that only lists core scopes",
+  async (addedScope) => {
+    await writeFile(
+      credentialsFile,
+      JSON.stringify([
+        {
+          roleId: "owner",
+          token: ownerToken,
+          scopes: scopes.filter((scope) => scope !== addedScope),
+          gitAuthor,
+        },
+      ]),
+    );
+    await start();
+    const client = await connect();
+    const names = (await client.listTools()).tools.map(({ name }) => name);
+    expect(names).toContain(
+      addedScope === "delegate:run" ? "delegate" : "run_get",
+    );
+  },
+);
 
 it("reads, searches, paginates and writes notes with hash checks", {
   timeout: 20_000,

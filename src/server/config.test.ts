@@ -93,6 +93,21 @@ describe("loadConfig", () => {
     ).toThrow(/SB_DISCORD_WEBHOOK_URL/);
   });
 
+  it("requires an HTTP(S) MCP endpoint without credentials, query or fragment", () => {
+    expect(loadConfig({ SB_MCP_URL: "http://127.0.0.1:8787/mcp" }).mcpUrl).toBe(
+      "http://127.0.0.1:8787/mcp",
+    );
+    for (const value of [
+      "https://server.invalid/",
+      "https://server.invalid/mcp?key=fixture",
+      "https://server.invalid/mcp#fragment",
+      "https://agent:fixture@server.invalid/mcp",
+      "ftp://server.invalid/mcp",
+    ]) {
+      expect(() => loadConfig({ SB_MCP_URL: value })).toThrow(/SB_MCP_URL/);
+    }
+  });
+
   it("rejects alert URLs with embedded credentials without echoing them", () => {
     for (const env of [
       { SB_NTFY_URL: "https://agent:synthetic-secret@ntfy.example.com/t" },

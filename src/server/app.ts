@@ -47,7 +47,7 @@ export interface BuildAppOptions {
   config: ServerConfig;
   registry: StatusRegistry;
   credentials?: Credentials;
-  mcp?: Pick<ToolDependencies, "db" | "notes">;
+  mcp?: Omit<ToolDependencies, "getStatus">;
   logger?: FastifyBaseLogger;
   startedAt?: number;
   version?: string;
