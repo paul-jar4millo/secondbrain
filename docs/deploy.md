@@ -216,20 +216,20 @@ secret files and the runner directory it points to stay outside the checkout
      "writer": {
        "provider": "claude",
        "cwd": "/workspace/writer",
-       "agentRef": "@agentclientprotocol/claude-agent-acp@0.109.1",
+       "agentRef": "@agentclientprotocol/claude-agent-acp@0.112.0",
        "tokenFile": "/run/runner/writer.token",
        "permission": "allow"
      }
    }
    ```
 
-   `provider` is `claude` or `codex` (`deploy/agents/providers.json`), `cwd`
+   `provider` is `claude` in v0.1–v0.2 (`deploy/agents/providers.json`), `cwd`
    is the agent's workspace inside the agents container under `/workspace`,
    and `permission` answers the agent's ACP permission requests (`reject` by
    default).
 
-3. **One combined stack.** Add the compose files to `.env`, with the overlay of
-   the provider your roles use (`provider-codex.yml` for Codex):
+3. **One combined stack.** Add the compose files to `.env`, including the
+   Claude provider overlay:
 
    ```sh
    COMPOSE_FILE=compose.yml:compose.agents.yml:deploy/agents/compose.server.yml:deploy/agents/provider-claude.yml
@@ -249,14 +249,12 @@ secret files and the runner directory it points to stay outside the checkout
    `:deploy/agents/compose.apparmor.yml` as the deploy/agents README shows.
 
 4. **Provider login, once.** The login lives in the provider's volume
-   (`agent-login-claude` or `agent-login-codex`) and survives restarts. Log in
-   as the agent user through the egress proxy:
+   (`agent-login-claude`) and survives restarts. Log in as the agent user
+   through the egress proxy:
 
    ```sh
    # Claude: opens the Claude CLI; run /login there, then exit.
    docker compose run --rm -it --user 10001:10001 --entrypoint claude-agent-acp agents --cli
-   # Codex:
-   docker compose run --rm -it --user 10001:10001 --entrypoint codex agents login --device-auth
    ```
 
 5. **Smoke test.** Create a synthetic task, for example "Create the note

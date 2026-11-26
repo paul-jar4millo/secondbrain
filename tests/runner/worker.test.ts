@@ -302,6 +302,7 @@ it("refuses a workspace that a symlink moves outside the workspace root", async 
     await expect(prepareWorkspace(root, join(link, "role"))).rejects.toThrow(
       "resolves outside",
     );
+    await expect(stat(join(outside, "role"))).rejects.toThrow();
     await expect(prepareWorkspace(root, tmpdir())).rejects.toThrow(
       "outside the workspace root",
     );

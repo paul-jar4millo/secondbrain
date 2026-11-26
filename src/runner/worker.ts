@@ -18,10 +18,10 @@
 // Only Node built-ins and the dependency-free protocol and launcher modules
 // may be imported here: the agents image ships no node_modules for it.
 
-import { accessSync, constants } from "node:fs";
+import { accessSync, constants, statSync } from "node:fs";
 import { chmod, mkdir, readFile, realpath, rm } from "node:fs/promises";
 import { connect, createServer, type Socket } from "node:net";
-import { delimiter, isAbsolute, join, relative, resolve } from "node:path";
+import { delimiter, isAbsolute, join, relative, resolve, sep } from "node:path";
 import process from "node:process";
 import type { Readable, Writable } from "node:stream";
 import type { WritableStreamDefaultWriter } from "node:stream/web";
@@ -93,11 +93,29 @@ function insideRoot(root: string, path: string) {
 export async function prepareWorkspace(root: string, cwd: string) {
   if (!insideRoot(root, cwd))
     throw new Error("The workspace is outside the workspace root");
-  await mkdir(cwd, { recursive: true });
-  const [realRoot, realCwd] = await Promise.all([
-    realpath(root),
-    realpath(cwd),
-  ]);
+  const realRoot = await realpath(root);
+  const rel = relative(resolve(root), resolve(cwd));
+  let current = realRoot;
+  if (rel !== "") {
+    for (const part of rel.split(sep)) {
+      if (!part || part === ".") continue;
+      const next = join(current, part);
+      try {
+        const resolved = await realpath(next);
+        if (!insideRoot(realRoot, resolved))
+          throw new Error("The workspace resolves outside the workspace root");
+        current = resolved;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        await mkdir(next);
+        const resolved = await realpath(next);
+        if (!insideRoot(realRoot, resolved))
+          throw new Error("The workspace resolves outside the workspace root");
+        current = resolved;
+      }
+    }
+  }
+  const realCwd = await realpath(cwd);
   if (!insideRoot(realRoot, realCwd))
     throw new Error("The workspace resolves outside the workspace root");
   return realCwd;
@@ -152,6 +170,7 @@ export async function serveWorker({
       clearTimeout(deadline);
       socket.destroy();
     }
+    connections.clear();
   };
   const shutdown = () => {
     if (shutDown) return;
@@ -562,7 +581,7 @@ function findExecutable(command: string) {
     const candidate = join(directory, command);
     try {
       accessSync(candidate, constants.X_OK);
-      return candidate;
+      if (statSync(candidate).isFile()) return candidate;
     } catch {}
   }
   throw new Error(`${command} was not found on PATH`);
