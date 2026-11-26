@@ -1,0 +1,18 @@
+title = "secondbrain-mcp gitleaks configuration"
+
+[extend]
+# Inherit all default gitleaks rules.
+useDefault = true
+
+# Only synthetic test fixtures may be allowlisted below, each with an explicit
+# reason. Never allowlist production code, deploy configs, or entire test files.
+
+[[allowlists]]
+description = "Synthetic secret value used in status.test.ts to verify alert and log redaction"
+paths = ['''^src/server/status\.test\.ts$''']
+regexes = ['''synthetic-secret-7d1f''']
+
+[[allowlists]]
+description = "Synthetic idempotency key in historical finance-import.test.ts commits"
+paths = ['''^tests/import/finance-import\.test\.ts$''']
+regexes = ['''drift-charge-1''']
