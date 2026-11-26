@@ -27,7 +27,10 @@ export const delegateSchema = z.strictObject({
 });
 export const runGetSchema = z
   .strictObject({ runId: idSchema.optional(), taskId: idSchema.optional() })
-  .refine(({ runId, taskId }) => runId === undefined || taskId === undefined);
+  .refine(
+    ({ runId, taskId }) => runId === undefined || taskId === undefined,
+    "Pass either runId or taskId, not both",
+  );
 export const runEventsSchema = z.strictObject({
   ...pagingShape,
   runId: idSchema,

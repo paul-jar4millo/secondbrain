@@ -157,7 +157,8 @@ sb --json notes read "daily/today.md"
 sb notes write "daily/today.md" --hash "<hash>" --file ./today.md
 sb notes sync resume
 sb project create --title "Home inventory"
-sb task list --status pending
+sb task list --status pending --due-before 2026-12-31
+sb task create --title "Pay fiber" --recurrence monthly --recurrence-day 15
 ```
 
 `--json` writes the tool result to stdout. Errors go to stderr. Exit codes
@@ -166,6 +167,11 @@ are `0` for success, `1` for a command or tool error, `2` for invalid usage,
 agent slot is busy. Note writes read stdin by default. To create a note,
 omit `--hash` or use `--hash null`.
 For project and task updates, pass the current `revision` to `--revision`.
+`--due-before` (`dueBefore`) is inclusive (`dueOn <= YYYY-MM-DD`) and sorts
+matching tasks by due date then ID. Tasks accept
+`--recurrence <daily|weekly|monthly|null>` and `--recurrence-day <1-31|null>`
+(`--recurrence-day` is required for `monthly` and disallowed otherwise;
+recurrence is informational only).
 Use the owner token for `sb notes sync resume`, which prints the service
 status after the retry.
 
@@ -174,18 +180,21 @@ status after the retry.
 ```sh
 sb task run 12 --role reader --start-key task-12-review --follow
 sb task log 7
+sb task log --task-id 12
 sb task log --follow
 ```
 
 `task run` prints the run ID as soon as the server accepts the request. It
 generates a start key by default. Supply your own `--start-key` and reuse it
 with the same task and role when retrying a request. `task log` reads the latest
-run when you omit the ID. Both commands accept `--follow` to print events as
-they arrive, with exit code `0` for a successful run and `1` for a failed or
-interrupted run. With `--json --follow`, the first line is the run object (with
-its `id`) and each subsequent line contains one JSON event. With `--json` alone,
-`task log` returns one object with `runId` and `items`. Starting a run requires
-`delegate:run`, and reading or following a log requires `runs:read`.
+run when you omit both `<run-id>` and `--task-id`, or the latest run for a task
+when `--task-id <id>` is supplied. Both commands accept `--follow` to print
+events as they arrive, with exit code `0` for a successful run and `1` for a
+failed or interrupted run. With `--json --follow`, the first line is the run
+object (with its `id`) and each subsequent line contains one JSON event. With
+`--json` alone, `task log` returns one object with `runId` and `items`. Starting
+a run requires `delegate:run`, and reading or following a log requires
+`runs:read`.
 
 ### Finance commands
 
@@ -263,11 +272,17 @@ Repeating the same snapshot leaves the ledger untouched and regenerates
 
 ## One agent run
 
-Use the local launcher with a synthetic vault while the sandbox worker
-connection (#10) is pending. Set `SB_RUNNER_PROFILES_FILE` to an external JSON
-file keyed by role ID. Set `SB_MCP_URL` to the server's `/mcp` endpoint as
-seen by the agent. Include its hostname in `SB_ALLOWED_HOSTS` when needed.
-For local development, `http://127.0.0.1:8787/mcp` works with the defaults.
+In production, delegated runs start inside the separate `agents` container over
+the private Unix control socket (`SB_RUNNER_SOCKET`), where profiles name a
+`provider` (`claude` in v0.1–v0.2) instead of a local `agentCommand`. See
+[docs/deploy.md#agents-sandbox](docs/deploy.md#agents-sandbox) for the combined
+Compose setup.
+
+For local development with a synthetic vault (without `SB_RUNNER_SOCKET`), set
+`SB_RUNNER_PROFILES_FILE` to an external JSON file keyed by role ID and set
+`SB_MCP_URL` to the server's `/mcp` endpoint as seen by the agent. Include its
+hostname in `SB_ALLOWED_HOSTS` when needed. For local development,
+`http://127.0.0.1:8787/mcp` works with the defaults.
 
 ```json
 {
