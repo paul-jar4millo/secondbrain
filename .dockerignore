@@ -24,6 +24,7 @@ coverage
 *.token
 credentials*.json
 git-credentials
+runner
 
 # Data never enters an image
 data

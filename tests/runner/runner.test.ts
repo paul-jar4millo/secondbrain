@@ -74,7 +74,9 @@ function alertRegistry() {
 
 function start(
   mode: string,
-  overrides: Partial<RunnerProfile> = {},
+  overrides: Partial<
+    Pick<RunnerProfile, "agentCommand" | "model" | "permission">
+  > = {},
   launch?: AgentLauncher,
 ) {
   const profile: RunnerProfile = {

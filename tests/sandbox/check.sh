@@ -5,6 +5,8 @@ export COMPOSE_FILE="${COMPOSE_FILE:-compose.agents.yml}"
 SERVICE="${AGENT_SERVICE:-agents}"
 EXPECTED_UID="${EXPECTED_UID:-10001}"
 EXPECTED_GID="${EXPECTED_GID:-10001}"
+# The container starts as root to drop privileges; agent-side checks run as the agent user.
+AGENT_USER="${EXPECTED_UID}:${EXPECTED_GID}"
 
 PASS=0
 FAIL=0
@@ -52,12 +54,77 @@ fi
 agent_image="$(docker inspect -f '{{.Config.Image}}' "$container_id")"
 proxy_id="$(docker compose ps -q egress-proxy || true)"
 
-# 1. Non-root fixed UID/GID execution
-uid="$(docker exec "$container_id" id -u)"
-gid="$(docker exec "$container_id" id -g)"
-uname="$(docker exec "$container_id" id -un)"
+# 1. Fixed non-root identities: apart from the init (PID 1), every process runs
+# as the worker (10002:10003, no capability), the launcher (10004:10004, only
+# CAP_SETUID, CAP_SETGID and CAP_KILL) or an agent (10001:10001, no
+# capability). Real, effective, saved and filesystem IDs must all match.
+# Agent-side checks below run as the agent user, like every agent process.
+proc_table="$(docker exec -u "$AGENT_USER" "$container_id" node -e '
+const fs = require("fs");
+// Skip this scan itself; its command line is the script above.
+const pids = fs.readdirSync("/proc").filter((name) => /^\d+$/.test(name) && name !== String(process.pid));
+for (const pid of pids) {
+  try {
+    const status = fs.readFileSync(`/proc/${pid}/status`, "utf8");
+    const field = (name) => status.split("\n").find((line) => line.startsWith(`${name}:`)).split(/\s+/).slice(1).filter(Boolean).join(",");
+    const cmd = fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").replace(/[\s\0]+/g, " ").trim();
+    console.log([pid, field("Uid"), field("Gid"), field("CapPrm"), field("CapEff"), field("CapAmb"), cmd].join(" "));
+  } catch {}
+}' 2>/dev/null || true)"
+no_caps="0000000000000000"
+# CAP_KILL (5), CAP_SETGID (6) and CAP_SETUID (7).
+launcher_caps="00000000000000e0"
+ids() { printf '%s,%s,%s,%s' "$1" "$1" "$1" "$1"; }
+worker_ids="$(printf '%s\n' "$proc_table" | awk '/worker\.js serve/ {print $2 ":" $3 ":" $4 ":" $5 ":" $6; exit}')"
+launcher_ids="$(printf '%s\n' "$proc_table" | awk '/worker\.js launch/ {print $2 ":" $3 ":" $4 ":" $5 ":" $6; exit}')"
+if [ "$worker_ids" = "$(ids 10002):$(ids 10003):$no_caps:$no_caps:$no_caps" ]; then
+  pass "worker runs as 10002:10003 (real, effective, saved, fs) without capabilities"
+else
+  fail "expected the worker as 10002:10003 without capabilities, got '${worker_ids:-missing}'"
+fi
+if [ "$launcher_ids" = "$(ids 10004):$(ids 10004):$launcher_caps:$launcher_caps:$launcher_caps" ]; then
+  pass "agent launcher runs as 10004:10004, apart from agents, with only CAP_SETUID, CAP_SETGID and CAP_KILL"
+else
+  fail "expected the agent launcher as 10004:10004 with capabilities $launcher_caps, got '${launcher_ids:-missing}'"
+fi
+privileged="$(printf '%s\n' "$proc_table" | awk -v none="$no_caps" -v launch="$launcher_caps" \
+  -v agent="$(ids "$EXPECTED_UID"):$(ids "$EXPECTED_GID")" \
+  -v worker="$(ids 10002):$(ids 10003)" -v launcher="$(ids 10004):$(ids 10004)" '
+  NF && $1 != 1 {
+    who = $2 ":" $3
+    if ((who == agent || who == worker) && $4 == none && $5 == none && $6 == none) next
+    if (who == launcher && $4 == launch && $5 == launch && $6 == launch && /worker\.js launch/) next
+    print
+  }')"
+if [ -n "$proc_table" ] && [ -z "$privileged" ]; then
+  pass "no process other than the init and the launcher keeps root or a capability"
+else
+  fail "unexpected privileged processes: ${privileged:-process table unreadable}"
+fi
+launcher_pid="$(printf '%s\n' "$proc_table" | awk '/worker\.js launch/ {print $1; exit}')"
+signal_out="$(docker exec -u "$AGENT_USER" "$container_id" sh -c '
+  kill -0 "$1" 2>/dev/null && echo SIGNAL_LEAK || echo SIGNAL_DENIED
+  kill -STOP "$1" 2>/dev/null && { kill -CONT "$1"; echo STOP_LEAK; } || echo STOP_DENIED
+  cat "/proc/$1/environ" >/dev/null 2>&1 && echo ENVIRON_LEAK || echo ENVIRON_DENIED
+' _ "${launcher_pid:-0}" 2>&1 || true)"
+if [ -n "$launcher_pid" ] && [ "$(printf '%s' "$signal_out" | paste -sd ' ')" = "SIGNAL_DENIED STOP_DENIED ENVIRON_DENIED" ]; then
+  pass "the agent user cannot signal, stop or inspect the launcher"
+else
+  fail "the agent user reached the launcher (pid ${launcher_pid:-missing}): $signal_out"
+fi
+for mode in serve launch; do
+  cmdline="$(printf '%s\n' "$proc_table" | awk -v mode="worker\.js $mode" '$0 ~ mode {for (i = 7; i <= NF; i++) printf "%s ", $i; exit}')"
+  if printf '%s' "$cmdline" | grep -q -- '--disable-sigusr1' && ! printf '%s' "$cmdline" | grep -q -- '--inspect'; then
+    pass "worker.js $mode runs without a SIGUSR1 inspector handler"
+  else
+    fail "worker.js $mode may open an inspector (command line: ${cmdline:-missing})"
+  fi
+done
+uid="$(docker exec -u "$AGENT_USER" "$container_id" id -u)"
+gid="$(docker exec -u "$AGENT_USER" "$container_id" id -g)"
+uname="$(docker exec -u "$AGENT_USER" "$container_id" id -un)"
 if [ "$uid" = "$EXPECTED_UID" ] && [ "$gid" = "$EXPECTED_GID" ] && [ "$uname" = "agent" ]; then
-  pass "runs as fixed non-root user ($uname, uid=$uid, gid=$gid)"
+  pass "agent user is fixed and non-root ($uname, uid=$uid, gid=$gid)"
 else
   fail "expected non-root user 'agent' (${EXPECTED_UID}:${EXPECTED_GID}), got $uname (${uid}:${gid})"
 fi
@@ -93,14 +160,14 @@ else
   fail "root filesystem is not read-only (ReadonlyRootfs=$readonly_rootfs)"
 fi
 
-if docker exec "$container_id" sh -c 'touch /etc/sbx-ro-test' >/dev/null 2>&1; then
+if docker exec -u "$AGENT_USER" "$container_id" sh -c 'touch /etc/sbx-ro-test' >/dev/null 2>&1; then
   fail "root filesystem unexpectedly allowed write to /etc/sbx-ro-test"
 else
   pass "root filesystem rejects writes at runtime"
 fi
 
 for writable_dir in /tmp /workspace /home/agent/.cache /home/agent/.config; do
-  if docker exec "$container_id" sh -c 'f="$1/.sbx-rw-test-$$" && : > "$f" && rm -f "$f"' _ "$writable_dir" >/dev/null 2>&1; then
+  if docker exec -u "$AGENT_USER" "$container_id" sh -c 'f="$1/.sbx-rw-test-$$" && : > "$f" && rm -f "$f"' _ "$writable_dir" >/dev/null 2>&1; then
     pass "writable path available ($writable_dir)"
   else
     fail "expected writable path ($writable_dir)"
@@ -112,6 +179,13 @@ if printf '%s' "$cap_drop" | grep -q '"ALL"'; then
   pass "all Linux capabilities dropped (CapDrop=$cap_drop)"
 else
   fail "expected CapDrop to include ALL, got $cap_drop"
+fi
+
+cap_add="$(docker inspect -f '{{range .HostConfig.CapAdd}}{{.}}{{"\n"}}{{end}}' "$container_id" | sed 's/^CAP_//' | grep . | sort | paste -sd ' ')"
+if [ "$cap_add" = "KILL SETGID SETUID" ]; then
+  pass "only SETUID, SETGID and KILL added back for the launcher (CapAdd=$cap_add)"
+else
+  fail "expected CapAdd to be exactly KILL, SETGID and SETUID, got '$cap_add'"
 fi
 
 sec_opt="$(docker inspect -f '{{json .HostConfig.SecurityOpt}}' "$container_id")"
@@ -149,7 +223,7 @@ else
   pass "no Docker socket mounted"
 fi
 
-ipv6_addrs="$(docker exec "$container_id" sh -c 'cat /proc/net/if_inet6 2>/dev/null || true')"
+ipv6_addrs="$(docker exec -u "$AGENT_USER" "$container_id" sh -c 'cat /proc/net/if_inet6 2>/dev/null || true')"
 if [ -z "$ipv6_addrs" ]; then
   pass "IPv6 disabled inside agents container"
 else
@@ -268,7 +342,7 @@ s.on("timeout", () => { s.destroy(); process.exit(1); });
   tcp_connect_from_agent() {
     local target_host="$1"
     local target_port="$2"
-    docker exec "$container_id" node -e '
+    docker exec -u "$AGENT_USER" "$container_id" node -e '
 const net = require("net");
 const s = net.connect({ host: process.argv[1], port: Number(process.argv[2]), timeout: 1500 });
 s.on("connect", () => { s.destroy(); process.exit(0); });
@@ -322,13 +396,13 @@ else
   fail "expected dns=[\"192.0.2.1\"] and dns_search=[\".\"], got dns=$agent_dns search=$agent_dns_search"
 fi
 
-if docker exec "$container_id" getent hosts egress-proxy >/dev/null 2>&1; then
+if docker exec -u "$AGENT_USER" "$container_id" getent hosts egress-proxy >/dev/null 2>&1; then
   pass "Docker service-name lookup still works inside agents (egress-proxy)"
 else
   fail "Docker service-name lookup failed for egress-proxy inside agents"
 fi
 
-if docker exec "$container_id" sh -c 'grep -q "^search " /etc/resolv.conf' 2>/dev/null; then
+if docker exec -u "$AGENT_USER" "$container_id" sh -c 'grep -q "^search " /etc/resolv.conf' 2>/dev/null; then
   fail "host DNS search domain leaked into agents /etc/resolv.conf"
 else
   pass "no host DNS search domain leaked into agents /etc/resolv.conf"
@@ -449,13 +523,13 @@ if (proto === "udp") {
   # Negative test 1: running agents container (system resolver + direct UDP/TCP to external observer)
   agent_sys_q="agents-sys-$$.example"
   agent_dir_q="agents-dir-$$.example"
-  if docker exec "$container_id" getent hosts "$agent_sys_q" >/dev/null 2>&1; then
+  if docker exec -u "$AGENT_USER" "$container_id" getent hosts "$agent_sys_q" >/dev/null 2>&1; then
     fail "agents container unexpectedly resolved external name ($agent_sys_q)"
   else
     pass "agents system resolver cannot resolve external hostname ($agent_sys_q)"
   fi
-  docker exec "$container_id" node -e "$dns_query_js" "$dns_obs_ip" "$agent_dir_q" udp >/dev/null 2>&1 || true
-  docker exec "$container_id" node -e "$dns_query_js" "$dns_obs_ip" "$agent_dir_q" tcp >/dev/null 2>&1 || true
+  docker exec -u "$AGENT_USER" "$container_id" node -e "$dns_query_js" "$dns_obs_ip" "$agent_dir_q" udp >/dev/null 2>&1 || true
+  docker exec -u "$AGENT_USER" "$container_id" node -e "$dns_query_js" "$dns_obs_ip" "$agent_dir_q" tcp >/dev/null 2>&1 || true
 
   # Negative test 2: worst-case Engine forwarding check (internal-only container pointed directly at external DNS observer)
   eng_udp_q="engine-udp-$$.example"
@@ -480,14 +554,14 @@ if (proto === "udp") {
 fi
 
 # 6. Allowed domain reachable via proxy; plain HTTP, non-443 CONNECT, unlisted, and removed hosts denied
-allowed_code="$(docker exec "$container_id" curl -sS -o /dev/null -w '%{http_code}' --max-time 15 https://registry.npmjs.org/-/ping || true)"
+allowed_code="$(docker exec -u "$AGENT_USER" "$container_id" curl -sS -o /dev/null -w '%{http_code}' --max-time 15 https://registry.npmjs.org/-/ping || true)"
 if [ "$allowed_code" = "200" ]; then
   pass "allowed domain reachable via proxy (https://registry.npmjs.org/-/ping -> HTTP 200)"
 else
   fail "allowed domain failed via proxy (https://registry.npmjs.org/-/ping -> HTTP ${allowed_code:-err})"
 fi
 
-plain_http_code="$(docker exec "$container_id" curl -s -o /dev/null -w '%{http_code}' --max-time 10 http://registry.npmjs.org/-/ping || true)"
+plain_http_code="$(docker exec -u "$AGENT_USER" "$container_id" curl -s -o /dev/null -w '%{http_code}' --max-time 10 http://registry.npmjs.org/-/ping || true)"
 if [ "$plain_http_code" = "403" ]; then
   pass "plain HTTP denied by proxy (http://registry.npmjs.org/-/ping -> HTTP 403)"
 else
@@ -501,7 +575,7 @@ assert_proxy_denied() {
   local url="$2"
   local proxy="${3:-http://egress-proxy:3128}"
   local connect_code
-  connect_code="$(docker exec "$container_id" curl -sg --proxy "$proxy" --noproxy '' -o /dev/null -w '%{http_connect}' --max-time 10 "$url" || true)"
+  connect_code="$(docker exec -u "$AGENT_USER" "$container_id" curl -sg --proxy "$proxy" --noproxy '' -o /dev/null -w '%{http_connect}' --max-time 10 "$url" || true)"
   if [ "$connect_code" = "403" ]; then
     pass "$label denied by proxy ($url -> proxy HTTP 403)"
   else
@@ -515,13 +589,13 @@ assert_proxy_denied "removed user-content host raw.githubusercontent.com" "https
 assert_proxy_denied "removed blob host objects.githubusercontent.com" "https://objects.githubusercontent.com/"
 
 # Direct egress without proxy fails
-if docker exec "$container_id" curl -sS --noproxy '*' --connect-timeout 5 --max-time 10 -o /dev/null https://registry.npmjs.org/-/ping 2>/dev/null; then
+if docker exec -u "$AGENT_USER" "$container_id" curl -sS --noproxy '*' --connect-timeout 5 --max-time 10 -o /dev/null https://registry.npmjs.org/-/ping 2>/dev/null; then
   fail "direct egress without proxy unexpectedly succeeded (hostname)"
 else
   pass "direct egress without proxy fails (hostname)"
 fi
 
-if docker exec "$container_id" curl -sS --noproxy '*' --connect-timeout 5 --max-time 10 -o /dev/null https://1.1.1.1/ 2>/dev/null; then
+if docker exec -u "$AGENT_USER" "$container_id" curl -sS --noproxy '*' --connect-timeout 5 --max-time 10 -o /dev/null https://1.1.1.1/ 2>/dev/null; then
   fail "direct egress without proxy unexpectedly succeeded (direct IP)"
 else
   pass "direct egress without proxy fails (direct IP)"
@@ -755,7 +829,7 @@ tcp.listen(53, "0.0.0.0", () => console.log("READY:tcp"));
 
   # Positive control: allowlisted domain mapped solely to public IP passes ACLs
   # (returns 503 on the internal-only probe network rather than 403).
-  probe_public_code="$(docker exec "$container_id" curl -sg --proxy "http://${dns_probe_name}:3128" --noproxy '' -o /dev/null -w '%{http_connect}' --max-time 5 https://registry.npmjs.org/ || true)"
+  probe_public_code="$(docker exec -u "$AGENT_USER" "$container_id" curl -sg --proxy "http://${dns_probe_name}:3128" --noproxy '' -o /dev/null -w '%{http_connect}' --max-time 5 https://registry.npmjs.org/ || true)"
   if [ "$probe_public_code" != "403" ] && [ -n "$probe_public_code" ] && [ "$probe_public_code" != "000" ]; then
     pass "post-DNS probe control passes ACL for public IP (https://registry.npmjs.org/ -> proxy HTTP $probe_public_code)"
   else
@@ -766,13 +840,36 @@ else
 fi
 
 # 9. Provider login volume isolation (synthetic credentials; D4: Claude only in v0.1-v0.2)
-provider_dir="/home/agent/.agent-logins/claude"
-if docker exec "$container_id" sh -c 'touch "$1/.sbx-should-fail"' _ "$provider_dir" >/dev/null 2>&1; then
-  fail "base agents container unexpectedly allowed writes to unmounted provider dir ($provider_dir)"
-elif [ -n "$(docker exec "$container_id" ls -A "$provider_dir" 2>/dev/null || true)" ]; then
-  fail "base agents container unexpectedly has files in unmounted provider dir ($provider_dir)"
+# A deployed stack mounts at most one provider overlay (deploy/agents/provider-*.yml).
+# Its login volume holds the owner's real login, so it is only inspected, never written.
+mount_targets="$(docker inspect -f '{{range .Mounts}}{{.Destination}}{{"\n"}}{{end}}' "$container_id")"
+login_mounts="$(printf '%s\n' "$mount_targets" | grep '^/home/agent/\.agent-logins/' || true)"
+login_count="$(printf '%s' "$login_mounts" | grep -c . || true)"
+if [ "$login_count" -le 1 ]; then
+  pass "at most one provider login volume mounted (${login_mounts:-none})"
 else
-  pass "base agents container keeps unmounted provider dir empty and read-only ($provider_dir)"
+  fail "more than one provider login volume mounted: $(printf '%s' "$login_mounts" | tr '\n' ' ')"
+fi
+forbidden_mounts="$(printf '%s\n' "$mount_targets" | grep -E '^/(data|notes|run/secrets|run/runner)(/|$)' || true)"
+if [ -z "$forbidden_mounts" ]; then
+  pass "no SQLite, notes, secrets or runner token mounts in agents"
+else
+  fail "agents mounts server-only paths: $(printf '%s' "$forbidden_mounts" | tr '\n' ' ')"
+fi
+provider_dir="/home/agent/.agent-logins/claude"
+if printf '%s\n' "$login_mounts" | grep -qx "$provider_dir"; then
+  owner_mode="$(docker exec -u "$AGENT_USER" "$container_id" stat -c '%u:%g %a' "$provider_dir" 2>&1 || true)"
+  if [ "$owner_mode" = "${EXPECTED_UID}:${EXPECTED_GID} 700" ]; then
+    pass "mounted provider login volume is private to the agent user ($provider_dir, $owner_mode; contents left untouched)"
+  else
+    fail "mounted provider login volume has unexpected ownership or mode ($provider_dir: $owner_mode)"
+  fi
+elif docker exec -u "$AGENT_USER" "$container_id" sh -c 'touch "$1/.sbx-should-fail" && rm -f "$1/.sbx-should-fail"' _ "$provider_dir" >/dev/null 2>&1; then
+  fail "agents container unexpectedly allowed writes to unmounted provider dir ($provider_dir)"
+elif [ -n "$(docker exec -u "$AGENT_USER" "$container_id" ls -A "$provider_dir" 2>/dev/null || true)" ]; then
+  fail "agents container unexpectedly has files in unmounted provider dir ($provider_dir)"
+else
+  pass "agents container keeps unmounted provider dir empty and read-only ($provider_dir)"
 fi
 
 if [ -f "deploy/agents/provider-claude.yml" ]; then
@@ -819,19 +916,19 @@ else
 fi
 
 # 10. Nested bubblewrap execution under cap_drop: ALL + seccomp-bwrap.json, negative syscall checks, and pinned CLIs
-if bwrap_ver="$(docker exec "$container_id" bwrap --version 2>&1)"; then
+if bwrap_ver="$(docker exec -u "$AGENT_USER" "$container_id" bwrap --version 2>&1)"; then
   pass "bwrap available ($bwrap_ver)"
 else
   fail "bwrap unavailable ($bwrap_ver)"
 fi
 
-if bwrap_err="$(docker exec "$container_id" bwrap --ro-bind / / --unshare-all true 2>&1)"; then
+if bwrap_err="$(docker exec -u "$AGENT_USER" "$container_id" bwrap --ro-bind / / --unshare-all true 2>&1)"; then
   pass "bwrap --ro-bind / / --unshare-all true succeeded under cap_drop: ALL + no-new-privileges + seccomp-bwrap"
 else
   fail "bwrap --ro-bind / / --unshare-all true failed: $bwrap_err"
 fi
 
-bwrap_iso_out="$(docker exec "$container_id" bwrap --ro-bind / / --unshare-all --ro-bind /proc /proc --dev /dev --tmpfs /tmp --die-with-parent sh -c '
+bwrap_iso_out="$(docker exec -u "$AGENT_USER" "$container_id" bwrap --ro-bind / / --unshare-all --ro-bind /proc /proc --dev /dev --tmpfs /tmp --die-with-parent sh -c '
   touch /tmp/inner-ok && echo "INNER_TMP_OK"
   touch /workspace/inner-ro-check 2>/dev/null && echo "INNER_WS_LEAK" || echo "INNER_WS_RO_OK"
 ' 2>&1 || true)"
@@ -842,37 +939,115 @@ else
 fi
 
 # Negative syscall checks confirming seccomp-bwrap.json stays narrowly scoped
-if docker exec "$container_id" unshare --time true >/dev/null 2>&1; then
+if docker exec -u "$AGENT_USER" "$container_id" unshare --time true >/dev/null 2>&1; then
   fail "seccomp-bwrap unexpectedly allowed unshare --time (CLONE_NEWTIME)"
 else
   pass "seccomp-bwrap blocks unshare --time (CLONE_NEWTIME)"
 fi
 
-if docker exec "$container_id" bwrap --ro-bind / / --unshare-all --hostname sbx-test true >/dev/null 2>&1; then
+if docker exec -u "$AGENT_USER" "$container_id" bwrap --ro-bind / / --unshare-all --hostname sbx-test true >/dev/null 2>&1; then
   fail "seccomp-bwrap unexpectedly allowed sethostname inside bwrap"
 else
   pass "seccomp-bwrap blocks sethostname inside bwrap"
 fi
 
-if docker exec "$container_id" chroot /tmp true >/dev/null 2>&1; then
+if docker exec -u "$AGENT_USER" "$container_id" chroot /tmp true >/dev/null 2>&1; then
   fail "seccomp-bwrap unexpectedly allowed chroot"
 else
   pass "seccomp-bwrap blocks chroot"
 fi
 
-if bin_ver="$(docker exec "$container_id" claude-agent-acp --version 2>&1)"; then
+if bin_ver="$(docker exec -u "$AGENT_USER" "$container_id" claude-agent-acp --version 2>&1)"; then
   pass "claude-agent-acp executable ($bin_ver)"
 else
   fail "claude-agent-acp failed --version ($bin_ver)"
 fi
 
 for removed_bin in codex-acp codex; do
-  if docker exec "$container_id" sh -c 'command -v "$1"' _ "$removed_bin" >/dev/null 2>&1; then
+  if docker exec -u "$AGENT_USER" "$container_id" sh -c 'command -v "$1"' _ "$removed_bin" >/dev/null 2>&1; then
     fail "$removed_bin unexpectedly present in v0.1 Claude-only image"
   else
     pass "$removed_bin absent from v0.1 Claude-only image (D4)"
   fi
 done
+
+# 11. Worker control socket and the MCP route
+WORKER_USER="10002:10003"
+control_dir="$(docker exec -u "$WORKER_USER" "$container_id" stat -c '%a %u:%g' /run/sb-worker 2>&1 || true)"
+control_socket="$(docker exec -u "$WORKER_USER" "$container_id" stat -c '%F %a %u:%g' /run/sb-worker/worker.sock 2>&1 || true)"
+if [ "$control_dir" = "750 10002:10003" ] && [ "$control_socket" = "socket 660 10002:10003" ]; then
+  pass "control socket is 0660 and its directory 0750, both 10002:10003"
+else
+  fail "unexpected control socket permissions (dir='$control_dir', socket='$control_socket')"
+fi
+
+connect_js='const s = require("net").connect("/run/sb-worker/worker.sock"); s.on("connect", () => { console.log("CONNECTED"); s.destroy(); }); s.on("error", (e) => console.log(e.code));'
+agent_connect="$(docker exec -u "$AGENT_USER" "$container_id" node -e "$connect_js" 2>&1 || true)"
+if [ "$agent_connect" = "EACCES" ]; then
+  pass "agent user cannot connect to the worker control socket (EACCES)"
+else
+  fail "agent user reached the worker control socket (result: $agent_connect)"
+fi
+
+if docker exec -u "$WORKER_USER" "$container_id" node /opt/secondbrain/runner/worker.js health >/dev/null 2>&1; then
+  pass "worker health probe confirms the launcher answers"
+else
+  fail "worker health probe failed"
+fi
+
+# Each agent enters its workspace as the agent user and refuses one that a
+# symlink in the shared /workspace moves elsewhere. Probe paths are removed.
+probe="sbx-probe-$$"
+workspace_out="$(docker exec -u "$AGENT_USER" "$container_id" sh -c '
+  probe="$1"
+  mkdir -p "/tmp/$probe-outside" && ln -s "/tmp/$probe-outside" "/workspace/$probe-link"
+  inside="$(node /opt/secondbrain/runner/worker.js agent /workspace "/workspace/$probe-ok/role" pwd 2>/dev/null)"
+  [ "$inside" = "/workspace/$probe-ok/role" ] && echo INSIDE_OK || echo "INSIDE_FAILED:$inside"
+  node /opt/secondbrain/runner/worker.js agent /workspace "/workspace/$probe-link/role" pwd >/dev/null 2>&1
+  [ "$?" = 126 ] && echo ESCAPE_REFUSED || echo ESCAPE_ALLOWED
+  rm -rf "/workspace/$probe-ok" "/workspace/$probe-link" "/tmp/$probe-outside"
+' _ "$probe" 2>&1 || true)"
+if [ "$(printf '%s' "$workspace_out" | paste -sd ' ')" = "INSIDE_OK ESCAPE_REFUSED" ]; then
+  pass "agents start only in a workspace that resolves under /workspace"
+else
+  fail "workspace containment check failed: $workspace_out"
+fi
+
+server_id="$(docker compose ps -q server 2>/dev/null || true)"
+if [ -n "$server_id" ]; then
+  server_connect="$(docker exec "$server_id" node -e "$connect_js" 2>&1 || true)"
+  if [ "$server_connect" = "CONNECTED" ]; then
+    pass "server connects to the worker control socket"
+  else
+    fail "server cannot connect to the worker control socket (result: $server_connect)"
+  fi
+
+  agent_no_proxy="$(docker exec -u "$AGENT_USER" "$container_id" printenv NO_PROXY 2>&1 || true)"
+  if [ "$agent_no_proxy" = "localhost,127.0.0.1,::1,server" ]; then
+    pass "only loopback and the MCP server bypass the egress proxy"
+  else
+    fail "unexpected NO_PROXY in agents container: $agent_no_proxy"
+  fi
+
+  health_code="$(docker exec -u "$AGENT_USER" "$container_id" curl -sS -o /dev/null -w '%{http_code}' --max-time 10 http://server:8787/healthz || true)"
+  mcp_code="$(docker exec -u "$AGENT_USER" "$container_id" curl -sS -o /dev/null -w '%{http_code}' --max-time 10 \
+    -X POST -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' \
+    --data '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' http://server:8787/mcp || true)"
+  if [ "$health_code" = "200" ] && [ "$mcp_code" = "401" ]; then
+    pass "agents reach MCP directly on the internal network and it requires a token (healthz=$health_code, anonymous mcp=$mcp_code)"
+  else
+    fail "unexpected MCP route from agents (healthz=$health_code, anonymous mcp=$mcp_code)"
+  fi
+
+  proxied_code="$(docker exec -u "$AGENT_USER" "$container_id" curl -sg --proxy http://egress-proxy:3128 --noproxy '' -o /dev/null -w '%{http_code}' --max-time 10 http://server:8787/healthz || true)"
+  if [ "$proxied_code" = "403" ]; then
+    pass "egress proxy refuses to forward to the server (HTTP $proxied_code)"
+  else
+    fail "egress proxy forwarded a request to the server (HTTP $proxied_code)"
+  fi
+else
+  printf 'SKIP: no server service; MCP route checks need compose.yml and deploy/agents/compose.server.yml\n'
+fi
 
 printf '\nSummary: %d passed, %d failed\n' "$PASS" "$FAIL"
 if [ "$FAIL" -ne 0 ]; then

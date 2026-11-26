@@ -108,6 +108,17 @@ describe("loadConfig", () => {
     }
   });
 
+  it("accepts only an absolute agents worker socket path", () => {
+    expect(
+      loadConfig({ SB_RUNNER_SOCKET: "/run/sb-worker/worker.sock" })
+        .runnerSocket,
+    ).toBe("/run/sb-worker/worker.sock");
+    expect(loadConfig({ SB_RUNNER_SOCKET: "" }).runnerSocket).toBeUndefined();
+    expect(() => loadConfig({ SB_RUNNER_SOCKET: "worker.sock" })).toThrow(
+      /SB_RUNNER_SOCKET/,
+    );
+  });
+
   it("rejects alert URLs with embedded credentials without echoing them", () => {
     for (const env of [
       { SB_NTFY_URL: "https://agent:synthetic-secret@ntfy.example.com/t" },

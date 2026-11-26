@@ -12,7 +12,7 @@ import type { RunEvent, RunResult } from "./store.js";
 
 const failures = {
   spawn_failed:
-    "Could not start the configured ACP agent. Check its executable and workspace.",
+    "Could not start the configured ACP agent. Check its executable, workspace and the agents worker.",
   agent_exited:
     "The ACP agent exited with an error. Check the configured executable and login.",
   acp_failed:
@@ -22,6 +22,8 @@ const failures = {
   model_unsupported:
     "The ACP agent did not advertise model selection for this session.",
   prompt_incomplete: "The ACP agent ended the turn without completing it.",
+  worker_lost:
+    "The agents worker disconnected during the run; its container restarts and ends the agent. Delegation resumes once the agents container is healthy.",
 } as const;
 type FailureCode = keyof typeof failures;
 
@@ -36,6 +38,7 @@ function failed(code: FailureCode, exitCode: number | null): RunResult {
 }
 
 export async function runAcp({
+  role,
   profile,
   mcpUrl,
   task,
@@ -44,6 +47,7 @@ export async function runAcp({
   started,
   append,
 }: {
+  role: string;
   profile: RunnerProfile;
   mcpUrl: string;
   task: Task;
@@ -53,10 +57,14 @@ export async function runAcp({
   append: (event: RunEvent) => void;
 }): Promise<RunResult> {
   if (shutdown.aborted) return { status: "interrupted", exitCode: null };
-  const { agentCommand, args, cwd, token, model, permission } = profile;
+  const { cwd, token, model, permission } = profile;
   let child: ReturnType<AgentLauncher>;
   try {
-    child = launch({ agentCommand, args, cwd });
+    child = launch(
+      profile.provider === undefined
+        ? { role, cwd, agentCommand: profile.agentCommand, args: profile.args }
+        : { role, cwd, provider: profile.provider },
+    );
   } catch {
     return failed("spawn_failed", null);
   }
@@ -211,6 +219,7 @@ export async function runAcp({
   recorder.flush();
   if (shutdown.aborted) return { status: "interrupted", exitCode: exit.code };
   if (exit.spawnFailed) return failed("spawn_failed", null);
+  if (exit.workerLost) return failed("worker_lost", null);
   if (failure) return failed(failure, exit.code);
   if (!exit.stopped && ((exit.code !== null && exit.code !== 0) || exit.signal))
     return failed("agent_exited", exit.code);

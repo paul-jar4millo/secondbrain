@@ -187,3 +187,98 @@ docker compose up -d
 The notes are also in their Git remote, so `sb-notes` is the lower-risk
 volume; `sb-data` has no other copy. Keep the backups, `.env`,
 `credentials.json` and `git-credentials` off this host.
+
+## Agents sandbox
+
+Delegated runs start each agent in the separate agents container, never in
+the server. The server keeps SQLite, the notes and every token, and agents
+reach it only through MCP with their role's token. How the isolation works and
+what verifies it: [deploy/agents/README.md](../deploy/agents/README.md).
+
+The agents image is built locally, so this part runs from a checkout of this
+repository. `.env` lives in the checkout (Git and Docker ignore it); the
+secret files and the runner directory it points to stay outside the checkout
+(`SB_CREDENTIALS_HOST_FILE`, `SB_GIT_CREDENTIALS_HOST_FILE`,
+`SB_RUNNER_HOST_DIR`).
+
+1. **Runner role.** Add a credential for the role, for example `writer`, to
+   `credentials.json` with only the scopes its tasks need (such as
+   `notes:read` and `notes:write`). The `owner` credential is never a runner
+   role.
+
+2. **Runner directory.** Create it outside the repository (default `./runner`,
+   or set `SB_RUNNER_HOST_DIR`). It holds `profiles.json` and the role's
+   plain token in its own file, readable by UID `1000` like the other
+   secrets. It is mounted read-only at `/run/runner` in the server:
+
+   ```json
+   {
+     "writer": {
+       "provider": "claude",
+       "cwd": "/workspace/writer",
+       "agentRef": "@agentclientprotocol/claude-agent-acp@0.112.0",
+       "tokenFile": "/run/runner/writer.token",
+       "permission": "allow"
+     }
+   }
+   ```
+
+   `provider` is `claude` in v0.1–v0.2 (`deploy/agents/providers.json`), `cwd`
+   is the agent's workspace inside the agents container under `/workspace`,
+   and `permission` answers the agent's ACP permission requests (`reject` by
+   default).
+
+3. **One combined stack.** Add the compose files to `.env`, including the
+   Claude provider overlay:
+
+   ```sh
+   COMPOSE_FILE=compose.yml:compose.agents.yml:deploy/agents/compose.server.yml:deploy/agents/provider-claude.yml
+   ```
+
+   `docker compose` then merges them for every command. Build the agents image
+   and start everything:
+
+   ```sh
+   docker compose pull server
+   docker compose build agents
+   docker compose up -d
+   docker compose ps          # egress-proxy, agents and server become "healthy"
+   ```
+
+   On an AppArmor host, load the profile and append
+   `:deploy/agents/compose.apparmor.yml` as the deploy/agents README shows.
+
+4. **Provider login, once.** The login lives in the provider's volume
+   (`agent-login-claude`) and survives restarts. Log in as the agent user
+   through the egress proxy:
+
+   ```sh
+   # Claude: opens the Claude CLI; run /login there, then exit.
+   docker compose run --rm -it --user 10001:10001 --entrypoint claude-agent-acp agents --cli
+   ```
+
+5. **Smoke test.** Create a synthetic task, for example "Create the note
+   `sandbox-smoke.md` with the output of `id` and `hostname`", and run it as
+   the role. With the CLI follow-up merged that is
+   `sb task run <task-id> --role writer` and then `sb task log`; until then
+   call the MCP tool `delegate` with
+   `{"taskId": <task-id>, "role": "writer", "startKey": "smoke-1"}` from an
+   owner client and follow `run_get` and `run_events`. Expect the run to
+   reach `succeeded`, `/status` to show `agents` as `ok`, and the note to show
+   UID `10001` and the agents container's hostname.
+
+6. **Verify the isolation on this host** with the stack running:
+   `bash tests/sandbox/check.sh` (it reads `COMPOSE_FILE` from the
+   environment, so export the same value first). It only inspects the
+   mounted provider login volume and never writes into it.
+
+If `/status` shows `agents` as degraded with `worker_lost`, the agents
+container restarted during a run (the worker restarts it whenever it cannot
+vouch for an agent). That run is finished as failed; delegate again once the
+container is healthy.
+
+To upgrade: `docker compose pull server && docker compose build --pull agents
+&& docker compose up -d`. If the agents container keeps restarting with a
+message about `/run/sb-worker`, stop the stack and remove the
+`agent-control` volume (`docker volume rm secondbrain_agent-control`); the
+image recreates it with the right owner.

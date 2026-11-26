@@ -60,43 +60,60 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      # D9: run sandbox e2e on pushes to main and on PRs touching runtime or sandbox files.
+      - name: Check whether sandbox verification is needed
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -eu
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed="$(git diff --name-only "$BASE_SHA..$HEAD_SHA")"
+          if printf '%s\n' "$changed" | grep -Eq '^(src/(runner|server|mcp)/|deploy/agents/|Dockerfile|compose.*\.yml$|tests/sandbox/|package\.json$|pnpm-lock\.yaml$|tsconfig.*\.json$|\.github/workflows/ci\.yml$)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping sandbox e2e: no runtime or sandbox files changed."
+          fi
 
       - name: Validate Compose configurations
+        if: steps.filter.outputs.run == 'true'
         run: |
           set -eu
           docker compose -f compose.agents.yml config -q
           docker compose -f compose.agents.yml -f deploy/agents/provider-claude.yml config -q
           docker compose -f compose.agents.yml -f deploy/agents/compose.apparmor.yml config -q
+          touch .env
+          docker compose -f compose.yml -f compose.agents.yml -f deploy/agents/compose.server.yml -f deploy/agents/provider-claude.yml config -q
+          rm .env
 
       - name: Load narrow AppArmor profile when AppArmor is active
+        if: steps.filter.outputs.run == 'true'
         id: apparmor
         run: |
           set -eu
           if [ -r /sys/kernel/security/apparmor/profiles ] && command -v apparmor_parser >/dev/null 2>&1; then
             sudo apparmor_parser -Kr deploy/agents/apparmor-bwrap
-            echo "compose_file=compose.agents.yml:deploy/agents/compose.apparmor.yml" >> "$GITHUB_OUTPUT"
+            echo "overlay=deploy/agents/compose.apparmor.yml" >> "$GITHUB_OUTPUT"
           else
-            echo "compose_file=compose.agents.yml" >> "$GITHUB_OUTPUT"
+            echo "overlay=" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Build and start sandbox stack
+      # Builds both images, starts server + sandbox with synthetic data and a
+      # fake ACP agent, delegates a run over MCP, then runs tests/sandbox/check.sh.
+      - name: Run a sandboxed agent end to end and verify the sandbox
+        if: steps.filter.outputs.run == 'true'
         env:
-          COMPOSE_FILE: ${{ steps.apparmor.outputs.compose_file }}
-        run: |
-          set -eu
-          docker compose build
-          docker compose up -d --wait
-
-      - name: Run sandbox security verification suite
-        env:
-          COMPOSE_FILE: ${{ steps.apparmor.outputs.compose_file }}
-        run: bash tests/sandbox/check.sh
-
-      - name: Tear down sandbox stack
-        if: always()
-        env:
-          COMPOSE_FILE: ${{ steps.apparmor.outputs.compose_file }}
-        run: docker compose down -v --remove-orphans
+          SB_E2E_EXTRA_COMPOSE: ${{ steps.apparmor.outputs.overlay }}
+        run: bash tests/sandbox/e2e.sh
 
   secrets:
     name: Secret scanning

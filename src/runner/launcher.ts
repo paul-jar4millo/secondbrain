@@ -3,13 +3,17 @@ import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import type { ReadableStream, WritableStream } from "node:stream/web";
 import { promisify } from "node:util";
-import type { RunnerProfile } from "./profiles.js";
 
 export type AgentExit = {
   code: number | null;
   signal: NodeJS.Signals | null;
   spawnFailed: boolean;
   stopped: boolean;
+  /**
+   * The agents worker went away before confirming the exit. It restarts its
+   * container whenever that happens, which ends every agent process.
+   */
+  workerLost?: boolean;
 };
 
 export interface AgentProcess {
@@ -18,9 +22,14 @@ export interface AgentProcess {
   stop(): Promise<AgentExit>;
 }
 
-export type AgentLauncher = (
-  profile: Pick<RunnerProfile, "agentCommand" | "args" | "cwd">,
-) => AgentProcess;
+/** A local command, or a provider that the agents worker resolves itself. */
+export type LaunchTarget =
+  | { agentCommand: string; args: string[]; provider?: undefined }
+  | { provider: string; agentCommand?: undefined; args?: undefined };
+
+export type LaunchRequest = LaunchTarget & { role: string; cwd: string };
+
+export type AgentLauncher = (request: LaunchRequest) => AgentProcess;
 
 const runFile = promisify(execFile);
 const windows = process.platform === "win32";
@@ -50,6 +59,8 @@ const inheritedEnvironment = new Set([
   "CLAUDE_CONFIG_DIR",
   "XDG_CONFIG_HOME",
   "XDG_CACHE_HOME",
+  // npm defaults to ~/.npm, which is read-only in the agents container.
+  "NPM_CONFIG_CACHE",
   "HTTP_PROXY",
   "HTTPS_PROXY",
   "ALL_PROXY",
@@ -63,6 +74,8 @@ export const launchLocalAgent: AgentLauncher = ({
   args,
   cwd,
 }) => {
+  if (agentCommand === undefined)
+    throw new Error("A local launch needs an agent command");
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([name]) =>
       inheritedEnvironment.has(name.toUpperCase()),

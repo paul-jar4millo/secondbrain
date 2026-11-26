@@ -5,12 +5,21 @@ services:
       dockerfile: Dockerfile.agents
     image: secondbrain-mcp-agents:local
     init: true
+    # deploy/agents/start.sh starts as root only to drop to the worker
+    # (10002:10003, no capability) and the launcher (10004:10004), which keeps
+    # CAP_SETUID and CAP_SETGID to start agents as 10001:10001 without any
+    # capability, and CAP_KILL to stop them.
+    user: "0:0"
     read_only: true
     cpus: ${SB_AGENT_CPU_LIMIT:-2.0}
     mem_limit: ${SB_AGENT_MEMORY_LIMIT:-2g}
     pids_limit: 256
     cap_drop:
       - ALL
+    cap_add:
+      - SETUID
+      - SETGID
+      - KILL
     security_opt:
       - no-new-privileges:true
       - seccomp=./deploy/agents/seccomp-bwrap.json
@@ -40,11 +49,31 @@ services:
     # Mount the Claude login volume via deploy/agents/provider-claude.yml for active roles.
     volumes:
       - agent-workspace:/workspace
+      # Worker control socket, shared only with the server (compose.server.yml).
+      - agent-control:/run/sb-worker
     networks:
       - agents-internal
     depends_on:
       egress-proxy:
         condition: service_healthy
+    healthcheck:
+      # Ask the worker, as the worker identity, whether its launcher still
+      # answers. The worker also ends the container by itself when the
+      # launcher stalls or cannot stop an agent.
+      test:
+        - CMD
+        - setpriv
+        - --reuid=10002
+        - --regid=10003
+        - --clear-groups
+        - --inh-caps=-all
+        - node
+        - /opt/secondbrain/runner/worker.js
+        - health
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
     restart: unless-stopped
 
   egress-proxy:
@@ -106,3 +135,4 @@ networks:
 
 volumes:
   agent-workspace:
+  agent-control:
