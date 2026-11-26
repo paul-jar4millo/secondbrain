@@ -1,0 +1,108 @@
+services:
+  agents:
+    build:
+      context: .
+      dockerfile: Dockerfile.agents
+    image: secondbrain-mcp-agents:local
+    init: true
+    read_only: true
+    cpus: ${SB_AGENT_CPU_LIMIT:-2.0}
+    mem_limit: ${SB_AGENT_MEMORY_LIMIT:-2g}
+    pids_limit: 256
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=./deploy/agents/seccomp-bwrap.json
+    # Proxy-only DNS resolution: override host nameservers and search domains with an
+    # unroutable RFC 5737 TEST-NET-1 placeholder so Docker's embedded resolver (127.0.0.11)
+    # resolves internal service names (egress-proxy) without leaking host DNS config or
+    # forwarding external queries. Outbound HTTPS relies on HTTPS_PROXY CONNECT by hostname.
+    dns:
+      - 192.0.2.1
+    dns_search:
+      - "."
+    sysctls:
+      net.ipv6.conf.all.disable_ipv6: "1"
+      net.ipv6.conf.default.disable_ipv6: "1"
+    environment:
+      HTTP_PROXY: http://egress-proxy:3128
+      HTTPS_PROXY: http://egress-proxy:3128
+      http_proxy: http://egress-proxy:3128
+      https_proxy: http://egress-proxy:3128
+      NO_PROXY: localhost,127.0.0.1,::1
+      no_proxy: localhost,127.0.0.1,::1
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=512m
+      - /home/agent/.cache:rw,nosuid,nodev,uid=10001,gid=10001,mode=0700,size=256m
+      - /home/agent/.config:rw,nosuid,nodev,uid=10001,gid=10001,mode=0700,size=32m
+    # No provider login volume is mounted by default (fail-closed).
+    # Mount the Claude login volume via deploy/agents/provider-claude.yml for active roles.
+    volumes:
+      - agent-workspace:/workspace
+    networks:
+      - agents-internal
+    depends_on:
+      egress-proxy:
+        condition: service_healthy
+    restart: unless-stopped
+
+  egress-proxy:
+    image: ubuntu/squid:6.6-24.04_edge@sha256:d9c34c5ab74c6dd41cf1070d9b4221aac072e67e983527ca2d41512958f77506
+    entrypoint: ["/usr/sbin/squid"]
+    command: ["-f", "/etc/squid/squid.conf", "-NYC", "-d", "1"]
+    user: "proxy"
+    init: true
+    read_only: true
+    cpus: 0.5
+    mem_limit: 256m
+    pids_limit: 128
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    sysctls:
+      net.ipv6.conf.all.disable_ipv6: "1"
+      net.ipv6.conf.default.disable_ipv6: "1"
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,mode=1777,size=64m
+      - /run:rw,noexec,nosuid,nodev,mode=1777,size=16m
+      - /var/spool/squid:rw,noexec,nosuid,nodev,mode=1777,size=16m
+      - /var/log/squid:rw,noexec,nosuid,nodev,mode=1777,size=16m
+    volumes:
+      - ./deploy/agents/squid.conf:/etc/squid/squid.conf:ro
+      - ${SB_AGENT_EGRESS_ALLOWLIST_FILE:-./deploy/agents/allowlist.txt}:/etc/squid/allowlist.txt:ro
+    networks:
+      - agents-internal
+      - agents-egress
+    healthcheck:
+      test:
+        ["CMD", "/usr/sbin/squid", "-k", "check", "-f", "/etc/squid/squid.conf"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+
+networks:
+  agents-internal:
+    driver: bridge
+    internal: true
+    enable_ipv6: false
+    driver_opts:
+      # Prevent assigning an IPv4 gateway address to the host bridge device so containers
+      # on agents-internal cannot reach host listeners bound to the bridge IP or 0.0.0.0.
+      # inhibit_ipv4 works on Docker Engine >= 26; gateway_mode_ipv4=isolated additionally
+      # activates native isolated mode on Docker Engine >= 28.
+      com.docker.network.bridge.inhibit_ipv4: "true"
+      com.docker.network.bridge.gateway_mode_ipv4: "isolated"
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+    ipam:
+      config:
+        - subnet: 172.30.240.0/28
+  agents-egress:
+    driver: bridge
+    enable_ipv6: false
+
+volumes:
+  agent-workspace:

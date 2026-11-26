@@ -1,0 +1,51 @@
+FROM node:24-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54
+
+ARG AGENT_UID=10001
+ARG AGENT_GID=10001
+ARG CLAUDE_AGENT_ACP_VERSION=0.112.0
+
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends \
+    bubblewrap \
+    ca-certificates \
+    curl \
+    git \
+    socat \
+  && rm -rf /var/lib/apt/lists/*
+
+# Install the pinned ACP-capable Claude Code adapter with lifecycle scripts disabled
+# (D4: Claude only in v0.1-v0.2; second provider arrives in v0.3).
+RUN npm install -g --ignore-scripts --no-audit --no-fund \
+    "@agentclientprotocol/claude-agent-acp@${CLAUDE_AGENT_ACP_VERSION}" \
+  && npm cache clean --force
+
+# Dedicated non-root user with fixed UID/GID (avoids colliding with the base image's node user).
+# Pre-create the provider login mountpoint (0700) on the read-only rootfs:
+# - When unmounted, the directory remains empty and read-only (EROFS) at runtime.
+# - Mounting the provider's named volume initializes it as 10001:10001 (0700).
+# - XDG_CONFIG_HOME lives on ephemeral tmpfs (/home/agent/.config) so tasks cannot persist
+#   arbitrary shell/CLI config inside a login volume.
+RUN groupadd --gid "${AGENT_GID}" agent \
+  && useradd --uid "${AGENT_UID}" --gid "${AGENT_GID}" --create-home --home-dir /home/agent --shell /bin/bash agent \
+  && mkdir -p /workspace \
+    /home/agent/.agent-logins/claude \
+    /home/agent/.config \
+    /home/agent/.cache \
+  && ln -s /home/agent/.agent-logins/claude /home/agent/.claude \
+  && chown -R "${AGENT_UID}:${AGENT_GID}" /workspace /home/agent \
+  && chmod 0700 \
+    /home/agent/.agent-logins/claude \
+    /home/agent/.config \
+    /home/agent/.cache
+
+ENV HOME=/home/agent \
+    CLAUDE_CONFIG_DIR=/home/agent/.agent-logins/claude \
+    XDG_CONFIG_HOME=/home/agent/.config \
+    XDG_CACHE_HOME=/home/agent/.cache \
+    npm_config_cache=/home/agent/.cache/npm
+
+WORKDIR /workspace
+USER agent
+
+# Placeholder entrypoint until the ACP worker supervisor is added in #10.
+CMD ["sleep", "infinity"]
