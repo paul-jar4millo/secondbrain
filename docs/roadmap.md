@@ -63,8 +63,8 @@ Open and unmerged (agent runtime foundation): sandbox (#2), ACP runner (#7),
 CLI run and finance commands (#8), runner in the sandbox (#10), and
 follow-ups #11 to #14.
 
-The baseline is released as **v0.0.1** (first tag) at the start of v0.1, so
-every later change has a version to compare against.
+The baseline was released as **v0.0.1** (first tag), so every later change has
+a version to compare against.
 
 ## 3. Roadmap at a glance
 
@@ -121,36 +121,40 @@ memory), and it is something the owner can use every day from week one.
 | --- | --- | --- | --- |
 | Merge the agent runtime stack. Multi-turn chat with the general agent. Profile note loaded into every chat. Measurements table. Proposals approved in the chat. PWA over HTTPS on the tailnet. Chat history in SQLite. | Search past conversations (SQLite FTS5). Resume a conversation after a server restart. Adoption metric on `/status`. | Voice input via the browser. Dark mode polish. Attachments (images). | Roles other than the general agent, background runs, schedules, policy engine, push notifications, other providers, a note editor or viewer in the web app. |
 
-**Epics and issues.**
+**Epics and issues.** Live status is tracked in the GitHub `v0.1` milestone
+(single source of truth), not in manual checkboxes here.
 
-- **E0 · Release process** (small, first)
-  - [ ] `chore(release)`: version `0.0.1`, tag, GitHub Release, GHCR image tag by version; create `CHANGELOG.md` with Keep a Changelog sections; production pins the version tag instead of `main`.
-  - [ ] `ci`: secret scanning with gitleaks on every pull request.
+- **E0 · Release process and production baseline** (small, first)
+  - `chore(release)` (#20): version `0.0.1`, tag, GitHub Release, GHCR image tag by version; create `CHANGELOG.md` with Keep a Changelog sections; production pins the version tag instead of `main`.
+  - `ci` (#45): secret scanning with gitleaks on every pull request.
+  - `ops` (#48): align production on CT 205 with the documented deployment and enable alerts.
 - **E1 · Agent runtime foundation** (review the open stack against this roadmap, then merge)
-  - [ ] Owner decisions pending in the PRs: `@agentclientprotocol/sdk` pin, Squid egress proxy, worker supervisor over a Unix socket.
-  - [ ] Rebase and merge in order: #7 → #2 → #10 → #8 → #11 → #12 → #13 → #14. Close any PR whose scope no longer fits and say why in the PR.
-  - [ ] **Spike (timebox 4 h):** multi-turn sessions and `session/resume` or `session/load` with `claude-agent-acp`. Outcome recorded in an ADR, even if negative.
+  - Owner decisions (#21): `@agentclientprotocol/sdk` pin, Squid egress proxy, worker supervisor over a Unix socket.
+  - Rebase and merge in order (#22–#25): #7 → #2 → #10 → #8 and #11–#14. Close any PR whose scope no longer fits and say why in the PR.
+  - **Spike (timebox 4 h)** (#26): multi-turn sessions and `session/resume` or `session/load` with `claude-agent-acp`. Outcome recorded in an ADR, even if negative.
 - **E2 · Conversations**
-  - [ ] `feat(data)`: `conversations` and `messages` tables, FTS5 index, migration.
-  - [ ] `feat(runner)`: session manager: one long-lived ACP session per active conversation, idle timeout, cancel, and resume or replay after restart.
-  - [ ] `feat(server)`: chat API: create a conversation, send a message (Server-Sent Events stream), list and read history, cancel.
+  - `feat(data)` (#27): `conversations` and `messages` tables, FTS5 index, migration.
+  - `feat(runner)` (#28): session manager: one long-lived ACP session per active conversation, idle timeout, cancel, and resume or replay after restart.
+  - `feat(server)` (#29): chat API: create a conversation, send a message (Server-Sent Events stream), list and read history, cancel.
 - **E3 · Personal context**
-  - [ ] `feat(data)`: `measurements` table (kind, value, unit, measured_at, source, note) and MCP tools `measurements_list` and `measurements_record` (owner-only write in v0.1).
-  - [ ] `feat(runner)`: context assembly: the profile note path from config plus a summary of recent measurements, injected at session start; size budget and truncation are tested.
+  - Owner task (#30): write the initial profile note in the vault.
+  - `feat(data)` (#31): `measurements` table (kind, value, unit, measured_at, source, note) and MCP tools `measurements_list` and `measurements_record` (owner-only write in v0.1).
+  - `feat(runner)` (#32): context assembly: the profile note path from config plus a summary of recent measurements, injected at session start; size budget and truncation are tested.
 - **E4 · Memory proposals** (the first slice of the v0.2 policy engine)
-  - [ ] `feat(data)`: `proposals` table (kind, target, payload or diff, base revision, status, actor, conversation).
-  - [ ] `feat(mcp)`: `memory_propose` tool. The general agent's credential has no direct write to the profile or measurements.
-  - [ ] `feat(server)`: approve and reject endpoints. Approval applies with a revision check, so a stale proposal fails with `CONFLICT` instead of overwriting.
+  - `feat(data)` (#33): `proposals` table (kind, target, payload or diff, base revision, status, actor, conversation).
+  - `feat(mcp)` (#34): `memory_propose` tool. The general agent's credential has no direct write to the profile or measurements.
+  - `feat(server)` (#35): approve and reject endpoints. Approval applies with a revision check, so a stale proposal fails with `CONFLICT` instead of overwriting.
 - **E5 · Web app (PWA)**
-  - [ ] `feat(web)`: `src/web` with Vite and React, served by Fastify; `vite-plugin-pwa` manifest and offline shell.
-  - [ ] `feat(web)`: chat screen with assistant-ui over the SSE API; conversation list; markdown rendering.
-  - [ ] `feat(web)`: proposal card with a diff and Approve and Reject buttons.
-  - [ ] `feat(server)`: web access through **Tailscale Serve** (HTTPS on the tailnet, which a PWA service worker requires) with owner identity from Tailscale headers checked against an allowlist.
+  - `feat(web)` (#36): `src/web` with Vite and React, served by Fastify; `vite-plugin-pwa` manifest and offline shell.
+  - `feat(web)` (#37): chat screen with assistant-ui over the SSE API; conversation list; markdown rendering.
+  - `feat(web)` (#38): proposal card with a diff and Approve and Reject buttons.
+  - `feat(server)` (#39): web access through **Tailscale Serve** (HTTPS on the tailnet, which a PWA service worker requires) with owner identity from Tailscale headers checked against an allowlist.
+  - `test(web)` (#40): Playwright smoke test of the chat journey.
 - **E6 · Operability**
-  - [ ] `feat(server)`: `/status` reports the agent worker and active sessions; a failed session raises an alert.
-  - [ ] `feat(server)`: adoption metric (active days, last 14 days) on `/status`.
-  - [ ] `docs`: runbook for "the agent does not answer" and backup scope including the new tables.
-  - [ ] `docs`: threat model update for the chat surface (see [threat model](threat-model.md)).
+  - `feat(server)` (#41): `/status` reports the agent worker and active sessions; a failed session raises an alert.
+  - `feat(server)` (#42): adoption metric (active days, last 14 days) on `/status`.
+  - `docs` (#43): runbook for "the agent does not answer", backup scope including the new tables, and restore drill.
+  - `docs` (#44): threat model update for the chat surface (see [threat model](threat-model.md)).
 
 **Exit criteria (Definition of Done for the version).**
 

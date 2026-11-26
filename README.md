@@ -25,13 +25,14 @@ open ([ADR-0006](docs/adr/0006-governance-layer-not-notes-app.md)).
 
 | | |
 | --- | --- |
-| In production | Since 2026-11-24 on one Proxmox container, deployed with Compose from GHCR images. |
+| In production | `v0.0.1` since 2026-11-24 on one Proxmox container, deployed with Compose. |
 | Works today | MCP server over Streamable HTTP with scoped tokens; notes in Git with per-write commits and conflict-safe sync; projects, tasks and a double-entry finance ledger in SQLite; `sb` CLI; `/status` with ntfy and Discord alerts; legacy vault and finance import. |
 | Next: v0.1 | Chat from the phone with a general agent that knows the owner and proposes profile updates for approval. |
 | Visibility | Private until v1.0, then MIT under a new name. |
 
-The [roadmap](docs/roadmap.md) has every version with its scope and exit
-criteria; progress is tracked in GitHub milestones and the project board.
+The [roadmap](docs/roadmap.md) defines every version's scope and exit criteria;
+live progress is tracked in [GitHub milestones](https://github.com/paul-jar4millo/secondbrain-mcp/milestones)
+and [open issues](https://github.com/paul-jar4millo/secondbrain-mcp/issues).
 
 ## How it works
 
