@@ -110,7 +110,7 @@ flowchart TB
 | --- | --- |
 | Least privilege | Scoped tokens per role today; per-action policies from v0.2 ([ADR-0004](adr/0004-policy-engine.md)). |
 | Network isolation | Tailnet only; agents behind an allowlisted egress proxy. |
-| Secrets | Outside the repository, mounted as files, redacted in logs. Secret scanning with gitleaks in CI is planned (v0.1, E0). |
+| Secrets | Outside the repository, mounted as files, redacted in logs. Secret scanning with gitleaks runs in CI on every pull request and push to `main`. |
 | Supply chain | Actions pinned by commit SHA, Dependabot, lockfile installs; SBOM and provenance attestations for images by v1.0 (the SLSA build-provenance idea). |
 | Web | OWASP ASVS level 1 as the checklist for the web app: authentication by tailnet identity, CSRF protection on state-changing routes, a Content Security Policy. |
 | Agents | OWASP Top 10 for Agentic Applications as the checklist; prompts are never the only control. |
