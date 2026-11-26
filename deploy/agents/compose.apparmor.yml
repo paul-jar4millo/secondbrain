@@ -1,0 +1,7 @@
+# Optional overlay for AppArmor-enforcing Docker hosts (e.g. Ubuntu 24.04).
+# Load deploy/agents/apparmor-bwrap first with:
+#   sudo apparmor_parser -Kr deploy/agents/apparmor-bwrap
+services:
+  agents:
+    security_opt:
+      - apparmor=secondbrain-agents-bwrap
