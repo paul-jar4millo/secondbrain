@@ -228,7 +228,7 @@ demand or on schedules, and the owner reviews their runs on a board and
 approves their output.
 
 - **Must:** three roles; background runs with the queue (limit 3); a board of runs (queued, running, waiting for owner, done, failed); schedules persisted in SQLite with missed-run handling; Web Push notifications for approvals; the system can **propose** a new role.
-- **Should:** Codex through `codex-acp` as a second provider; per-role workspaces; usage and quota per run.
+- **Should:** Antigravity as a second provider; per-role workspaces; usage and quota per run.
 - **Could:** templates for routine runs (morning brief, weekly finance review, weekly weight check-in).
 - **Exit:** three roles used every week for two consecutive weeks; no run stuck without an alert.
 - **Practices:** SLOs measured (run success rate, time to first token); OpenTelemetry traces for runs following the GenAI semantic conventions.

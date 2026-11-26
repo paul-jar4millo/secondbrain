@@ -115,6 +115,7 @@ release is a Git tag `vX.Y.Z` with a GitHub Release and an entry in
 | --- | --- | --- |
 | `X.Y.Z` | No | Production pin. |
 | `X.Y` | Yes, to the latest fix | Not for production. |
+| `latest` | Yes, to the latest release tag | Convenience only; not for production. |
 | `main` | Yes, every merge | Trying unreleased changes. |
 | `sha-<short>` | No | Pinning an exact build. |
 
