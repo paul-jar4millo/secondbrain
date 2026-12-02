@@ -1,0 +1,14 @@
+{
+  "name": "secondbrain",
+  "owner": {
+    "name": "Paúl Jaramillo"
+  },
+  "description": "SecondBrain: a self-hosted memory and control plane for AI agents.",
+  "plugins": [
+    {
+      "name": "secondbrain",
+      "source": "./",
+      "description": "Skill and MCP connection for a self-hosted SecondBrain server."
+    }
+  ]
+}

@@ -1,0 +1,96 @@
+# Connect an AI agent
+
+How to give a coding agent (Claude Code, Codex, Gemini CLI, Cursor, Copilot,
+OpenCode and others) the SecondBrain skill and MCP connection.
+
+The two parts use open standards, so they work across agents:
+
+- **The skill** ([`skills/secondbrain/SKILL.md`](../skills/secondbrain/SKILL.md))
+  follows the [Agent Skills](https://agentskills.io) format. It tells the agent
+  how to use the tools safely: hashes before note writes, revisions before
+  updates, idempotency keys for finance.
+- **The MCP connection** is the server's Streamable HTTP endpoint with a
+  bearer token, which every MCP client supports.
+
+## Before you start
+
+You need a running server (see [deploy](deploy.md) or
+[development](development.md)) and a token from its credential roster (see
+[MCP reference](mcp.md#connect-a-client)). Give each agent its own role with
+only the scopes it needs; a `reader` role is enough to try it out.
+
+Set two environment variables where the agent runs:
+
+```sh
+export SB_MCP_URL="http://<server-host>:8787/mcp"
+export SB_MCP_TOKEN="<the role's bearer token>"
+```
+
+The host must be listed in the server's `SB_ALLOWED_HOSTS`.
+
+## Claude Code
+
+The repository is also a Claude Code plugin marketplace. One command installs
+the skill and the MCP connection together (Claude Code 2.1.275 or later):
+
+```text
+/plugin install secondbrain --marketplace paul-jar4millo/secondbrain
+```
+
+On older versions, add the marketplace first:
+
+```text
+/plugin marketplace add paul-jar4millo/secondbrain
+/plugin install secondbrain@secondbrain
+```
+
+The plugin reads `SB_MCP_URL` and `SB_MCP_TOKEN` from the environment, so the
+token is not written to any file. Restart Claude Code after setting them.
+
+## Any other agent
+
+Install the skill with the [`skills`](https://github.com/vercel-labs/skills)
+CLI, which detects the agents on your machine and copies the skill into each
+one's skills folder:
+
+```sh
+npx skills add paul-jar4millo/secondbrain -g
+```
+
+Add the MCP server with [`add-mcp`](https://github.com/neon-solutions/add-mcp),
+which writes the right config file for each agent:
+
+```sh
+npx add-mcp "$SB_MCP_URL" --name secondbrain -g \
+  --header "Authorization: Bearer $SB_MCP_TOKEN"
+```
+
+This writes the token into each agent's MCP config file. Keep those files
+private, and revoke the role's token on the server if one leaks.
+
+## Manual setup
+
+If you prefer not to run an installer:
+
+1. Copy `skills/secondbrain/` into the agent's skills folder (for example
+   `~/.claude/skills/` for Claude Code or `~/.agents/skills/` for Codex).
+2. Add an HTTP MCP server to the agent's config. Most clients accept this
+   shape:
+
+```json
+{
+  "mcpServers": {
+    "secondbrain": {
+      "type": "http",
+      "url": "http://<server-host>:8787/mcp",
+      "headers": { "Authorization": "Bearer <token>" }
+    }
+  }
+}
+```
+
+## Check that it works
+
+Ask the agent to "check my SecondBrain status". It should call `status_get`
+and report sync and agent status. An authorization error means the token is
+wrong or lacks `status:read`.

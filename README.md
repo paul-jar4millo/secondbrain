@@ -80,6 +80,18 @@ pnpm build
 To run the server and connect a client, follow [Development](docs/development.md)
 and the [MCP reference](docs/mcp.md).
 
+## Use it from your AI agent
+
+The repository ships an [Agent Skills](https://agentskills.io) skill and the
+MCP connection for any agent. In Claude Code, one command installs both:
+
+```text
+/plugin install secondbrain --marketplace paul-jar4millo/secondbrain
+```
+
+For Codex, Gemini CLI, Cursor, Copilot and others, see
+[Connect an AI agent](docs/agents.md).
+
 ## Documentation
 
 | I want to… | Read |
@@ -87,6 +99,7 @@ and the [MCP reference](docs/mcp.md).
 | Run it locally or try an agent run | [Development](docs/development.md) |
 | Deploy, upgrade, or back it up | [Deploy](docs/deploy.md) |
 | Configure MCP clients and scopes | [MCP reference](docs/mcp.md) |
+| Connect Claude Code, Codex, Cursor or another agent | [Connect an AI agent](docs/agents.md) |
 | Use the command line | [sb CLI reference](docs/cli.md) |
 | Understand the design | [Architecture](docs/architecture/README.md), [decisions](docs/adr/README.md), [threat model](docs/threat-model.md) |
 

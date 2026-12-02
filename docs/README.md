@@ -10,6 +10,7 @@ facts you look up, and explanation for why the system is built this way.
 | --- | --- |
 | [Development](development.md) | Build and test locally, and run an agent against a synthetic vault |
 | [Deploy](deploy.md) | Set up, upgrade, roll back, and back up the server and the agents sandbox |
+| [Connect an AI agent](agents.md) | Install the skill and MCP connection in Claude Code, Codex, Cursor and other agents |
 | [Import legacy data](import-legacy-data.md) | Move the legacy vault and finance data into a fresh install |
 
 ## Reference
