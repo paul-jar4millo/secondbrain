@@ -1,0 +1,64 @@
+---
+name: secondbrain
+description: Read and update a SecondBrain server (notes, projects, tasks, finance ledger, agent runs) through its MCP tools. Use when the user asks about their notes, second brain, vault, projects, tasks, budget or finances, or wants an agent run delegated.
+---
+
+# SecondBrain
+
+SecondBrain is the user's self-hosted memory: Markdown notes in a Git
+repository, plus projects, tasks and a double-entry finance ledger in SQLite.
+You reach it only through the `secondbrain` MCP server. Each token has
+scopes, so a tool can fail with an authorization error; report it instead of
+working around it.
+
+## Before you start
+
+1. Call `status_get` if anything fails. It reports sync and agent status.
+2. Read the vault's own rules first when they exist: `notes_read` on
+   `AGENTS.md`, then `Home.md`. They override the defaults below.
+3. Never create a local copy of the vault. The server is the only writer.
+
+## Notes
+
+- Find context with `notes_list`, `notes_search`, then `notes_read`.
+- `notes_read` returns a content hash. Pass it to `notes_write` as
+  `expectedHash`; pass `null` to create a note.
+- On a hash conflict, read the note again, merge your change into the new
+  version, and write once more. Never overwrite blindly.
+- Every write becomes a Git commit authored by your role, so keep each write
+  one coherent change.
+- If sync is paused after a conflict, tell the user. Only the owner should
+  call `notes_sync_resume`.
+
+## Projects and tasks
+
+- Use `projects_*` and `tasks_*` for structured records; do not keep them as
+  free-text notes.
+- Updates need the record's current `revision`. Get it from `*_get` or
+  `*_list` right before you update.
+
+## Finance
+
+- Read with `finance_accounts` and `finance_movements`.
+- Every write takes an `idempotencyKey`. Reuse the same key when you retry
+  the same request; use a new key for a new request.
+- Posted movements are never edited. Correct one with a reversal.
+- Installments, recurring charges and pending items live in
+  `finance_active_records`. Settle a pending item with
+  `finance_settle_pending`; it does not change balances until then.
+- Confirm amounts, accounts and dates with the user before any finance write.
+
+## Agent runs
+
+- `delegate` starts a run for a task and role. Pass a `startKey` you generate
+  and reuse it on retries. `BUSY` means another run holds the slot.
+- Follow progress with `run_get` and `run_events` (pass the returned cursor).
+
+## Writing rules
+
+1. Store verified facts and decisions, one idea or entity per note. Link
+   related notes instead of copying them.
+2. Mark facts that expire (prices, plans, schedules) with the date you
+   verified them.
+3. Never store credentials, tokens, passwords, session data or chat
+   transcripts.

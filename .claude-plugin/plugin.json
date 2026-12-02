@@ -1,0 +1,18 @@
+{
+  "name": "secondbrain",
+  "description": "Skill and MCP connection for a self-hosted SecondBrain server: notes, projects, tasks, finance ledger and agent runs.",
+  "version": "0.1.0",
+  "author": { "name": "Paúl Jaramillo" },
+  "homepage": "https://github.com/paul-jar4millo/secondbrain",
+  "repository": "https://github.com/paul-jar4millo/secondbrain",
+  "license": "MIT",
+  "mcpServers": {
+    "secondbrain": {
+      "type": "http",
+      "url": "${SB_MCP_URL}",
+      "headers": {
+        "Authorization": "Bearer ${SB_MCP_TOKEN}"
+      }
+    }
+  }
+}
