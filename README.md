@@ -1,6 +1,6 @@
-# secondbrain-mcp
+# SecondBrain
 
-[![CI](https://github.com/paul-jar4millo/secondbrain-mcp/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/paul-jar4millo/secondbrain-mcp/actions/workflows/ci.yml)
+[![CI](https://github.com/paul-jar4millo/SecondBrain/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/paul-jar4millo/SecondBrain/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Node.js 24](https://img.shields.io/badge/node-24-339933)
 
@@ -38,8 +38,8 @@ open ([ADR-0006](docs/adr/0006-governance-layer-not-notes-app.md)).
 | License | Public and [MIT](LICENSE)-licensed since 2026-12-02. |
 
 The [roadmap](docs/roadmap.md) defines every version's scope and exit criteria;
-live progress is tracked in [GitHub milestones](https://github.com/paul-jar4millo/secondbrain-mcp/milestones)
-and [open issues](https://github.com/paul-jar4millo/secondbrain-mcp/issues).
+live progress is tracked in [GitHub milestones](https://github.com/paul-jar4millo/SecondBrain/milestones)
+and [open issues](https://github.com/paul-jar4millo/SecondBrain/issues).
 
 ## How it works
 

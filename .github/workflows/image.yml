@@ -14,7 +14,9 @@ concurrency:
   group: image-${{ github.ref }}
 
 env:
-  IMAGE: ghcr.io/${{ github.repository }}
+  # Pinned: the repository is named SecondBrain, but image names must be
+  # lowercase, and production pulls this path.
+  IMAGE: ghcr.io/paul-jar4millo/secondbrain-mcp
 
 jobs:
   publish:
