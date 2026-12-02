@@ -14,8 +14,8 @@ concurrency:
   group: image-${{ github.ref }}
 
 env:
-  # Pinned: the repository is named SecondBrain, but image names must be
-  # lowercase, and production pulls this path.
+  # Pinned to the pre-rename path that production pulls (repository renamed
+  # from secondbrain-mcp to secondbrain on 2026-12-02).
   IMAGE: ghcr.io/paul-jar4millo/secondbrain-mcp
 
 jobs:
