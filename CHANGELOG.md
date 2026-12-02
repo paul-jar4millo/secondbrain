@@ -32,5 +32,5 @@ Baseline release: what runs in production since 2026-11-24.
 - Roadmap, C4 architecture, ADRs 0001 to 0005, threat model and engineering
   practices documentation.
 
-[Unreleased]: https://github.com/paul-jar4millo/secondbrain-mcp/compare/v0.0.1...HEAD
-[0.0.1]: https://github.com/paul-jar4millo/secondbrain-mcp/releases/tag/v0.0.1
+[Unreleased]: https://github.com/paul-jar4millo/secondbrain/compare/v0.0.1...HEAD
+[0.0.1]: https://github.com/paul-jar4millo/secondbrain/releases/tag/v0.0.1

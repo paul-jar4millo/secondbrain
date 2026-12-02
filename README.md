@@ -1,10 +1,17 @@
-# secondbrain-mcp
+# SecondBrain
 
-A private office of AI agents with memory, self-hosted on a homelab. Real
+[![CI](https://github.com/paul-jar4millo/secondbrain/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/paul-jar4millo/secondbrain/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Node.js 24](https://img.shields.io/badge/node-24-339933)
+
+A personal office of AI agents with memory, self-hosted on a homelab. Real
 agent harnesses (Claude Code first, any [ACP](https://agentclientprotocol.com)
 agent later) run in a sandbox, share one memory (the owner's notes and
 structured data), and act under per-role rules that the owner sets and
 approves. The owner reaches it from a phone or a PC over a private network.
+
+**Built with** TypeScript on Node.js 24, Fastify, the MCP and ACP SDKs,
+SQLite with Drizzle, Docker Compose, Tailscale and GitHub Actions.
 
 ## Why
 
@@ -28,11 +35,11 @@ open ([ADR-0006](docs/adr/0006-governance-layer-not-notes-app.md)).
 | In production | `v0.0.1` since 2026-11-24 on one Proxmox container, deployed with Compose. |
 | Works today | MCP server over Streamable HTTP with scoped tokens; notes in Git with per-write commits and conflict-safe sync; projects, tasks and a double-entry finance ledger in SQLite; `sb` CLI; `/status` with ntfy and Discord alerts; legacy vault and finance import. |
 | Next: v0.1 | Chat from the phone with a general agent that knows the owner and proposes profile updates for approval. |
-| Visibility | Private until v1.0, then MIT under a new name. |
+| License | Public and [MIT](LICENSE)-licensed since 2026-12-02. |
 
 The [roadmap](docs/roadmap.md) defines every version's scope and exit criteria;
-live progress is tracked in [GitHub milestones](https://github.com/paul-jar4millo/secondbrain-mcp/milestones)
-and [open issues](https://github.com/paul-jar4millo/secondbrain-mcp/issues).
+live progress is tracked in [GitHub milestones](https://github.com/paul-jar4millo/secondbrain/milestones)
+and [open issues](https://github.com/paul-jar4millo/secondbrain/issues).
 
 ## How it works
 
@@ -334,3 +341,7 @@ native sandbox and the container enforce what the agent can access directly.
 The server ships as a container image (`ghcr.io/paul-jar4millo/secondbrain-mcp`)
 that runs with Compose. See [docs/deploy.md](docs/deploy.md) for first-time
 setup, upgrades and backups.
+
+## License
+
+[MIT](LICENSE)

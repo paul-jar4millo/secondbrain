@@ -14,7 +14,9 @@ concurrency:
   group: image-${{ github.ref }}
 
 env:
-  IMAGE: ghcr.io/${{ github.repository }}
+  # Pinned to the pre-rename path that production pulls (repository renamed
+  # from secondbrain-mcp to secondbrain on 2026-12-02).
+  IMAGE: ghcr.io/paul-jar4millo/secondbrain-mcp
 
 jobs:
   publish:
