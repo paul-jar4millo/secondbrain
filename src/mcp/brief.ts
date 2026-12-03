@@ -84,6 +84,8 @@ export async function instructionsFor(
   notes: ScopedNotes | undefined,
   logger: FastifyBaseLogger,
   registry?: StatusRegistry,
+  /** Called only when a brief was built and is about to be sent. */
+  onBrief?: () => void,
 ): Promise<string | undefined> {
   if (!credential.scopes.has("notes:read")) return undefined;
   // Without notes there is nothing to read; do not point agents at tools
@@ -96,6 +98,7 @@ export async function instructionsFor(
       registry,
     );
     const brief = renderBrief(model, { maxChars: INSTRUCTIONS_BRIEF_CHARS });
+    onBrief?.();
     return `${USAGE}\n\nThe user's model:\n\n${brief.markdown}`;
   } catch (error) {
     logger.error(

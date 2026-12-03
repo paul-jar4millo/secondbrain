@@ -185,6 +185,15 @@ docker build -t secondbrain-mcp:X.Y.Z <checkout>
 docker compose up -d
 ```
 
+### Upgrading to v0.1.0
+
+- Add `checkin:write` to the owner's `scopes` in the roster, or `sb checkin`
+  answers `FORBIDDEN`. Only the owner may hold it; the server refuses to
+  start if another role lists it.
+- Optionally set `SB_TIMEZONE` in `.env` (such as `America/Mexico_City`) so
+  the usage metric counts your days, not UTC days.
+- Migration `0011` adds the `usage_events` and `checkins` tables.
+
 ## Rollback
 
 Set `SB_IMAGE` back to the previous version and run `docker compose up -d`.

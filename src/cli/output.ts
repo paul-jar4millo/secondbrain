@@ -92,6 +92,29 @@ function fields(result: Result) {
   return table(["Field", "Value"], Object.entries(result));
 }
 
+const WEEK_MS = 7 * 86_400_000;
+
+/** The usage metric (#67) in words, with a nudge when a check-in is due. */
+function usageLines(usage: Result, now = Date.now()) {
+  const days = (value: unknown) => {
+    const { last7, last14 } = record(value);
+    return `${cell(last7)} of the last 7 days, ${cell(last14)} of the last 14`;
+  };
+  const checkin = record(usage.checkin);
+  const at = typeof checkin.at === "string" ? Date.parse(checkin.at) : NaN;
+  const score = Number.isNaN(at)
+    ? "none yet. Run sb checkin."
+    : `${cell(checkin.score)}/5 on ${cell(checkin.at).slice(0, 10)}${
+        now - at > WEEK_MS ? ". Due again: run sb checkin." : ""
+      }`;
+  return [
+    `Usage (days in ${cell(usage.timeZone)}):`,
+    `  Agents used the memory: ${days(usage.usedDays)}`,
+    `  Sessions with a brief:  ${days(usage.briefDays)}`,
+    `  Weekly check-in:        ${score}`,
+  ].join("\n");
+}
+
 export function formatResult(tool: string, result: Result) {
   const columns = listColumns[tool];
   if (columns && Array.isArray(result.items)) {
@@ -109,12 +132,15 @@ export function formatResult(tool: string, result: Result) {
       : list;
   }
   if (tool === "status_get" || tool === "notes_sync_resume") {
-    const { components, ...summary } = result;
+    const { components, usage, ...summary } = result;
     const rows = Object.entries(record(components)).map(([name, item]) => {
       const { state, since, message } = record(item);
       return [name, state, since, message];
     });
-    return `${fields(summary)}\n\n${table(["Component", "State", "Since", "Message"], rows)}`;
+    const status = `${fields(summary)}\n\n${table(["Component", "State", "Since", "Message"], rows)}`;
+    return usage === undefined
+      ? status
+      : `${status}\n\n${usageLines(record(usage))}`;
   }
   if (tool === "brief_get" && typeof result.brief === "string") {
     const invalid = Array.isArray(result.invalidPaths)

@@ -28,6 +28,7 @@ import {
   listTasksSchema,
   updateTaskSchema,
 } from "../server/data/tasks.js";
+import { checkinSchema } from "../server/usage.js";
 import { assertFitsInt64, toMinorUnits } from "./currency.js";
 
 const stringOption = { type: "string" } as const;
@@ -67,6 +68,7 @@ const options = {
   "amount-minor": stringOption,
   "effective-on": stringOption,
   memo: stringOption,
+  score: stringOption,
 } as const;
 
 function parseOptions(args: string[]) {
@@ -182,8 +184,20 @@ const taskUsage =
   `[--recurrence <${recurrences.join("|")}|null>] [--recurrence-day <1-31|null>]`;
 const noArguments = z.strictObject({});
 
+/** The weekly question behind the score (#67). */
+export const CHECKIN_QUESTION =
+  "Did my agents decide my way this week? (1 = not at all, 5 = always)";
+
 const commands: Record<string, Command> = {
   status: { tool: "status_get", schema: noArguments },
+  checkin: {
+    tool: "checkin_record",
+    // Without --score, sb asks the question and reads the answer.
+    schema: checkinSchema.partial(),
+    flags: ["score"],
+    usage: "[--score <1-5>]",
+    input: ({ score }) => ({ score: integer(score) }),
+  },
   brief: {
     tool: "brief_get",
     schema: briefGetSchema,
@@ -382,6 +396,9 @@ function help(entries: [string, Command][]) {
     "",
     "sb mcp --token-file <path> runs a stdio MCP server for an agent, with",
     "that agent's role token. It never reads SB_MCP_TOKEN_FILE.",
+    "",
+    'sb checkin records the weekly score for: "Did my agents decide my way',
+    'this week?" Without --score, it asks and reads the answer from stdin.',
     "",
     "Notes write reads stdin unless --file is supplied. Omit --hash or pass",
     "--hash null to create a note. For edits, use the hash from notes read.",

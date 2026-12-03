@@ -23,6 +23,7 @@ facts you look up, and explanation for why the system is built this way.
 | [MCP server](mcp.md) | Credential roster, scopes, host and origin settings, finance tools |
 | [sb CLI](cli.md) | Commands, flags, and exit codes |
 | [Decision and principle notes](model-of-you.md) | The front-matter schema of the model and how it is validated |
+| [Usage metric and weekly check-in](usage-metric.md) | What counts as a used day, the weekly score, and what is stored |
 | [`.env.example`](../.env.example) | Every environment variable the server, CLI, and Compose read |
 
 ## Explanation

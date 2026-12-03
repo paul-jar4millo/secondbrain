@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { readFile } from "node:fs/promises";
+import { createInterface } from "node:readline/promises";
 import { text } from "node:stream/consumers";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import {
@@ -12,7 +13,7 @@ import {
   McpError,
 } from "@modelcontextprotocol/sdk/types.js";
 import { VERSION } from "../index.js";
-import { parseCommand } from "./commands.js";
+import { CHECKIN_QUESTION, parseCommand } from "./commands.js";
 import {
   type CliIO,
   endpointFrom,
@@ -116,6 +117,22 @@ export async function main(
     transport = await createTransport(io);
   } catch (error) {
     return fail(3, (error as Error).message);
+  }
+  // Asked after the configuration checks, so a setup error never costs
+  // the owner an answer they already typed.
+  if (tool === "checkin_record" && args.score === undefined) {
+    // The prompt goes to stderr, so stdout stays the result alone.
+    const prompt = createInterface({ input: io.stdin, terminal: false });
+    io.stderr.write(`${CHECKIN_QUESTION}\n> `);
+    const answer = await new Promise<string | undefined>((resolve) => {
+      prompt.once("line", resolve);
+      prompt.once("close", () => resolve(undefined));
+    });
+    prompt.close();
+    if (!/^\s*[1-5]\s*$/.test(answer ?? "")) {
+      return fail(2, "Answer with a whole number from 1 to 5.");
+    }
+    args.score = Number(answer);
   }
   const client = new Client({ name: "sb", version: VERSION });
   let connected = false;

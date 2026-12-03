@@ -39,6 +39,11 @@ import { renderBrief } from "../server/model/brief.js";
 import { parseModelNote } from "../server/model/notes.js";
 import type { NotesView, ScopedNotes } from "../server/notes/index.js";
 import type { StatusRegistry, StatusSnapshot } from "../server/status.js";
+import {
+  checkinSchema,
+  recordCheckin,
+  type UsageRecorder,
+} from "../server/usage.js";
 import { BRIEF_GET_CHARS, loadModel } from "./brief.js";
 import {
   briefGetSchema,
@@ -51,8 +56,12 @@ import {
 export interface ToolDependencies {
   db: Database;
   notes: ScopedNotes | undefined;
-  getStatus: () => StatusSnapshot & { version: string; uptime: number };
+  getStatus: (
+    caller: Credential,
+  ) => StatusSnapshot & { version: string; uptime: number };
   registry?: StatusRegistry;
+  /** Logs agent lookups for the usage metric (#67). */
+  usage?: UsageRecorder;
 }
 
 /** Hints for clients (MCP tool annotations): reads change nothing. */
@@ -110,6 +119,7 @@ export function createTools({
   notes,
   getStatus,
   registry,
+  usage,
 }: ToolDependencies) {
   function configuredNotes(): ScopedNotes {
     if (!notes) throw new DataError("UNAVAILABLE", "Notes are not configured");
@@ -151,6 +161,7 @@ export function createTools({
         notesReadSchema,
         async ({ path }, credential) => {
           const note = await notesFor(credential).read(path);
+          usage?.record("notes_read", credential);
           return {
             path: note.path,
             markdown: note.content,
@@ -165,6 +176,7 @@ export function createTools({
         notesSearchSchema,
         async ({ query, limit }, credential) => {
           const matches = await notesFor(credential).search(query, limit + 1);
+          usage?.record("notes_search", credential);
           return {
             items: matches.slice(0, limit),
             truncated: matches.length > limit,
@@ -239,6 +251,12 @@ export function createTools({
             ...(tags && { tags }),
             ...(query && { query }),
           });
+          // Unfiltered, it is what a session-start hook fetches on every
+          // session, so it counts like the brief in the instructions.
+          usage?.record(
+            tags || query ? "brief_get" : "session_brief",
+            credential,
+          );
           return {
             brief: brief.markdown,
             included: brief.included,
@@ -308,16 +326,23 @@ export function createTools({
         read,
         "Get service health: notes sync, storage and version. Call it when another tool fails with UNAVAILABLE or SYNC_PAUSED.",
         noArguments,
-        () => ({ ...getStatus() }),
+        (_input, credential) => ({ ...getStatus(credential) }),
+      ),
+      checkin_record: tool(
+        "checkin:write",
+        write({ destructive: false, idempotent: false }),
+        'Record the owner\'s weekly answer to "did my agents decide my way?", from 1 (not at all) to 5 (always). Owner only; never call it on your own initiative.',
+        checkinSchema,
+        ({ score }) => recordCheckin(db, score),
       ),
       notes_sync_resume: tool(
         "notes:sync",
         write({ destructive: false, idempotent: true }),
         "Retry notes sync after the owner resolved a Git conflict, and return service status. Owner only.",
         noArguments,
-        async () => {
+        async (_input, credential) => {
           await configuredNotes().resume();
-          return { ...getStatus() };
+          return { ...getStatus(credential) };
         },
       ),
     }),

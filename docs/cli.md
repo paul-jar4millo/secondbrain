@@ -14,6 +14,7 @@ repository containing the original token. On POSIX, restrict access with
 
 ```sh
 sb status
+sb checkin
 sb brief --tag engineering
 sb brief --query database
 sb --json notes read "daily/today.md"
@@ -48,6 +49,11 @@ decision or principle notes left out because their front matter is invalid.
 `--tag` can repeat.
 Use the owner token for `sb notes sync resume`, which prints the service
 status after the retry.
+`sb status` ends with the [usage metric](usage-metric.md): days on which
+agents used the memory, days with a session brief, and the latest weekly
+check-in. `sb checkin` asks "Did my agents decide my way this week?" on
+stderr and reads a 1 to 5 answer from stdin; `--score <1-5>` skips the
+question. It needs the owner's `checkin:write` scope.
 
 ## Connect an agent over stdio: `sb mcp`
 

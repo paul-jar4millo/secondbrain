@@ -33,6 +33,7 @@ describe("loadConfig", () => {
       port: 8787,
       dataDir: "./data",
       logLevel: "info",
+      timeZone: "UTC",
     });
   });
 
@@ -49,6 +50,7 @@ describe("loadConfig", () => {
       port: 8787,
       dataDir: "./data",
       logLevel: "info",
+      timeZone: "UTC",
     });
   });
 
@@ -65,7 +67,17 @@ describe("loadConfig", () => {
       port: 9090,
       dataDir: "/var/lib/secondbrain",
       logLevel: "debug",
+      timeZone: "UTC",
     });
+  });
+
+  it("reads SB_TIMEZONE as a canonical IANA zone and rejects others", () => {
+    expect(loadConfig({ SB_TIMEZONE: " america/mexico_city " }).timeZone).toBe(
+      "America/Mexico_City",
+    );
+    expect(() => loadConfig({ SB_TIMEZONE: "GMT-6ish" })).toThrow(
+      /SB_TIMEZONE: must be an IANA time zone/,
+    );
   });
 
   it("rejects invalid port values with a clear error", () => {
@@ -131,6 +143,7 @@ describe("loadConfig", () => {
         syncIntervalMs: 15_000,
       },
       logLevel: "info",
+      timeZone: "UTC",
     });
   });
 

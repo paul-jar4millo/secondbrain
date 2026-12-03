@@ -27,7 +27,8 @@ of a clean Git working copy with an initial commit.
 The `owner` credential must list every core scope (`notes:*`, `tasks:*`,
 `projects:*`, `status:read`, `notes:sync`) and also gets `finance:read` and
 `finance:write` without listing them. Any scope added later is granted only
-when the owner's roster lists it. Keep the owner token for the `sb` CLI;
+when the owner's roster lists it, such as `checkin:write` for the weekly
+check-in ([usage metric](usage-metric.md)). Keep the owner token for the `sb` CLI;
 give each agent its own credential with the scopes its work needs.
 
 Start the built server with `pnpm start`. Configure an HTTP MCP client with
@@ -42,7 +43,8 @@ HTTP(S) origins. Both settings accept comma-separated lists.
 ## Tools and scopes
 
 Each tool needs one scope; a token sees only the tools its scopes allow.
-`notes:sync` is reserved for the `owner` credential. A test keeps this table
+`notes:sync` and `checkin:write` are reserved for the `owner` credential;
+a roster that gives them to another role does not load. A test keeps this table
 in step with the code.
 
 Each tool also carries MCP tool annotations, which clients use to decide what
@@ -68,7 +70,8 @@ They are hints for clients; the server enforces scopes and path rules.
 | `tasks_get` | `tasks:read` | Get a task |
 | `tasks_create` | `tasks:write` | Create a task |
 | `tasks_update` | `tasks:write` | Update a task with its revision |
-| `status_get` | `status:read` | Service status, the same as `/status` |
+| `status_get` | `status:read` | Service status, the same as `/status`; the usage metric for the owner only |
+| `checkin_record` | `checkin:write` | Record the weekly 1–5 score; owner only, agents never see it |
 | `finance_accounts` | `finance:read` | Accounts and balances |
 | `finance_movements` | `finance:read` | Movements of an account |
 | `finance_active_records` | `finance:read` | Installments, recurring charges, pending items |

@@ -16,7 +16,18 @@ const coreScopes = [
   "notes:sync",
 ] as const;
 
-export const scopes = [...coreScopes, "finance:read", "finance:write"] as const;
+export const scopes = [
+  ...coreScopes,
+  "finance:read",
+  "finance:write",
+  "checkin:write",
+] as const;
+
+/**
+ * Scopes only the owner may hold. `checkin:write` records the weekly score
+ * that measures the agents, so an agent holding it could grade itself.
+ */
+const ownerOnlyScopes = ["notes:sync", "checkin:write"] as const;
 
 /**
  * Scopes the owner gets without listing them: the ones that existed before
@@ -186,9 +197,10 @@ export function parseCredentials(input: unknown) {
         allowedScopes.add(scope as Scope);
       }
     }
-    if (roleId !== "owner" && allowedScopes.has("notes:sync")) {
+    const reserved = ownerOnlyScopes.find((scope) => allowedScopes.has(scope));
+    if (roleId !== "owner" && reserved) {
       throw new ConfigError(
-        "Invalid SB_MCP_CREDENTIALS_FILE: notes:sync is reserved for the owner credential",
+        `Invalid SB_MCP_CREDENTIALS_FILE: ${reserved} is reserved for the owner credential`,
       );
     }
     if (roleId === "owner") {
