@@ -9,9 +9,8 @@
 ## Why
 
 Every new agent session starts without knowing who you are, so you explain
-your choices again. Session-memory tools such as
-[agentmemory](https://github.com/rohitg00/agentmemory) remember what your
-agents did in a repository. They don't remember how you decide.
+your choices again. Session-memory tools remember what your agents did in a
+repository. They don't remember how you decide.
 
 SecondBrain keeps a model of you: your decisions and why you made them, your
 principles, your goals, and what you know. It lives in plain Markdown notes
@@ -43,7 +42,6 @@ flowchart LR
   A["Your agents<br/>Claude Code · Codex · Gemini…"] -- "session-start brief<br/>MCP search" --> S
   A -- "memory_propose" --> P["You approve<br/>in session · sb inbox"]
   P --> S
-  M["agentmemory sessions<br/>(optional)"] -. "proposed decisions" .-> P
 ```
 
 - **Your notes are the source.** The graph is built from them and can be
@@ -56,7 +54,7 @@ flowchart LR
 
 Built today: the MCP server, notes, tasks, finance and the Claude Code
 plugin. The session brief, proposals, the derived graph and the laptop install
-are planned for v0.1; an optional agentmemory feed is a v0.2 Could.
+are planned for v0.1.
 
 ## Tech stack
 

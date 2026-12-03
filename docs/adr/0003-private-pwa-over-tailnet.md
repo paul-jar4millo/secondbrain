@@ -2,6 +2,7 @@
 
 - Status: Accepted. Supersedes the "OAuth 2.1 for remote MCP connectors" step of the previous plan.
 - Date: 2026-11-25
+- Edited: 2026-12-03 (the chat bot's platform and release removed from the decision; the decision is unchanged)
 
 ## Context and problem
 
@@ -29,8 +30,9 @@ hand.
 ## Decision
 
 Option 1. Remote MCP with OAuth moves to "after 1.0, only if needed".
-Remote Control was rejected by the owner after use. A Discord bot remains as a
-notification and quick-approval channel in v0.4, not as the main interface.
+Remote Control was rejected by the owner after use. A chat bot may serve as a
+notification and quick-approval channel, not as the main interface; none is
+planned now.
 
 ## Consequences
 

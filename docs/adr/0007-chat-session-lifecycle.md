@@ -2,6 +2,7 @@
 
 - Status: Proposed
 - Date: 2026-11-26
+- Edited: 2026-12-03 (default session cap, idle timeout and tuning values reworded as initial settings; the decision is unchanged)
 
 ## Context and problem
 
@@ -130,9 +131,9 @@ Option 1 (proposed for E2 `#28`).
   shared `claude-agent-acp` process for the `general` role and send follow-up
   turns as repeated `session/prompt` requests on the same `sessionId`.
 - **Bounded memory and idle eviction:** enforce a configurable cap on
-  concurrently open sessions (default `3`, keeping idle footprint around
-  `~710 MiB` well inside the `2 GiB` limit) and close idle sessions with
-  `session/close` after an idle timeout (default `15 min`), evicting the
+  concurrently open sessions, sized to stay well inside the `2 GiB` limit, and
+  close idle sessions with `session/close` after a configurable idle timeout
+  (initial values are chosen when the session manager, #28, is built), evicting the
   least-recently-used idle session if the cap is reached. Once no sessions
   remain open, stop the adapter process so idle RAM returns to `0`.
 - **Restart and post-eviction recovery:** persist `provider_session_id` on the
@@ -174,13 +175,13 @@ Option 1 (proposed for E2 `#28`).
   - Sharing one adapter process only works while all sessions share one role
     and credential boundary (`general` in v0.1–v0.2).
 - **Revisit if:**
-  - v0.3 adds multiple roles and background runs that need separate
-    credentials or workspaces concurrently — at that point `worker.ts` should
-    allow bounded concurrent processes (matching the v0.3 queue limit of 3) so
+  - If background role agents are planned (parked in the roadmap), they need
+    separate credentials or workspaces concurrently — at that point `worker.ts`
+    should allow a bounded number of concurrent processes so
     each role or background run gets its own adapter process.
   - Memory growth during long active conversations causes OOM kills inside
-    `2 GiB` even with a 3-session cap, in which case reduce the cap to 1–2
-    open sessions or raise `SB_AGENT_MEMORY_LIMIT`.
+    `2 GiB` even with the session cap, in which case lower the cap or raise the
+    container memory limit.
   - A future `claude-agent-acp` upgrade breaks `session/resume` or changes
     transcript storage; the fallback keeps chat usable while the upgrade is
     reverted or adapted.
