@@ -40,7 +40,7 @@ flowchart LR
     N --> G
   end
   A["Your agents<br/>Claude Code · Codex · Gemini…"] -- "session-start brief<br/>MCP search" --> S
-  A -- "memory_propose" --> P["You approve<br/>in session · sb inbox"]
+  A -- "memory_propose" --> P["You approve<br/>sb inbox"]
   P --> S
 ```
 

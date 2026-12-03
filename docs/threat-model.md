@@ -75,6 +75,8 @@ is planned there.
 | T9 | An imported instruction file or ADR carries an injected instruction that becomes a decision | Tampering | `sb import decisions` creates proposals only, each showing its source file; nothing is written without approval. | v0.1 (#64) |
 | T10 | No record of who changed what | Repudiation | Notes: the acting role is the commit author. Proposals keep actor, approver and timestamps. SQLite rows record no actor yet (audit F9); full audit log in v0.2. | built (notes), v0.1 → v0.2 |
 | T11 | Someone who can reach the server, through an edge the deployer added, calls it | Spoofing | The server binds to `127.0.0.1`; every request needs a bearer token; Host and Origin allowlists ([ADR-0009](adr/0009-localhost-first-exposure.md)). Web sessions and CSRF defences come with the v0.4 web app. | built (MCP), v0.4 (web) |
+| T12 | The brief in `initialize` instructions carries notes the token may not read | Information disclosure | The brief is built only through the credential's notes view; tools and the brief share one filter, and the type checker rejects unfiltered access from tools (#109, [ADR-0014](adr/0014-brief-in-mcp-instructions.md)). | v0.1 |
+| T13 | The stdio proxy is configured with the owner token, giving an agent approval rights | Elevation of privilege | `sb mcp` takes a role token; approval is not an MCP tool, so even a misconfigured proxy cannot approve ([ADR-0018](adr/0018-stdio-proxy.md)). | v0.1 |
 
 ## Agentic risks (OWASP ASI)
 

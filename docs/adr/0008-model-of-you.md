@@ -1,6 +1,6 @@
 # 0008. Position SecondBrain as a model of the owner that every agent can ask
 
-- Status: Accepted
+- Status: Accepted; refined by [ADR-0013](0013-single-tenant-product.md)
 - Date: 2026-12-03
 - Edited: 2026-12-03 (product comparisons and roadmap-level choices removed; drivers restated as criteria; the decision is unchanged; 2026-12-03: drivers restated as product requirements after the design review)
 - Supersedes: [ADR-0006](0006-governance-layer-not-notes-app.md)

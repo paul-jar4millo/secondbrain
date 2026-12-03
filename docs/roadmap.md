@@ -105,26 +105,29 @@ Issues for "Later" versions are created when the version becomes "Next".
 
 **Outcome.** When the owner starts a coding session in any MCP agent, the agent
 already knows the decisions and principles that apply. When the owner makes a
-new decision in a session, the agent proposes it, and the owner approves it on
-the spot or later with `sb inbox`.
+new decision in a session, the agent proposes it, and the owner approves it
+with `sb inbox` ([ADR-0014](adr/0014-brief-in-mcp-instructions.md)).
 
 **Must**
 
 - Decision and principle notes with a schema, including a status: active, superseded or revisited (#61).
 - Proposals, `memory_propose`, and approve or reject with a revision check (#62).
-- `sb inbox` and approval inside the session (#63).
+- `sb inbox` to approve or reject proposals; approval is never an MCP tool (#63). In-session approval through MCP elicitation comes later as a fast path.
 - `sb import decisions` from the owner's ADRs and agent instruction and memory files (`AGENTS.md` and per-agent equivalents), as proposals (#64).
-- Session brief: `brief_get` and memory search over MCP; the server instructions and the skill tell any agent to call it at session start (#66).
-- Real usage metric, weekly `sb checkin` score, a one-command laptop run and a quickstart from a clean machine (#67).
+- Session brief: a short brief per credential in the MCP `initialize` instructions, plus `brief_get` and memory search for detail (#66, [ADR-0014](adr/0014-brief-in-mcp-instructions.md)).
+- `sb mcp` stdio proxy that forwards the whole protocol, so the brief reaches stdio clients and host-specific bridges go away ([ADR-0018](adr/0018-stdio-proxy.md)).
+- Real usage metric, weekly `sb checkin` score, a one-command laptop run as an npm package on Node 24 (Docker stays the server install), and a quickstart from a clean machine (#67).
 - Brief evals: 10 fixed tasks with and without the brief, to check that agents choose more like the owner (#71).
 
 **Should**
 
-- Built-in modules enabled in config: notes, finance, tasks and projects move
-  behind one `Module` interface (#68). Extract it inside #62, when proposals
+- Built-in modules enabled in config: finance, tasks and projects move
+  behind one `Module` interface; notes, the brief and proposals are the core
+  (#68, [ADR-0016](adr/0016-in-process-modules.md)). Extract it inside #62, when proposals
   become the second consumer, rather than designing it ahead with one; it
   serves no v0.1 exit criterion on its own.
 - Derived decision graph, rebuilt from notes (#65).
+- Full-text index of notes (SQLite FTS5), derived and rebuildable, for ranked search and the brief.
 
 **Could**
 
@@ -163,12 +166,15 @@ domains their task needs, and every read and write is recorded.
 **Must**
 
 - Goals and priorities notes (year, quarter, week) in the brief, with a weekly review prompt.
-- Domain scoping: a note's domain comes from its folder (`02-domains/<domain>/`, a `domain/` tag only overrides it); each token gets the domains it needs as path rules, and the server filters reads and search by them ([ADR-0012](adr/0012-path-effects.md)).
+- Domain scoping: a note's domain comes from its front-matter label, or else from a configurable folder map whose default follows the default layout; each token gets the domains it needs, and the server filters reads and search by them ([ADR-0012](adr/0012-path-effects.md), [ADR-0015](adr/0015-classify-notes-by-label.md)).
+- Credential roster hardening: reload without restart, expiry, an explicit owner flag, `sb token create` and `revoke` ([ADR-0017](adr/0017-harden-credential-roster.md)).
 - Append-only audit log of reads, writes and approvals, readable with `sb audit`.
 
 **Should**
 
 - More optional per-agent adapters (hook, packaged MCP config) where an agent supports them.
+- In-session approval through MCP elicitation, with `sb inbox` as the fallback (needs stateful Streamable HTTP sessions).
+- `outputSchema` for every MCP tool.
 - Measurements table, read-only for agents (#31).
 - Dry-run: "what would this agent see?"
 

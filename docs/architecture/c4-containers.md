@@ -15,7 +15,7 @@ C4Container
     Container(server, "Server", "Node 24, Fastify", "MCP endpoint, scoped tokens, status; v0.1 adds the brief and proposals")
     ContainerDb(sqlite, "Structured store", "SQLite, Drizzle", "Tasks, projects, finance; v0.1 adds proposals")
     ContainerDb(notes, "Notes", "Git working copy", "Markdown notes: profile, decisions, principles")
-    Container(cli, "sb CLI", "Node 24", "Owner commands; v0.1 adds the inbox")
+    Container(cli, "sb CLI", "Node 24", "Owner commands; v0.1 adds the inbox and the sb mcp stdio proxy")
   }
 
   Rel(owner, cli, "Uses")
@@ -32,10 +32,10 @@ C4Container
 
 | Container | Owns | Since |
 | --- | --- | --- |
-| Server | Authentication by scoped bearer token, the MCP endpoint, `/status`. From v0.1: `brief_get`, memory search and proposals. The only writer of SQLite and notes. | v0.0 |
+| Server | Authentication by scoped bearer token, the MCP endpoint, `/status`. From v0.1: the brief in `initialize` instructions and `brief_get`, memory search and proposals. Domains such as finance are modules enabled in config ([ADR-0016](../adr/0016-in-process-modules.md)). The only writer of SQLite and notes. | v0.0 |
 | Structured store | One SQLite file; migrations with Drizzle. | v0.0 |
 | Notes | Git working copy; the server commits each write with the acting role as author. | v0.0 |
-| `sb` CLI | Owner operations; from v0.1 the proposal inbox. | v0.0 |
+| `sb` CLI | Owner operations; from v0.1 the proposal inbox, and `sb mcp`, a stdio proxy that agents start with their own role token ([ADR-0018](../adr/0018-stdio-proxy.md)). | v0.0 |
 
 The owner's agents are outside the system: they run on the owner's machines
 in their own harnesses and reach the server only over MCP. The server starts

@@ -1,6 +1,6 @@
 # 0010. Keep the core provider-neutral, with optional per-agent adapters
 
-- Status: Accepted; the sandbox part is superseded by [ADR-0011](0011-remove-server-run-agents.md)
+- Status: Accepted; the sandbox part is superseded by [ADR-0011](0011-remove-server-run-agents.md); brief delivery amended by [ADR-0014](0014-brief-in-mcp-instructions.md)
 - Date: 2026-12-03
 - Supersedes: the "Claude Code first" part of [ADR-0002](0002-agents-over-acp.md)
 

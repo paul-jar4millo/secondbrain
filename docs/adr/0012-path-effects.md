@@ -1,6 +1,6 @@
 # 0012. Enforce memory access with path effects at one point
 
-- Status: Accepted
+- Status: Accepted; the "domain comes from the folder" rule is superseded by [ADR-0015](0015-classify-notes-by-label.md)
 - Date: 2026-12-03
 - Edited: 2026-12-03 (drivers restated as product requirements after the design review; the decision is unchanged)
 - Supersedes: [ADR-0004](0004-policy-engine.md)
