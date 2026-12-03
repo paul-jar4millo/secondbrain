@@ -1,6 +1,6 @@
 # 0004. Govern agent actions with per-role policies
 
-- Status: Accepted (v0.1 ships the `propose` path for memory; the engine ships in v0.2)
+- Status: Superseded by [ADR-0012](0012-path-effects.md)
 - Date: 2026-11-25
 - Edited: 2026-12-03 (context restated as criteria; the decision is unchanged)
 
