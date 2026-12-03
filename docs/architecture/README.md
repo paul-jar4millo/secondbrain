@@ -14,7 +14,7 @@ will be updated when that work starts.
 | --- | --- | --- |
 | [System context](c4-context.md) | 1 · Context | Who uses the system and which outside systems does it depend on? |
 | [Containers](c4-containers.md) | 2 · Container | Which deployable parts exist, and how do they talk? |
-| [Deployment](c4-deployment.md) | Deployment | Where does each part run in the homelab? |
+| [Deployment](c4-deployment.md) | Deployment | Where does each part run, on a laptop or a server? |
 | [Chat flow](c4-dynamic-chat.md) | Dynamic | What happens when the owner sends a message and approves a proposal? |
 | [Policy decisions](c4-dynamic-policy.md) | Dynamic | How is an agent's tool call allowed, proposed, or denied (v0.2)? |
 

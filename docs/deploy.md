@@ -60,11 +60,12 @@ Two volumes hold all state:
    chmod 600 .env
    ```
 
-   - Set `SB_PUBLISH_HOST` to the host's Tailscale address so the port is never
-     reachable from the LAN; without it the port binds to `127.0.0.1`.
+   - The port binds to `127.0.0.1`. Leave `SB_BIND_ADDR` empty unless your
+     reverse proxy runs on another host; then bind only the interface that
+     proxy uses, never a public one.
    - Set `SB_ALLOWED_HOSTS` to the comma-separated hostnames or IPs clients
-     use in the HTTP `Host` header (for example the host's tailnet hostname
-     and/or Tailscale IP, plus `127.0.0.1` if you also probe locally). Both
+     use in the HTTP `Host` header (for example your proxy's hostname, plus
+     `127.0.0.1` if you also probe locally). Both
      `/mcp` and `/status` reject other `Host` values; when unset, only
      `localhost`, `127.0.0.1` and `[::1]` are accepted.
    - Set `SB_NOTES_REMOTE=origin` to turn on notes sync.
@@ -95,15 +96,30 @@ Two volumes hold all state:
    ```sh
    docker compose up -d
    docker compose ps          # State should become "healthy"
-   curl http://<SB_PUBLISH_HOST>:8787/healthz
+   curl http://127.0.0.1:8787/healthz
    ```
 
    `/status` needs a token with `status:read` and a `Host` header listed in
    `SB_ALLOWED_HOSTS`:
-   `curl -H "Authorization: Bearer <token>" http://<SB_PUBLISH_HOST>:8787/status`.
+   `curl -H "Authorization: Bearer <token>" http://127.0.0.1:8787/status`.
 
 If the host cannot pull the image, `docker compose up -d --build` builds it
 from a checkout of this repository instead.
+
+## Reaching a server install
+
+The server listens on `127.0.0.1` only
+([ADR-0009](adr/0009-localhost-first-exposure.md)). Pick one way in:
+
+- **SSH tunnel.** `ssh -N -L 8787:127.0.0.1:8787 <host>`, then use
+  `http://127.0.0.1:8787` on your computer. No change on the server.
+- **Reverse proxy.** Terminate HTTPS at the proxy and forward to
+  `127.0.0.1:8787` (or to `SB_BIND_ADDR` if the proxy runs on another host).
+  Add the public hostname to `SB_ALLOWED_HOSTS` and the web origin to
+  `SB_MCP_ALLOWED_ORIGINS`. Every route still needs a token or a login
+  session; restrict the proxy to the networks you trust as a second layer.
+- **VPN or tunnel.** Treat it like a reverse proxy: it must serve HTTPS to the
+  browser, and the server still authenticates every request.
 
 ## Releases and image tags
 

@@ -6,7 +6,7 @@
 
 ## Context and problem
 
-The system runs AI agents on the homelab. Mature agent harnesses already
+The system runs AI agents on a server. Mature agent harnesses already
 provide tool use, context management and permissions; rebuilding them would
 cost more than the rest of the project. Tying the system to one provider
 would make it depend on that provider's terms and quotas. The [previous project](../previous-version-postmortem.md) broke on per-provider adapters and on a

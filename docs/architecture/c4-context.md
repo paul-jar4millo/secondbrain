@@ -15,7 +15,6 @@ C4Context
   System_Ext(provider, "Model providers", "Anthropic and, from v0.3, OpenAI")
   System_Ext(github, "GitHub", "Private notes repository, source code, GHCR images")
   System_Ext(alerts, "Alert channels", "ntfy and Discord webhooks")
-  System_Ext(tailnet, "Tailscale", "Private network, HTTPS certificates, identity")
 
   Rel(owner, sb, "Chats and approves", "PWA over HTTPS")
   Rel(owner, desktop, "Works with")
@@ -23,7 +22,6 @@ C4Context
   Rel(sb, provider, "Sends prompts and tool results", "HTTPS")
   Rel(sb, github, "Syncs notes", "Git over HTTPS")
   Rel(sb, alerts, "Sends failures", "HTTPS")
-  Rel(owner, tailnet, "Joins with phone and PC")
 
   UpdateLayoutConfig($c4ShapeInRow="3", $c4BoundaryInRow="1")
 ```
@@ -32,7 +30,7 @@ C4Context
 
 | Flow | Data | Notes |
 | --- | --- | --- |
-| Owner → second brain | Messages, approvals | Only on the tailnet. No public endpoint ([ADR-0003](../adr/0003-private-pwa-over-tailnet.md)). |
-| Second brain → model providers | Prompts with profile, notes, measurements | **Sensitive data leaves the homelab here.** See the [threat model](../threat-model.md). |
+| Owner → second brain | Messages, approvals | Localhost by default; any other path is the deployer's edge. The web app needs a login session ([ADR-0009](../adr/0009-localhost-first-exposure.md)). |
+| Second brain → model providers | Prompts with profile, notes, measurements | **Sensitive data leaves the owner's machines here.** See the [threat model](../threat-model.md). |
 | Second brain → GitHub | Notes as Git commits | Private repository; one commit per write with the agent as author. |
 | Desktop agents → second brain | MCP tool calls | Scoped bearer tokens per role. |

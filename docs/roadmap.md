@@ -31,7 +31,7 @@ of each version, not in this file.
 | The owner stays in control | Nothing enters the model without the owner's approval. |
 | Each agent sees only what its task needs | Notes carry domain tags; health and finance stay out of a coding session unless asked. |
 | Don't rebuild a commodity | Session memory comes from tools built for it, note editing from any Markdown editor, chat from apps that already speak MCP. |
-| Laptop first | One command runs it on the developer's machine; a homelab server is optional. |
+| Laptop first | One command runs it on the developer's machine; a server install is supported, not required. |
 | One home per datum | Notes in Git are the source; the decision graph is derived and can be rebuilt; structured data in SQLite. |
 | Boring technology where possible | New dependencies need a reason in the pull request. |
 
@@ -49,7 +49,7 @@ of each version, not in this file.
 
 ## 2. Where we start
 
-Released as **v0.0.1** and running on a Proxmox homelab since 2026-11-24:
+Released as **v0.0.1** and running on a home server since 2026-11-24:
 
 - MCP server over Streamable HTTP with scoped bearer tokens (notes, projects,
   tasks, status, finance).
@@ -135,7 +135,7 @@ read).
 
 **Exit criteria**
 
-- Every Must ships and runs on the owner's laptop and on the homelab from a tagged image.
+- Every Must ships and runs on the owner's laptop and on a server from a tagged image.
 - CI green; tests for proposal conflicts, brief size limits and import idempotency.
 - A restore drill that includes the new tables passes, and the runbook exists (#43).
 - Brief evals show a higher match rate with the brief than without it.
@@ -197,7 +197,7 @@ explain at the right level and skip what the owner already knows.
 the owner sees and shapes their model: pending proposals, decisions,
 principles, goals and the knowledge map.
 
-- **Must:** web app scaffold served by the server (#36, [ADR-0005](adr/0005-web-stack.md)); inbox with diffs to approve, reject or edit (#38); model browser with search and filters by domain and status; decision graph view; access through Tailscale Serve with owner identity (#39, [ADR-0003](adr/0003-private-pwa-over-tailnet.md)); Playwright smoke test (#40).
+- **Must:** web app scaffold served by the server (#36, [ADR-0005](adr/0005-web-stack.md)); inbox with diffs to approve, reject or edit (#38); model browser with search and filters by domain and status; decision graph view; owner login with sessions and an opt-in trusted proxy header (#39, [ADR-0009](adr/0009-localhost-first-exposure.md)); Playwright smoke test (#40).
 - **Should:** theme picker with JSON themes, the Catppuccin flavors built in, and user theme files (#69).
 - **Could:** chat with an agent that knows the owner (#27, #28, #29, #37, #41, [ADR-0007](adr/0007-chat-session-lifecycle.md)), with resume after a server restart and voice input. Claude and other apps already chat over MCP, so this stays a Could.
 - **Exit:** the web app is used for reviews on at least 7 of 14 consecutive days, from the phone at least once a week.
@@ -223,7 +223,7 @@ make background agents trustworthy. At the v0.4 close, decide whether to
 plan them, hand them to another tool, or drop them.
 
 Not planned: 3D refuge, Bun runtime trial, remote MCP with OAuth 2.1 (only if
-a client outside the tailnet becomes necessary).
+a client that cannot use a token or an SSH bridge becomes necessary).
 
 ## 5. Capacity
 
