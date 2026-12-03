@@ -219,6 +219,25 @@ under 15 minutes and understand why it is built this way.
 - **If still needed:** a policy engine beyond path effects (if [ADR-0012](adr/0012-path-effects.md) proves too coarse in the injection evals), preceded by an ADR comparing an in-house evaluator with [Cedar](https://www.cedarpolicy.com); external module plugins (if others ask to write modules).
 - **Exit:** a clean machine reaches a briefed agent session by following the quickstart; no open High security findings.
 
+### Planned modules · LATER
+
+Once the built-in `Module` interface exists (#68), the owner wants these as
+independent modules, each enabled in config. Some already exist outside
+SecondBrain or without a module boundary; moving them is the work.
+
+| Module | What it does | Where it lives today |
+| --- | --- | --- |
+| Agent toolbox | Catalog of the owner's CLI tools and agent skills, served to any agent over MCP. | `~/tools/agent-toolbox` (skill catalog, `skill-policy.json`, sync script), outside this repository. |
+| Usage tracker | AI provider usage per agent: tokens, quota windows and cost for Claude, Codex, Gemini and others. | Not here; the previous version had `agent_usage` (see the [postmortem](previous-version-postmortem.md)). Separate from the memory-usage metric of #67. |
+| English corrections | Logs the owner's English mistakes with a more natural version, counts repeats, and tracks progress over time. | The note `02-domains/learning/English-Corrections.md` and a rule in the owner's agent instructions. |
+| Engineering tips | Practices taught during real work (what teams rely on, what is ceremony), tracked like the knowledge map of v0.3. | The owner's agent instructions and [engineering practices](engineering-practices.md). |
+| Finance viewing | Read-only views of the ledger: balances, movements and monthly summaries. | The finance tools on MCP and `sb`; no views yet. Its web screens depend on v0.4. |
+
+Each one gets a version and an issue when it becomes "Next", like any other
+work. Before building one, check whether a maintained tool already does it
+(principle *Don't rebuild a commodity*): provider usage in particular has
+existing trackers.
+
 ### Parked: decide at the v0.4 close
 
 - **The office:** role agents (finance, dev, content) running in the background on schedules.
