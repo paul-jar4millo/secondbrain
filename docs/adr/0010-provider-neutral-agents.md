@@ -20,11 +20,11 @@ critical path of every user.
 
 What each layer actually needs:
 
-- **Desktop agents** reach the server over MCP, which every current coding
-  agent supports. MCP also carries server `instructions` that clients show to
-  the model at connection time.
-- **The skill** uses the Agent Skills format, which most agents read from a
-  skills folder.
+- **Desktop agents** reach the server over MCP, an open protocol that is not
+  tied to one provider. MCP also lets a server send `instructions` at
+  connection time, which a client may pass to the model.
+- **The skill** uses the open Agent Skills format; agents that support it
+  read it from a skills folder.
 - **Session-start hooks** exist in some agents and not others, each with its
   own format. They are the only provider-specific piece of the brief.
 - **Server-run agents** need an ACP adapter, a login or API key, and egress to
@@ -62,7 +62,8 @@ Option 2.
 - The sandbox image contains the ACP runner, the egress proxy client and the
   tools every agent needs, and no provider. Each provider is a Compose overlay
   that brings its adapter, login volume, environment and egress allowlist.
-  There is no default provider; a deployer enables one or more.
+  There is no default provider; a deployer enables one per deployment.
+  Several providers in one sandbox waits until a second provider is needed.
 
 ## Consequences
 
