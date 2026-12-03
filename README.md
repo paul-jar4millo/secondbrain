@@ -50,10 +50,10 @@ flowchart LR
   token. Every change arrives as a proposal you approve.
 - **Each agent sees only what it needs.** A coding session gets the
   decisions and principles that apply to it, not your finances.
-- **It runs where you are.** A laptop by default, a home server if you want one.
+- **It runs where you are.** A local install on your own computer, or a server install if you want one.
 
-Built today: the MCP server, notes, tasks, finance and the agent skill. The session brief, proposals, the derived graph and the laptop install
-are planned for v0.1.
+Built today: the MCP server, notes, tasks, finance and the agent skill. The session brief and proposals
+are planned for v0.1; the local install for v1.0.
 
 ## Tech stack
 
@@ -62,7 +62,7 @@ are planned for v0.1.
 | Server | TypeScript, Node.js 24, Fastify, Zod | Typed end to end, with schemas validated at the edge |
 | Agent protocol | MCP SDK | Any agent the owner already uses connects without an adapter ([ADR-0010](docs/adr/0010-provider-neutral-agents.md)) |
 | Storage | SQLite (Drizzle) and a Git repository | Structured data with transactions; notes with history ([ADR-0001](docs/adr/0001-hybrid-storage.md)) |
-| Runtime | Docker Compose | Compose on a home server today, a laptop install is planned |
+| Runtime | Docker Compose | Compose on a home server today; a local install is planned for v1.0 |
 | Network | Localhost by default; any SSH, proxy, VPN or tunnel in front | No vendor lock-in; authentication does not depend on the network ([ADR-0009](docs/adr/0009-localhost-first-exposure.md)) |
 | Delivery | GitHub Actions, GHCR, gitleaks | Every change is tested, scanned, and shipped as a pinned image |
 

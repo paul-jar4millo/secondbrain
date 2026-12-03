@@ -41,7 +41,9 @@ flowchart LR
 | Practice | What it is | Here |
 | --- | --- | --- |
 | Spec or design doc | One or two pages before code: problem, goals, non-goals, contract, alternatives, test plan (the Google design doc or RFC style). | One per epic that adds a contract or a table. Skill: `spec-driven-development`. |
-| ADR | A record of one decision that is expensive to reverse. | [`docs/adr/`](adr/README.md). Skill: `documentation-and-adrs`. |
+| ADR | A record of one decision that is expensive to reverse, written just in time: when the decision is near, before the code. | [`docs/adr/`](adr/README.md). Skill: `documentation-and-adrs`. |
+| Decision habit | Before deciding: name the need and its evidence; classify it as a one-way door (expensive to reverse) or a two-way door (cheap); compare 2–4 options including "do nothing"; decide at the last responsible moment; record it (ADR for one-way, pull request description for two-way); write the signal that would prove it wrong. | Every ADR's "Revisit if" line is that signal. Skill: `decision-auditor`. |
+| Vertical slicing | Split a version into releases that each work end to end and get used, in the order of what depends on what (a walking skeleton first). | The v0.1 slices in the [roadmap](roadmap.md). |
 | C4 diagrams | Architecture at context, container, deployment, and dynamic levels. | [`docs/architecture/`](architecture/README.md). Skill: `c4-architecture`. |
 | Spike | Time-boxed experiment to remove an unknown; output is knowledge, not production code. | Four hours maximum; ends in an ADR or a note in the issue. |
 | Threat modeling | Systematic review of what can go wrong: STRIDE per data flow, plus the OWASP Top 10 for Agentic Applications for agent risks. | [`threat-model.md`](threat-model.md); full run in v0.2. Skill: `threat-model-analyst`. |

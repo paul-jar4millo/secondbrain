@@ -36,7 +36,7 @@ C4Deployment
 
 ## Notes
 
-- **Laptop install.** Clients on the same machine use
+- **Local install.** Clients on the same machine use
   `http://127.0.0.1:8787`. Nothing is reachable from the network.
 - **Server install.** The deployer adds the edge: an SSH tunnel, `sb mcp`
   run over SSH ([ADR-0018](../adr/0018-stdio-proxy.md)), a reverse proxy with HTTPS, a VPN, or a tunnel. The server does not

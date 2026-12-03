@@ -106,6 +106,6 @@ is built.
 
 | Change | New threat | Planned mitigation |
 | --- | --- | --- |
-| Laptop-first default; the server is optional | The memory sits on a developer laptop that can be lost or stolen, or that other local processes can read | Bind to loopback only; keep data under the user's profile; document disk encryption; give the server mode its own boundary review |
+| Local install (v1.0); the server is optional | The memory sits on the owner's computer that can be lost or stolen, or that other local processes can read | Bind to loopback only; keep data under the user's profile; document disk encryption; give the server mode its own boundary review |
 | Import from a session-memory tool (v0.2 Could) | Session memory is untrusted input; a captured page or file can carry an indirect prompt injection | The import only creates proposals that the owner approves; it never writes directly; proposals show their source |
 | Optional per-agent adapters (hooks, packaged plugins) | Plugins become a supply-chain surface: a tampered plugin or hook runs code inside the user's agent | Plugins ship from this repository only, pinned by version; hooks stay minimal and readable; releases are signed (v1.0 provenance) |
