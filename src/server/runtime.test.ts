@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AlertEvent, Alerter } from "./alerts.js";
 import { loadConfig } from "./config.js";
 import { getNotesSyncState } from "./data/sync.js";
 import { createLogger } from "./logger.js";
@@ -71,16 +70,9 @@ describe("createServerRuntime", () => {
     });
   });
 
-  it("wires SQLite, NotesStore, /status, restart conflict alert, and graceful shutdown", {
+  it("wires SQLite, NotesStore, /status, restart conflict state, and graceful shutdown", {
     timeout: 15_000,
   }, async () => {
-    const events1: AlertEvent[] = [];
-    const alerter1: Alerter = {
-      name: "fake",
-      send: async (event) => {
-        events1.push(event);
-      },
-    };
     const config = loadConfig({
       SB_DATA_DIR: dataDir,
       SB_MCP_CREDENTIALS_FILE: join(temp, "credentials.json"),
@@ -93,7 +85,6 @@ describe("createServerRuntime", () => {
     const runtime1 = await createServerRuntime({
       config,
       logger: createLogger("silent"),
-      alerters: [alerter1],
       startPeriodicSync: false,
     });
 
@@ -109,7 +100,6 @@ describe("createServerRuntime", () => {
         components: {
           [SQLITE_COMPONENT]: { state: "ok" },
           [NOTES_COMPONENT]: { state: "ok" },
-          alerts: { state: "ok" },
         },
       });
 
@@ -150,13 +140,6 @@ describe("createServerRuntime", () => {
           [NOTES_COMPONENT]: { state: "paused", code: "conflict" },
         },
       });
-      expect(events1).toContainEqual(
-        expect.objectContaining({
-          component: NOTES_COMPONENT,
-          severity: "paused",
-          code: "conflict",
-        }),
-      );
     } finally {
       await runtime1.close();
     }
@@ -165,17 +148,9 @@ describe("createServerRuntime", () => {
     expect(runtime1.db.$client.open).toBe(false);
 
     // Boot a second runtime against the same SQLite + notes checkout.
-    const events2: AlertEvent[] = [];
-    const alerter2: Alerter = {
-      name: "fake",
-      send: async (event) => {
-        events2.push(event);
-      },
-    };
     const runtime2 = await createServerRuntime({
       config,
       logger: createLogger("silent"),
-      alerters: [alerter2],
       startPeriodicSync: false,
     });
 
@@ -191,13 +166,6 @@ describe("createServerRuntime", () => {
           [NOTES_COMPONENT]: { state: "paused", code: "conflict" },
         },
       });
-      expect(events2).toContainEqual(
-        expect.objectContaining({
-          component: NOTES_COMPONENT,
-          severity: "paused",
-          code: "conflict",
-        }),
-      );
 
       // Reconcile and resume.
       await git(other, "fetch", local, "main");
@@ -231,7 +199,6 @@ describe("createServerRuntime", () => {
     const runtime = await createServerRuntime({
       config,
       logger: createLogger("silent"),
-      alerters: [],
     });
 
     try {
@@ -246,7 +213,6 @@ describe("createServerRuntime", () => {
         components: {
           [SQLITE_COMPONENT]: { state: "ok" },
           [NOTES_COMPONENT]: { state: "disabled" },
-          alerts: { state: "disabled" },
         },
       });
     } finally {

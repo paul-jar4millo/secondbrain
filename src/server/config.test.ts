@@ -34,8 +34,6 @@ describe("loadConfig", () => {
       dataDir: "./data",
       logLevel: "info",
     });
-    expect(config.ntfyUrl).toBeUndefined();
-    expect(config.discordWebhookUrl).toBeUndefined();
   });
 
   it("treats blank environment values as unset", () => {
@@ -43,8 +41,7 @@ describe("loadConfig", () => {
       SB_HOST: "  ",
       SB_PORT: "",
       SB_DATA_DIR: "",
-      SB_NTFY_URL: "",
-      SB_DISCORD_WEBHOOK_URL: "   ",
+      SB_MCP_URL: "   ",
       SB_LOG_LEVEL: "",
     });
 
@@ -61,8 +58,6 @@ describe("loadConfig", () => {
       SB_HOST: "0.0.0.0",
       SB_PORT: "9090",
       SB_DATA_DIR: "/var/lib/secondbrain",
-      SB_NTFY_URL: "https://ntfy.example.com/secondbrain",
-      SB_DISCORD_WEBHOOK_URL: "https://discord.com/api/webhooks/123/token",
       SB_LOG_LEVEL: "debug",
     });
 
@@ -70,8 +65,6 @@ describe("loadConfig", () => {
       host: "0.0.0.0",
       port: 9090,
       dataDir: "/var/lib/secondbrain",
-      ntfyUrl: "https://ntfy.example.com/secondbrain",
-      discordWebhookUrl: "https://discord.com/api/webhooks/123/token",
       logLevel: "debug",
     });
   });
@@ -81,16 +74,6 @@ describe("loadConfig", () => {
       expect(() => loadConfig({ SB_PORT: badPort })).toThrow(ConfigError);
       expect(() => loadConfig({ SB_PORT: badPort })).toThrow(/SB_PORT/);
     }
-  });
-
-  it("rejects invalid alert URLs and non-http protocols", () => {
-    expect(() => loadConfig({ SB_NTFY_URL: "not-a-url" })).toThrow(ConfigError);
-    expect(() =>
-      loadConfig({ SB_NTFY_URL: "ftp://ntfy.example.com/topic" }),
-    ).toThrow(/SB_NTFY_URL/);
-    expect(() =>
-      loadConfig({ SB_DISCORD_WEBHOOK_URL: "javascript:alert(1)" }),
-    ).toThrow(/SB_DISCORD_WEBHOOK_URL/);
   });
 
   it("requires an HTTP(S) MCP endpoint without credentials, query or fragment", () => {
@@ -119,21 +102,18 @@ describe("loadConfig", () => {
     );
   });
 
-  it("rejects alert URLs with embedded credentials without echoing them", () => {
-    for (const env of [
-      { SB_NTFY_URL: "https://agent:synthetic-secret@ntfy.example.com/t" },
-      { SB_DISCORD_WEBHOOK_URL: "https://synthetic-secret@discord.example/w" },
-    ]) {
-      let message = "";
-      try {
-        loadConfig(env);
-      } catch (error) {
-        expect(error).toBeInstanceOf(ConfigError);
-        message = (error as Error).message;
-      }
-      expect(message).toContain("must not contain a user name or password");
-      expect(message).not.toContain("synthetic-secret");
+  it("rejects an MCP URL with embedded credentials without echoing them", () => {
+    let message = "";
+    try {
+      loadConfig({
+        SB_MCP_URL: "https://agent:synthetic-secret@server.invalid/mcp",
+      });
+    } catch (error) {
+      expect(error).toBeInstanceOf(ConfigError);
+      message = (error as Error).message;
     }
+    expect(message).toContain("SB_MCP_URL");
+    expect(message).not.toContain("synthetic-secret");
   });
 
   it("rejects unknown log levels", () => {
@@ -147,7 +127,7 @@ describe("loadConfig", () => {
     try {
       loadConfig({
         SB_PORT: "99999",
-        SB_NTFY_URL: "bad",
+        SB_MCP_URL: "bad",
         SB_LOG_LEVEL: "loud",
       });
       expect.unreachable("expected loadConfig to throw");
@@ -156,22 +136,18 @@ describe("loadConfig", () => {
       const message = (error as Error).message;
       expect(message).toContain("Invalid configuration:");
       expect(message).toContain("SB_PORT");
-      expect(message).toContain("SB_NTFY_URL");
+      expect(message).toContain("SB_MCP_URL");
       expect(message).toContain("SB_LOG_LEVEL");
     }
   });
 
   it("loads secrets and paths from *_FILE variants", () => {
     const dir = makeTempDir();
-    const ntfyFile = join(dir, "ntfy-url");
-    const discordFile = join(dir, "discord-url");
     const dataDirFile = join(dir, "data-dir");
     const notesDirFile = join(dir, "notes-dir");
     const identityFile = join(dir, "git-identity.json");
 
-    writeFileSync(ntfyFile, "https://ntfy.example.com/topic\n");
-    writeFileSync(discordFile, "  https://discord.com/api/webhooks/1/abc  \n");
-    writeFileSync(dataDirFile, "/srv/sb/data\n");
+    writeFileSync(dataDirFile, "  /srv/sb/data  \n");
     writeFileSync(notesDirFile, "/srv/sb/notes\n");
     writeFileSync(
       identityFile,
@@ -180,8 +156,6 @@ describe("loadConfig", () => {
 
     const config = loadConfig({
       SB_DATA_DIR_FILE: dataDirFile,
-      SB_NTFY_URL_FILE: ntfyFile,
-      SB_DISCORD_WEBHOOK_URL_FILE: discordFile,
       SB_NOTES_DIR_FILE: notesDirFile,
       SB_NOTES_REMOTE: "origin",
       SB_NOTES_BRANCH: "notes",
@@ -193,8 +167,6 @@ describe("loadConfig", () => {
       host: "127.0.0.1",
       port: 8787,
       dataDir: "/srv/sb/data",
-      ntfyUrl: "https://ntfy.example.com/topic",
-      discordWebhookUrl: "https://discord.com/api/webhooks/1/abc",
       notes: {
         dir: "/srv/sb/notes",
         committer: { name: "Vault Bot", email: "bot@example.test" },
@@ -221,47 +193,31 @@ describe("loadConfig", () => {
 
   it("fails fast when both env var and *_FILE are provided", () => {
     const dir = makeTempDir();
-    const ntfyFile = join(dir, "ntfy-url");
-    writeFileSync(ntfyFile, "https://ntfy.example.com/topic");
+    const dataDirFile = join(dir, "data-dir");
+    writeFileSync(dataDirFile, "/srv/sb/data");
 
     expect(() =>
       loadConfig({
-        SB_NTFY_URL: "https://ntfy.example.com/other",
-        SB_NTFY_URL_FILE: ntfyFile,
+        SB_DATA_DIR: "/srv/other",
+        SB_DATA_DIR_FILE: dataDirFile,
       }),
-    ).toThrow(/SB_NTFY_URL: cannot be set alongside SB_NTFY_URL_FILE/);
+    ).toThrow(/SB_DATA_DIR: cannot be set alongside SB_DATA_DIR_FILE/);
   });
 
-  it("fails fast on unreadable, empty, or invalid *_FILE inputs without leaking secrets", () => {
+  it("fails fast on unreadable, empty, or invalid *_FILE inputs", () => {
     const dir = makeTempDir();
     const emptyFile = join(dir, "empty");
-    const badCredsFile = join(dir, "bad-creds");
     const badIdentityFile = join(dir, "bad-identity.json");
     writeFileSync(emptyFile, "   \n");
-    writeFileSync(
-      badCredsFile,
-      "https://user:synthetic-file-secret@ntfy.example.com/t\n",
-    );
     writeFileSync(badIdentityFile, '{"name": ""}');
 
     expect(() =>
-      loadConfig({ SB_NTFY_URL_FILE: join(dir, "missing") }),
-    ).toThrow(/SB_NTFY_URL_FILE: file could not be read/);
+      loadConfig({ SB_DATA_DIR_FILE: join(dir, "missing") }),
+    ).toThrow(/SB_DATA_DIR_FILE: file could not be read/);
 
-    expect(() =>
-      loadConfig({ SB_DISCORD_WEBHOOK_URL_FILE: emptyFile }),
-    ).toThrow(/SB_DISCORD_WEBHOOK_URL_FILE: file is empty/);
-
-    let message = "";
-    try {
-      loadConfig({ SB_NTFY_URL_FILE: badCredsFile });
-    } catch (error) {
-      expect(error).toBeInstanceOf(ConfigError);
-      message = (error as Error).message;
-    }
-    expect(message).toContain("SB_NTFY_URL_FILE");
-    expect(message).toContain("must not contain a user name or password");
-    expect(message).not.toContain("synthetic-file-secret");
+    expect(() => loadConfig({ SB_NOTES_DIR_FILE: emptyFile })).toThrow(
+      /SB_NOTES_DIR_FILE: file is empty/,
+    );
 
     expect(() => loadConfig({ SB_GIT_IDENTITY_FILE: badIdentityFile })).toThrow(
       /SB_GIT_IDENTITY_FILE/,

@@ -88,7 +88,6 @@ afterEach(async () => {
   worker.close();
   await launcherDone;
   await worker.closed;
-  await registry.close();
   db.$client.close();
   await rm(root, { recursive: true, force: true });
 });

@@ -5,18 +5,13 @@ import { AgentRunner } from "../runner/index.js";
 import { launchLocalAgent } from "../runner/launcher.js";
 import { loadRunnerProfiles } from "../runner/profiles.js";
 import { createSocketLauncher } from "../runner/socket-launcher.js";
-import { type Alerter, createAlertersFromConfig } from "./alerts.js";
 import { buildApp } from "./app.js";
 import { loadCredentials } from "./auth/credentials.js";
 import { ConfigError, type ServerConfig } from "./config.js";
 import { type Database, openDatabase } from "./data/db.js";
 import { createLogger } from "./logger.js";
 import { NotesStore, type SyncState } from "./notes/index.js";
-import {
-  ALERTS_COMPONENT,
-  type ComponentReportInput,
-  StatusRegistry,
-} from "./status.js";
+import { type ComponentReportInput, StatusRegistry } from "./status.js";
 
 export const SQLITE_COMPONENT = "sqlite";
 export const NOTES_COMPONENT = "notes";
@@ -25,7 +20,6 @@ export const DATABASE_FILENAME = "secondbrain.sqlite";
 export interface CreateServerRuntimeOptions {
   config: ServerConfig;
   logger?: Logger;
-  alerters?: readonly Alerter[];
   migrationsFolder?: string;
   startPeriodicSync?: boolean;
 }
@@ -107,8 +101,7 @@ export async function createServerRuntime(
   if (profiles.size > 0 && !config.mcpUrl) {
     throw new ConfigError("SB_MCP_URL is required for configured runner roles");
   }
-  const alerters = options.alerters ?? createAlertersFromConfig(config);
-  const registry = new StatusRegistry({ alerters, logger });
+  const registry = new StatusRegistry();
 
   let db: Database | undefined;
   let notes: NotesStore | undefined;
@@ -139,7 +132,6 @@ export async function createServerRuntime(
         errors.push(error);
       }
     }
-    registry.close();
     if (db) {
       try {
         db.$client.close();
@@ -156,23 +148,6 @@ export async function createServerRuntime(
   };
 
   try {
-    if (alerters.length === 0) {
-      await registry.report(
-        ALERTS_COMPONENT,
-        { state: "disabled", message: "No alert channels configured" },
-        { notify: false },
-      );
-    } else {
-      await registry.report(
-        ALERTS_COMPONENT,
-        {
-          state: "ok",
-          message: `Alert channels active (${alerters.map(({ name }) => name).join(", ")})`,
-        },
-        { notify: false },
-      );
-    }
-
     mkdirSync(config.dataDir, { recursive: true });
     db = openDatabase(
       join(config.dataDir, DATABASE_FILENAME),
@@ -180,11 +155,10 @@ export async function createServerRuntime(
         ? { migrationsFolder: options.migrationsFolder }
         : undefined,
     );
-    await registry.report(
-      SQLITE_COMPONENT,
-      { state: "ok", message: "SQLite ready" },
-      { notify: false },
-    );
+    await registry.report(SQLITE_COMPONENT, {
+      state: "ok",
+      message: "SQLite ready",
+    });
 
     if (config.notes) {
       notes = await NotesStore.open({
@@ -196,20 +170,15 @@ export async function createServerRuntime(
           registry.report(NOTES_COMPONENT, syncStateToComponentReport(state)),
       });
       const initialReport = syncStateToComponentReport(notes.syncState);
-      const notify =
-        initialReport.state === "degraded" ||
-        initialReport.state === "paused" ||
-        initialReport.state === "down";
-      await registry.report(NOTES_COMPONENT, initialReport, { notify });
+      registry.report(NOTES_COMPONENT, initialReport);
       if (config.notes.remote && options.startPeriodicSync !== false) {
         notes.startPeriodicSync(config.notes.syncIntervalMs);
       }
     } else {
-      await registry.report(
-        NOTES_COMPONENT,
-        { state: "disabled", message: "Notes directory not configured" },
-        { notify: false },
-      );
+      await registry.report(NOTES_COMPONENT, {
+        state: "disabled",
+        message: "Notes directory not configured",
+      });
     }
 
     runner = new AgentRunner(db, registry, profiles, config.mcpUrl, launch);

@@ -15,6 +15,10 @@ fixes (see [docs/engineering-practices.md](docs/engineering-practices.md#5-relea
   (`sb import vault`, `sb import finance`) and its stored state: the
   `finance_import_state` table, the `legacy_id` columns on projects and tasks,
   and `legacyId` in active finance records. Migration `0008` drops them.
+- Push alerts to ntfy and Discord, with `SB_NTFY_URL`, `SB_DISCORD_WEBHOOK_URL`
+  and their `_FILE` variants, and the `alerts` component on `/status`. Health
+  is pulled from `/status`, `status_get` and `sb status`; point an external
+  monitor at `/status` to be paged. Remove those variables from `.env`.
 
 ### Changed
 

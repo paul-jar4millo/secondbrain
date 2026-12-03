@@ -37,12 +37,12 @@ export class AgentRunner {
     // one is stopped by the agents worker as soon as its connection closes,
     // the worker only starts a new agent after earlier ones have exited, and
     // it restarts its container when it cannot stop one.
-    const reconciled = this.store.reconcile({
+    this.store.reconcile({
       code: "server_restarted",
       message: "The server restarted during an agent run",
     });
     this.failure = this.store.lastFailure();
-    this.report(undefined, reconciled);
+    this.report();
   }
 
   delegate(job: z.infer<typeof delegateSchema>, requestedBy: string) {
@@ -67,8 +67,7 @@ export class AgentRunner {
     if (!task || !profile || !mcpUrl) return run;
 
     this.failure = undefined;
-    // Reset alert deduplication so a failure in this run opens a fresh incident.
-    this.report(run.id, false);
+    this.report(run.id);
     const pending = runAcp({
       role: job.role,
       profile,
@@ -133,33 +132,25 @@ export class AgentRunner {
     await this.pending;
   }
 
-  private report(runId?: number, notify = true) {
+  private report(runId?: number) {
     const details =
       runId === undefined
         ? { activity: "idle" }
         : { activity: "running", runId };
     if (!this.mcpUrl || this.profiles.size === 0) {
-      void this.registry.report(
-        "agents",
-        {
-          state: "disabled",
-          message: "No agent launch profiles configured",
-          details,
-        },
-        { notify: false },
-      );
+      this.registry.report("agents", {
+        state: "disabled",
+        message: "No agent launch profiles configured",
+        details,
+      });
     } else if (this.failure) {
-      void this.registry.report(
-        "agents",
-        {
-          state: this.unavailable ? "down" : "degraded",
-          ...this.failure,
-          details,
-        },
-        { notify },
-      );
+      this.registry.report("agents", {
+        state: this.unavailable ? "down" : "degraded",
+        ...this.failure,
+        details,
+      });
     } else {
-      void this.registry.report("agents", { state: "ok", details }, { notify });
+      this.registry.report("agents", { state: "ok", details });
     }
   }
 }

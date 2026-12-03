@@ -1,9 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { PassThrough } from "node:stream";
 import pino from "pino";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { VERSION } from "../index.js";
-import { type FetchLike, NtfyAlerter } from "./alerts.js";
 import {
   buildApp,
   DEFAULT_BODY_LIMIT,
@@ -100,43 +99,6 @@ describe("HTTP server routes", () => {
     });
   });
 
-  it("surfaces alert delivery failures in GET /status", async () => {
-    const failingFetch = vi.fn<FetchLike>(async () => {
-      throw new Error("network down");
-    });
-    const alerter = new NtfyAlerter("https://ntfy.example.com/topic", {
-      fetch: failingFetch,
-    });
-    const logger = pino({ level: "silent" });
-    const registry = new StatusRegistry({ alerters: [alerter], logger });
-    const app = createTestApp(registry);
-
-    await registry.report("notes-sync", {
-      state: "down",
-      message: "git fetch failed",
-    });
-
-    const response = await app.inject({
-      method: "GET",
-      url: "/status",
-      headers,
-    });
-    expect(response.statusCode).toBe(200);
-    const body = response.json() as {
-      overall: string;
-      components: Record<string, { state: string; message?: string }>;
-    };
-    expect(body.overall).toBe("down");
-    expect(body.components["notes-sync"]?.state).toBe("down");
-    expect(body.components.alerts?.state).toBe("degraded");
-    expect(body.components.alerts).toMatchObject({
-      message: "Alert delivery failed; retrying",
-      details: { failures: [{ channel: "ntfy", code: "network_error" }] },
-    });
-    expect(response.body).not.toContain("network down");
-    registry.close();
-  });
-
   it("serializes paused state in GET /status and applies hardening limits", async () => {
     const registry = new StatusRegistry();
     await registry.report("notes", {
@@ -182,8 +144,7 @@ describe("HTTP server routes", () => {
         req: { headers: { authorization: "Bearer synthetic-bearer-123" } },
         config: {
           token: "synthetic-token-456",
-          webhookUrl: "https://discord.example/secret-webhook",
-          ntfyUrl: "https://ntfy.example/secret-topic",
+          webhookUrl: "https://hooks.example/secret-webhook",
         },
       },
       "Request handled",
@@ -194,6 +155,5 @@ describe("HTTP server routes", () => {
     expect(output).not.toContain("synthetic-bearer-123");
     expect(output).not.toContain("synthetic-token-456");
     expect(output).not.toContain("secret-webhook");
-    expect(output).not.toContain("secret-topic");
   });
 });

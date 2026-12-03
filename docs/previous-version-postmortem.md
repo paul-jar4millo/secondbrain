@@ -28,12 +28,12 @@ The format is a blameless postmortem: it names mechanisms, not people.
 | --- | --- |
 | Hard-coded orchestration | No flow engine. Agent patterns are tools, and a role is configuration ([ADR-0002](adr/0002-agents-over-acp.md), [ADR-0004](adr/0004-policy-engine.md)). |
 | Per-provider adapters | ACP only: one client, one adapter process per provider ([ADR-0002](adr/0002-agents-over-acp.md)). |
-| Push-only sync | Native `git`: one commit per write with the agent as author, fetch and rebase, and a conflict pauses sync and alerts ([ADR-0001](adr/0001-hybrid-storage.md)). |
+| Push-only sync | Native `git`: one commit per write with the agent as author, fetch and rebase, and a conflict pauses sync and shows on `/status` ([ADR-0001](adr/0001-hybrid-storage.md)). |
 | Phone access to notes | No synced vault on the phone. The phone reaches the server's web app through the deployer's edge, with a login session ([ADR-0009](adr/0009-localhost-first-exposure.md)). |
 | Host-specific deployment | One Compose file that runs on any Linux host, images from CI, and a manual pull to deploy ([deploy](deploy.md)). |
 | Mixed workspaces | One TypeScript package; split only when it hurts. |
 | 3D interface | Not planned. |
-| Invisible failures | `/status` covers sync, data and agents, with alerts. An error the owner should see never lives only in a log. |
+| Invisible failures | `/status` and `status_get` cover sync, data and agents, for monitors, agents and the CLI. An error the owner should see never lives only in a log. |
 | N+1 search | Search reads the local checkout in one process, with no request per note. |
 | Pace | One pull request per feature, reviewed before merge ([AGENTS.md](../AGENTS.md)). |
 

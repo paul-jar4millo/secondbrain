@@ -44,7 +44,7 @@ C4Container
 | Container | Owns | Since |
 | --- | --- | --- |
 | Web app | The owner's interface. Holds no secrets; every action goes through the server. | v0.1 |
-| Server | Authentication, the chat API, the MCP endpoint, the session manager, proposals, status and alerts. The only writer of SQLite and notes. | v0.0 (chat API v0.1) |
+| Server | Authentication, the chat API, the MCP endpoint, the session manager, proposals and status. The only writer of SQLite and notes. | v0.0 (chat API v0.1) |
 | Structured store | One SQLite file; migrations with Drizzle. | v0.0 |
 | Notes | Git working copy; the server commits each write. | v0.0 |
 | Agent worker | The only process allowed to start agents; checks provider and workspace. | v0.1 (PR #10) |

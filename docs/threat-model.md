@@ -67,7 +67,7 @@ provider.
 | T2 | A web page in the browser makes a state-changing request to the API (CSRF) | Tampering | `SameSite=Strict` session cookie, `Origin` check and a CSRF token on state-changing routes, strict CORS and Content Security Policy. | v0.4 |
 | T3 | The agent writes the profile or measurements directly | Elevation of privilege | The general role's token has no write scope for them; it can only call `memory_propose`. | v0.1 |
 | T4 | An approval overwrites a profile edited after the proposal | Tampering | Base-revision check; stale approvals become `conflict`. | v0.1 |
-| T5 | Sensitive data in logs or alerts | Information disclosure | pino redaction extended to message bodies; logs carry ids, not content. | v0.1 |
+| T5 | Sensitive data in logs or `/status` | Information disclosure | pino redaction extended to message bodies; logs carry ids, not content. | v0.1 |
 | T6 | A runaway session consumes quota or CPU | Denial of service | Idle timeout, one session per conversation, container CPU and memory limits, run budget. | v0.1 |
 | T7 | No record of who approved what | Repudiation | Proposals keep actor, approver, and timestamps; full audit log in v0.2. | v0.1 → v0.2 |
 | T8 | Agent escapes to the LAN or the host | Elevation of privilege | Sandbox container (non-root, read-only rootfs, no capabilities), internal network, proxy blocks private ranges (PR #2). | v0.1 |
