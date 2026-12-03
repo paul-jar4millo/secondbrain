@@ -11,15 +11,6 @@ fixes (see [docs/engineering-practices.md](docs/engineering-practices.md#5-relea
 
 ### Changed
 
-- The agents sandbox has no default provider. `compose.agents.yml` builds a
-  base image without any agent adapter, login mountpoint or provider egress
-  host. Claude Code moved to an overlay that brings its adapter, login volume
-  and allowlist: replace `deploy/agents/provider-claude.yml` with
-  `deploy/agents/providers/claude/compose.yml` in `COMPOSE_FILE`, then
-  rebuild the agents image. The `agent-login-claude` volume is kept.
-- The runner no longer passes `CLAUDE_CONFIG_DIR` or `CODEX_HOME` to agents.
-  A local profile that needs one sets it in `agentCommand` with `env`, as
-  `deploy/agents/providers/claude/providers.json` does.
 - The server binds to `127.0.0.1` by default; exposure beyond the host is the
   deployer's choice (ADR-0009, supersedes ADR-0003). `SB_PUBLISH_HOST` is
   replaced by `SB_BIND_ADDR`; remove `SB_PUBLISH_HOST` from `.env` (an install
@@ -27,6 +18,15 @@ fixes (see [docs/engineering-practices.md](docs/engineering-practices.md#5-relea
 
 ### Removed
 
+- Server-run agents ([ADR-0011](docs/adr/0011-remove-server-run-agents.md)):
+  the agents sandbox (`compose.agents.yml`, `Dockerfile.agents`,
+  `deploy/agents/`), the MCP tools `delegate`, `run_get` and `run_events`,
+  `sb task run` and `sb task log`, and the `agent_runs` and `run_events`
+  tables (migration `0009`). Remove `SB_RUNNER_*`, `SB_WORKER_*`,
+  `SB_AGENT_*` and the agents entries in `COMPOSE_FILE` from `.env`. Rosters
+  that still list `delegate:run` or `runs:read` keep loading for this release;
+  those scopes grant nothing and the server logs a warning. Remove them before
+  v0.1.0. The last code is on the tag `archive/server-runner`.
 - The one-time import of the previous version's vault and finance data
   (`sb import vault`, `sb import finance`) and its stored state: the
   `finance_import_state` table, the `legacy_id` columns on projects and tasks,

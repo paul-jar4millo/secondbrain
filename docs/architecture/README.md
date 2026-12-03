@@ -5,10 +5,11 @@ diagrams at increasing zoom levels, each for a different reader. Diagrams are
 Mermaid, so GitHub renders them and they are reviewed in pull requests like
 code.
 
-These diagrams describe the system as built and the v0.1 chat target from
-before [ADR-0008](../adr/0008-model-of-you.md). Under ADR-0008 the chat is
-postponed to the v0.4 web app as a Could, and the default install is the developer's laptop; the diagrams
-will be updated when that work starts.
+The context, container and deployment diagrams describe the system as built
+and the v0.1 target ([ADR-0008](../adr/0008-model-of-you.md)): the owner's
+own agents read the model over MCP, and the server starts no agents
+([ADR-0011](../adr/0011-remove-server-run-agents.md)). The chat flow is a v0.4
+Could and still shows the superseded server-run design.
 
 | Document | C4 level | Question it answers |
 | --- | --- | --- |

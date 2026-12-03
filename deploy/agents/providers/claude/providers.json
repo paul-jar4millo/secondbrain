@@ -1,9 +1,0 @@
-{
-  "claude": {
-    "command": "env",
-    "args": [
-      "CLAUDE_CONFIG_DIR=/home/agent/.agent-logins/claude",
-      "claude-agent-acp"
-    ]
-  }
-}

@@ -15,13 +15,14 @@ const coreScopes = [
   "notes:sync",
 ] as const;
 
-export const scopes = [
-  ...coreScopes,
-  "finance:read",
-  "finance:write",
-  "delegate:run",
-  "runs:read",
-] as const;
+export const scopes = [...coreScopes, "finance:read", "finance:write"] as const;
+
+/**
+ * Scopes of the removed server-run agents (ADR-0011). A roster may still list
+ * them for one release; they are ignored and reported so the operator can
+ * delete them. Drop this list at v0.1.0.
+ */
+const retiredScopes = ["delegate:run", "runs:read"] as const;
 
 export type Scope = (typeof scopes)[number];
 export interface Credential {
@@ -45,7 +46,7 @@ const roster = z
     z
       .strictObject({
         roleId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/),
-        scopes: z.array(z.enum(scopes)),
+        scopes: z.array(z.enum([...scopes, ...retiredScopes])),
         gitAuthor: identity,
         token: z
           .string()
@@ -90,6 +91,7 @@ export function parseCredentials(input: unknown) {
   }
   const roleIds = new Set<string>();
   const digests = new Set<string>();
+  const ignoredScopes = new Set<string>();
   const entries: { credential: Credential; hash: Buffer }[] = [];
   for (const {
     roleId,
@@ -113,7 +115,14 @@ export function parseCredentials(input: unknown) {
         "Invalid SB_MCP_CREDENTIALS_FILE: duplicate role ID",
       );
     }
-    const allowedScopes = new Set(allowed);
+    const allowedScopes = new Set<Scope>();
+    for (const scope of allowed) {
+      if ((retiredScopes as readonly string[]).includes(scope)) {
+        ignoredScopes.add(scope);
+      } else {
+        allowedScopes.add(scope as Scope);
+      }
+    }
     if (roleId !== "owner" && allowedScopes.has("notes:sync")) {
       throw new ConfigError(
         "Invalid SB_MCP_CREDENTIALS_FILE: notes:sync is reserved for the owner credential",
@@ -137,6 +146,8 @@ export function parseCredentials(input: unknown) {
   }
 
   return {
+    /** Retired scopes found in the roster, which grant nothing. */
+    ignoredScopes: [...ignoredScopes].sort(),
     authenticate(authorization: string | undefined): Credential | undefined {
       const token = authorization?.match(/^Bearer ([^ ]{32,512})$/i)?.[1];
       if (!token || !bearerToken.test(token)) return undefined;

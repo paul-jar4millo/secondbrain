@@ -3,7 +3,6 @@ import { constants } from "node:fs";
 import { open, readFile } from "node:fs/promises";
 import type { Readable } from "node:stream";
 import { buffer, text } from "node:stream/consumers";
-import { setTimeout } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import {
   StreamableHTTPClientTransport,
@@ -14,9 +13,7 @@ import {
   ErrorCode,
   McpError,
 } from "@modelcontextprotocol/sdk/types.js";
-import { z } from "zod";
 import { VERSION } from "../index.js";
-import { idSchema } from "../server/data/shared.js";
 import { parseCommand } from "./commands.js";
 import { formatResult, terminalMessage } from "./output.js";
 
@@ -135,66 +132,6 @@ async function callTool(client: Client, name: string, args: ToolArguments) {
   return data;
 }
 
-const eventPage = z.object({
-  items: z.array(z.record(z.string(), z.unknown())),
-  nextCursor: z.string().min(1).nullable(),
-});
-const finalState = z.object({
-  status: z.enum(["succeeded", "failed", "interrupted"]),
-});
-const runPageSize = 50;
-const runPollIntervalMs = 250;
-
-async function writeRunEvents(
-  client: Client,
-  runId: number,
-  follow: boolean,
-  writeResult: (tool: string, data: ToolResult) => void,
-) {
-  const history: ToolResult[] = [];
-  let cursor: string | undefined;
-  let lastEvent: ToolResult | undefined;
-  for (;;) {
-    const page = eventPage.safeParse(
-      await callTool(client, "run_events", {
-        runId,
-        cursor,
-        limit: runPageSize,
-      }),
-    );
-    if (!page.success)
-      throw new ToolFailure(
-        1,
-        "The MCP tool returned an invalid run event page.",
-      );
-    const { items, nextCursor } = page.data;
-    if (follow) {
-      for (const event of items) {
-        writeResult("run_event", event);
-        lastEvent = event;
-      }
-      if (nextCursor === null) {
-        const status = finalState.safeParse(lastEvent?.payload);
-        if (lastEvent?.kind !== "state" || !status.success) {
-          throw new ToolFailure(
-            1,
-            "The run log ended without a final state event.",
-          );
-        }
-        return status.data.status === "succeeded" ? 0 : 1;
-      }
-      if (items.length < runPageSize) await setTimeout(runPollIntervalMs);
-    } else {
-      history.push(...items);
-      if (nextCursor === null || items.length < runPageSize) {
-        writeResult("run_events", { runId, items: history });
-        return 0;
-      }
-    }
-    cursor = nextCursor;
-  }
-}
-
 export async function main(
   argv: string[],
   io: CliIO = process,
@@ -213,7 +150,7 @@ export async function main(
     io.stdout.write(invocation.help);
     return 0;
   }
-  const { tool, args, json, file, follow } = invocation;
+  const { tool, args, json, file } = invocation;
   const writeResult = (name: string, data: ToolResult) => {
     const output = json ? JSON.stringify(data) : formatResult(name, data);
     io.stdout.write(output.endsWith("\n") ? output : `${output}\n`);
@@ -244,18 +181,6 @@ export async function main(
     await client.connect(transport);
     connected = true;
     const data = await callTool(client, tool, args);
-    if (tool === "delegate" || tool === "run_get") {
-      const run = idSchema.safeParse(data.id);
-      if (!run.success)
-        throw new ToolFailure(1, "The MCP tool returned an invalid run ID.");
-      if (tool === "delegate") {
-        writeResult(tool, data);
-        if (!follow) return 0;
-      } else if (follow) {
-        writeResult("run_log_header", data);
-      }
-      return await writeRunEvents(client, run.data, follow, writeResult);
-    }
     writeResult(tool, data);
     return 0;
   } catch (error) {

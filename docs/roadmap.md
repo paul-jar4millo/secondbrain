@@ -57,9 +57,12 @@ Released as **v0.0.1** and running on a home server since 2026-11-24:
   sync; tasks, projects and a double-entry finance ledger in SQLite.
 - `sb` CLI, `/status`, Compose deployment, GHCR
   images, CI with secret scanning.
-- Merged since: the sandboxed ACP agent runner (#2, #7, #10), `task run` and
-  `task log` (#8, #54), the Agent Skills skill and an optional plugin for one agent (#58),
+- Merged since: the Agent Skills skill and an optional plugin for one agent (#58),
   failure reporting on `/status` (#60, part of #53).
+- Removed: the sandboxed ACP agent runner and `sb task run/log` (#2, #7, #8,
+  #10, #54), which no version needs after ADR-0008
+  ([ADR-0011](adr/0011-remove-server-run-agents.md); code on the tag
+  `archive/server-runner`).
 
 ## 3. At a glance
 
@@ -217,9 +220,10 @@ under 15 minutes and understand why it is built this way.
 - **The office:** role agents (finance, dev, content) running in the background on schedules.
 - **Collaboration:** agents handing work to each other and reacting to events.
 
-Both come from the 2026-11-25 roadmap. They stay parked, not deleted: the
-sandboxed ACP runner already exists, and a model of the owner is what would
-make background agents trustworthy. At the v0.4 close, decide whether to
+Both come from the 2026-11-25 roadmap. They stay parked, not deleted: a model
+of the owner is what would make background agents trustworthy, and the last
+runner code is on the tag `archive/server-runner`
+([ADR-0011](adr/0011-remove-server-run-agents.md)). At the v0.4 close, decide whether to
 plan them, hand them to another tool, or drop them.
 
 Not planned: 3D refuge, Bun runtime trial, remote MCP with OAuth 2.1 (only if

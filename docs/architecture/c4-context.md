@@ -7,18 +7,18 @@ depends on.
 C4Context
   title System context for the second brain (target v0.1)
 
-  Person(owner, "Owner", "Talks to agents, approves proposals, edits notes")
+  Person(owner, "Owner", "Works with agents, approves proposals, edits notes")
 
-  System(sb, "Second brain", "Private agent office: memory, sandboxed agents, policies")
+  System(sb, "Second brain", "A model of the owner: notes, structured data, proposals")
 
-  System_Ext(desktop, "Desktop agents", "Any MCP client on the owner's PC")
-  System_Ext(provider, "Model providers", "Anthropic and, from v0.3, OpenAI")
+  System_Ext(agents, "The owner's agents", "Any MCP client on the owner's machines")
+  System_Ext(provider, "Model providers", "Whichever each agent uses")
   System_Ext(gitremote, "Git remote", "Private notes repository on any Git host")
 
-  Rel(owner, sb, "Chats and approves", "PWA over HTTPS")
-  Rel(owner, desktop, "Works with")
-  Rel(desktop, sb, "Reads and writes memory", "MCP over HTTP")
-  Rel(sb, provider, "Sends prompts and tool results", "HTTPS")
+  Rel(owner, sb, "Approves proposals, runs commands", "sb CLI")
+  Rel(owner, agents, "Works with")
+  Rel(agents, sb, "Reads the model, proposes changes", "MCP over HTTP")
+  Rel(agents, provider, "Sends prompts with what they read", "HTTPS")
   Rel(sb, gitremote, "Syncs notes", "Git over HTTPS")
 
   UpdateLayoutConfig($c4ShapeInRow="3", $c4BoundaryInRow="1")
@@ -28,7 +28,7 @@ C4Context
 
 | Flow | Data | Notes |
 | --- | --- | --- |
-| Owner → second brain | Messages, approvals | Localhost by default; any other path is the deployer's edge. The web app needs a login session ([ADR-0009](../adr/0009-localhost-first-exposure.md)). |
-| Second brain → model providers | Prompts with profile, notes, measurements | **Sensitive data leaves the owner's machines here.** See the [threat model](../threat-model.md). |
-| Second brain → Git remote | Notes as Git commits | Private repository on the deployer's Git host; one commit per write with the agent as author. |
-| Desktop agents → second brain | MCP tool calls | Scoped bearer tokens per role. |
+| Owner → second brain | Approvals, commands | Localhost by default; any other path is the deployer's edge ([ADR-0009](../adr/0009-localhost-first-exposure.md)). |
+| Agents → second brain | MCP tool calls | Scoped bearer tokens per role. |
+| Second brain → agents → model providers | The brief, notes and records an agent reads | **Sensitive data leaves the owner's machines here**, inside each agent's prompts. The server limits what each token can read; it does not talk to providers itself. See the [threat model](../threat-model.md). |
+| Second brain → Git remote | Notes as Git commits | Private repository on the deployer's Git host; one commit per write with the acting role as author. |

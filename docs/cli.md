@@ -30,7 +30,7 @@ sb task create --title "Pay fiber" --recurrence monthly --recurrence-day 15
 | `1` | Command or tool error |
 | `2` | Invalid usage |
 | `3` | Configuration, connection, or authorization error |
-| `4` | The agent slot is busy |
+| `4` | The server is busy; retry later |
 
 Note writes read stdin by default. To create a note,
 omit `--hash` or use `--hash null`.
@@ -42,27 +42,6 @@ matching tasks by due date then ID. Tasks accept
 recurrence is informational only).
 Use the owner token for `sb notes sync resume`, which prints the service
 status after the retry.
-
-## Agent runs
-
-```sh
-sb task run 12 --role reader --start-key task-12-review --follow
-sb task log 7
-sb task log --task-id 12
-sb task log --follow
-```
-
-`task run` prints the run ID as soon as the server accepts the request. It
-generates a start key by default. Supply your own `--start-key` and reuse it
-with the same task and role when retrying a request. `task log` reads the latest
-run when you omit both `<run-id>` and `--task-id`, or the latest run for a task
-when `--task-id <id>` is supplied. Both commands accept `--follow` to print
-events as they arrive, with exit code `0` for a successful run and `1` for a
-failed or interrupted run. With `--json --follow`, the first line is the run
-object (with its `id`) and each subsequent line contains one JSON event. With
-`--json` alone, `task log` returns one object with `runId` and `items`. Starting
-a run requires `delegate:run`, and reading or following a log requires
-`runs:read`.
 
 ## Finance commands
 

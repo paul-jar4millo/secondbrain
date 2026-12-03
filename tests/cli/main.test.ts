@@ -6,7 +6,6 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
-import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { main } from "../../src/cli/main.js";
@@ -64,33 +63,10 @@ async function startFixture(): Promise<Fixture> {
   await writeFile(tokenFile, `${ownerToken}\r\n`, { mode: 0o600 });
   const readerFile = join(root, "reader.token");
   await writeFile(readerFile, readerToken, { mode: 0o600 });
-  const profilesFile = join(root, "profiles.json");
-  const profile = {
-    agentCommand: process.execPath,
-    args: [fileURLToPath(new URL("../fixtures/fake-acp.ts", import.meta.url))],
-    cwd: root,
-    agentRef: "fake-acp@1.0.0",
-  };
-  const profiles = Object.fromEntries(
-    ["success", "crash", "cancelled", "hang"].map((mode) => [
-      mode,
-      {
-        ...profile,
-        args: [...profile.args, mode],
-        tokenFile: join(root, `${mode}.token`),
-      },
-    ]),
-  );
-  await writeFile(profilesFile, JSON.stringify(profiles));
   const credentials = [
     { roleId: "owner", token: ownerToken, scopes: [...scopes], gitAuthor },
     { roleId: "reader", token: readerToken, scopes: ["notes:read"], gitAuthor },
   ];
-  for (const [roleId, { tokenFile: roleFile }] of Object.entries(profiles)) {
-    const token = randomBytes(32).toString("base64url");
-    await writeFile(roleFile, token, { mode: 0o600 });
-    credentials.push({ roleId, token, scopes: ["notes:read"], gitAuthor });
-  }
   await writeFile(credentialsFile, JSON.stringify(credentials));
   const runtime = await createServerRuntime({
     config: loadConfig({
@@ -99,8 +75,6 @@ async function startFixture(): Promise<Fixture> {
       SB_NOTES_DIR: notes,
       SB_NOTES_REMOTE: "origin",
       SB_LOG_LEVEL: "silent",
-      SB_MCP_URL: "http://127.0.0.1/mcp",
-      SB_RUNNER_PROFILES_FILE: profilesFile,
     }),
   });
   const address = await runtime.app.listen({ host: "127.0.0.1", port: 0 });
@@ -442,14 +416,6 @@ it("identifies invalid operands and flags by their CLI names", async () => {
     [["task", "list", "--project-id", "invalid"], "--project-id"],
     [["task", "create", "--title", "Task", "--due-on", "invalid"], "--due-on"],
     [["task", "get", "invalid"], "<id>"],
-    [["task", "run", "invalid", "--role", "success"], "<id>"],
-    [
-      ["task", "run", "1", "--role", "success", "--start-key", " "],
-      "--start-key",
-    ],
-    [["task", "log", "invalid"], "<run-id>"],
-    [["task", "log", "--task-id", "invalid"], "--task-id"],
-    [["task", "log", "1", "--task-id", "2"], "--task-id"],
     [
       ["task", "create", "--title", "Task", "--recurrence-day", "invalid"],
       "--recurrence-day",
@@ -464,122 +430,6 @@ it("identifies invalid operands and flags by their CLI names", async () => {
     expect(result.stderr).not.toMatch(
       /expectedHash|expectedRevision|projectId|dueOn/,
     );
-  }
-});
-
-function startTask(role: string, taskId: number, ...flags: string[]) {
-  return ["task", "run", String(taskId), "--role", role, ...flags];
-}
-
-async function fixtureTask() {
-  const { id } = await json([
-    "task",
-    "create",
-    "--title",
-    "Fixture title",
-    "--body",
-    "Fixture body",
-  ]);
-  return Number(id);
-}
-
-it("starts a run, streams ordered events, and reads a specific or latest log", async () => {
-  const taskId = await fixtureTask();
-  const start = startTask("success", taskId, "--start-key", "cli-success");
-  const result = await run(["--json", ...start, "--follow"]);
-  expect(result).toMatchObject({ code: 0, stderr: "" });
-  const [started, ...events] = result.stdout
-    .trimEnd()
-    .split("\n")
-    .map((line) => JSON.parse(line));
-  expect(started).toMatchObject({ id: expect.any(Number), taskId });
-  expect(events.map(({ seq }) => seq)).toEqual([1, 2, 3, 4, 5, 6, 7]);
-  expect(events.at(-1)).toMatchObject({ payload: { status: "succeeded" } });
-  expect(await run(start)).toMatchObject({
-    code: 0,
-    stdout: `${started.id}\n`,
-  });
-  const logged = await run([
-    "--json",
-    "task",
-    "log",
-    String(started.id),
-    "--follow",
-  ]);
-  const [header, ...logEvents] = logged.stdout
-    .trimEnd()
-    .split("\n")
-    .map((line) => JSON.parse(line));
-  expect(header).toMatchObject({ id: started.id, taskId });
-  expect(logEvents).toEqual(events);
-  expect(await json(["task", "log"])).toEqual({
-    runId: started.id,
-    items: events,
-  });
-  expect(await json(["task", "log", "--task-id", String(taskId)])).toEqual({
-    runId: started.id,
-    items: events,
-  });
-  const log = await run(["task", "log", String(started.id), "--follow"]);
-  expect(log).toMatchObject({ code: 0, stderr: "" });
-  expect(log.stdout).toContain("First message");
-  expect(log.stdout).toContain("succeeded");
-  expect(await run(["task", "log", "999999"])).toMatchObject({
-    code: 1,
-    stderr: expect.stringContaining("NOT_FOUND"),
-  });
-});
-
-it.each([
-  ["crash", "failed"],
-  ["cancelled", "interrupted"],
-])("returns exit 1 when the %s agent ends %s", async (role, status) => {
-  const taskId = await fixtureTask();
-  const result = await run([...startTask(role, taskId), "--follow"]);
-  expect(result.code).toBe(1);
-  expect(result.stdout).toContain(status);
-  expect(await run(["task", "log", "--follow"])).toMatchObject({
-    code: 1,
-    stdout: expect.stringContaining(status),
-  });
-});
-
-it("reports BUSY and reads an active log without waiting for it to finish", async () => {
-  // A hung run holds the only agent slot until its server closes, so it gets a
-  // server of its own and the shared one stays free for the other tests.
-  const busy = await startFixture();
-  try {
-    const config = busy.env;
-    const call = async (argv: string[]) => {
-      const result = await run(["--json", ...argv], { config });
-      expect(result).toMatchObject({ code: 0, stderr: "" });
-      return JSON.parse(result.stdout);
-    };
-    const created = await call([
-      "task",
-      "create",
-      "--title",
-      "Fixture title",
-      "--body",
-      "Fixture body",
-    ]);
-    const taskId = Number(created.id);
-    const started = await call(startTask("hang", taskId));
-    expect(
-      await run([...startTask("success", taskId), "--follow"], { config }),
-    ).toMatchObject({
-      code: 4,
-      stdout: "",
-      stderr: expect.stringContaining("BUSY"),
-    });
-    const log = await call(["task", "log", String(started.id)]);
-    expect(log.runId).toBe(started.id);
-    expect(log.items[0]).toMatchObject({
-      seq: 1,
-      payload: { status: "starting" },
-    });
-  } finally {
-    await stopFixture(busy);
   }
 });
 

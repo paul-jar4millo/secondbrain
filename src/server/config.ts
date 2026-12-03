@@ -1,5 +1,4 @@
 import { readFileSync } from "node:fs";
-import { isAbsolute } from "node:path";
 import { z } from "zod";
 import type { GitIdentity, GitRemote } from "./notes/index.js";
 
@@ -36,9 +35,6 @@ export interface ServerConfig {
   mcpAllowedOrigins?: string[];
   port: number;
   dataDir: string;
-  mcpUrl?: string;
-  runnerProfilesFile?: string;
-  runnerSocket?: string;
   notes?: NotesConfig;
   logLevel: LogLevel;
 }
@@ -60,21 +56,6 @@ function emptyToUndefined(value: unknown): unknown {
 const optionalTrimmedString = z.preprocess(
   emptyToUndefined,
   z.string().trim().min(1).optional(),
-);
-
-const httpUrlSchema = z.preprocess(
-  emptyToUndefined,
-  z
-    .url({
-      protocol: /^https?$/,
-      error: "must be a valid http:// or https:// URL",
-    })
-    .refine((value) => {
-      if (!URL.canParse(value)) return true;
-      const url = new URL(value);
-      return url.username === "" && url.password === "";
-    }, "must not contain a user name or password")
-    .optional(),
 );
 
 const portSchema = z.preprocess(
@@ -183,16 +164,6 @@ const envSchema = z.object({
   SB_MCP_ALLOWED_ORIGINS: allowedOriginsSchema,
   SB_PORT: portSchema,
   SB_DATA_DIR: optionalTrimmedString,
-  SB_MCP_URL: httpUrlSchema.refine((value) => {
-    if (value === undefined || !URL.canParse(value)) return true;
-    const url = new URL(value);
-    return url.pathname === "/mcp" && !url.search && !url.hash;
-  }, "must point to /mcp without query parameters or a fragment"),
-  SB_RUNNER_PROFILES_FILE: optionalTrimmedString,
-  SB_RUNNER_SOCKET: optionalTrimmedString.refine(
-    (value) => value === undefined || isAbsolute(value),
-    "must be an absolute path",
-  ),
   SB_NOTES_DIR: optionalTrimmedString,
   SB_NOTES_REMOTE: optionalTrimmedString,
   SB_NOTES_BRANCH: optionalTrimmedString,
@@ -291,9 +262,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     SB_MCP_ALLOWED_ORIGINS: env.SB_MCP_ALLOWED_ORIGINS,
     SB_PORT: env.SB_PORT,
     SB_DATA_DIR: dataDir.value,
-    SB_MCP_URL: env.SB_MCP_URL,
-    SB_RUNNER_PROFILES_FILE: env.SB_RUNNER_PROFILES_FILE,
-    SB_RUNNER_SOCKET: env.SB_RUNNER_SOCKET,
     SB_NOTES_DIR: notesDir.value,
     SB_NOTES_REMOTE: env.SB_NOTES_REMOTE,
     SB_NOTES_BRANCH: env.SB_NOTES_BRANCH,
@@ -326,11 +294,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     ...(parsed.SB_ALLOWED_HOSTS && { allowedHosts: parsed.SB_ALLOWED_HOSTS }),
     ...(parsed.SB_MCP_ALLOWED_ORIGINS && {
       mcpAllowedOrigins: parsed.SB_MCP_ALLOWED_ORIGINS,
-    }),
-    ...(parsed.SB_MCP_URL && { mcpUrl: parsed.SB_MCP_URL }),
-    ...(parsed.SB_RUNNER_SOCKET && { runnerSocket: parsed.SB_RUNNER_SOCKET }),
-    ...(parsed.SB_RUNNER_PROFILES_FILE && {
-      runnerProfilesFile: parsed.SB_RUNNER_PROFILES_FILE,
     }),
   };
 

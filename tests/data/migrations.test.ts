@@ -44,7 +44,7 @@ test.each([
   ["0006", 7],
   ["0007", 8],
 ])(
-  "upgrades a populated %s database and supports finance and run records",
+  "upgrades a populated %s database and supports finance records",
   (fromTag, migrationCount) => {
     const filename = join(directory, `old-${fromTag}.sqlite`);
     const old = openDatabase(filename, {
@@ -65,10 +65,7 @@ test.each([
           .prepare("SELECT count(*) FROM __drizzle_migrations")
           .pluck()
           .get(),
-      ).toBe(9);
-      expect(db.$client.pragma("foreign_key_list(agent_runs)")).toContainEqual(
-        expect.objectContaining({ table: "tasks", from: "task_id", to: "id" }),
-      );
+      ).toBe(10);
       expect(db.$client.pragma("foreign_keys", { simple: true })).toBe(1);
       expect(getProject(db, { id: 1 })).toMatchObject({ title: "Parent" });
       expect(getTask(db, { id: 1 })).toMatchObject({
@@ -146,6 +143,34 @@ test("drops legacy import data when upgrading a 0007 database", () => {
       label: "Rent",
       amountMinor: "100",
     });
+  } finally {
+    db.$client.close();
+  }
+});
+
+test("drops agent run history when upgrading a 0008 database", () => {
+  const filename = join(directory, "old-0008-runs.sqlite");
+  const old = openDatabase(filename, {
+    migrationsFolder: migrationsThrough(9),
+  });
+  old.$client.exec(`
+    INSERT INTO tasks (title, body_md, status, created_at, updated_at)
+      VALUES ('Delegated', '', 'pending', 1, 1);
+    INSERT INTO agent_runs (task_id, role_id, requested_by, start_key, agent_ref, status, created_at, finished_at)
+      VALUES (1, 'writer', 'owner', 'key', 'fake@1.0.0', 'succeeded', 1, 2);
+  `);
+  old.$client.close();
+
+  const db = openDatabase(filename);
+  try {
+    const tables = db.$client
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+      .pluck()
+      .all();
+    expect(tables).not.toContain("agent_runs");
+    expect(tables).not.toContain("run_events");
+    // The run no longer pins its task.
+    db.$client.prepare("DELETE FROM tasks WHERE id = 1").run();
   } finally {
     db.$client.close();
   }

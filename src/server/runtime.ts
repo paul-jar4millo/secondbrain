@@ -1,13 +1,9 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Logger } from "pino";
-import { AgentRunner } from "../runner/index.js";
-import { launchLocalAgent } from "../runner/launcher.js";
-import { loadRunnerProfiles } from "../runner/profiles.js";
-import { createSocketLauncher } from "../runner/socket-launcher.js";
 import { buildApp } from "./app.js";
 import { loadCredentials } from "./auth/credentials.js";
-import { ConfigError, type ServerConfig } from "./config.js";
+import type { ServerConfig } from "./config.js";
 import { type Database, openDatabase } from "./data/db.js";
 import { createLogger } from "./logger.js";
 import { NotesStore, type SyncState } from "./notes/index.js";
@@ -28,7 +24,6 @@ export interface ServerRuntime {
   readonly app: ReturnType<typeof buildApp>;
   readonly db: Database;
   readonly notes: NotesStore | undefined;
-  readonly runner: AgentRunner;
   readonly registry: StatusRegistry;
   readonly logger: Logger;
   close(): Promise<void>;
@@ -84,28 +79,16 @@ export async function createServerRuntime(
   const credentials = config.credentialsFile
     ? await loadCredentials(config.credentialsFile)
     : undefined;
-  if (config.runnerProfilesFile && !credentials) {
-    throw new ConfigError(
-      "SB_MCP_CREDENTIALS_FILE is required when SB_RUNNER_PROFILES_FILE is set",
+  if (credentials?.ignoredScopes.length) {
+    logger.warn(
+      { scopes: credentials.ignoredScopes },
+      "Ignoring retired scopes in SB_MCP_CREDENTIALS_FILE; remove them (ADR-0011)",
     );
-  }
-  const profiles = credentials
-    ? await loadRunnerProfiles(config.runnerProfilesFile, credentials, {
-        sandboxed: config.runnerSocket !== undefined,
-      })
-    : new Map();
-  // With a worker socket, agents run in the agents container, not here.
-  const launch = config.runnerSocket
-    ? createSocketLauncher(config.runnerSocket)
-    : launchLocalAgent;
-  if (profiles.size > 0 && !config.mcpUrl) {
-    throw new ConfigError("SB_MCP_URL is required for configured runner roles");
   }
   const registry = new StatusRegistry();
 
   let db: Database | undefined;
   let notes: NotesStore | undefined;
-  let runner: AgentRunner | undefined;
   let app: ReturnType<typeof buildApp> | undefined;
 
   const cleanup = async (): Promise<void> => {
@@ -114,13 +97,6 @@ export async function createServerRuntime(
     if (app) {
       try {
         await app.close();
-      } catch (error) {
-        errors.push(error);
-      }
-    }
-    if (runner) {
-      try {
-        await runner.stop();
       } catch (error) {
         errors.push(error);
       }
@@ -181,13 +157,12 @@ export async function createServerRuntime(
       });
     }
 
-    runner = new AgentRunner(db, registry, profiles, config.mcpUrl, launch);
     app = buildApp({
       config,
       registry,
       logger,
       credentials,
-      mcp: { db, notes, runner },
+      mcp: { db, notes },
     });
   } catch (error) {
     await cleanup().catch((cleanupError: unknown) => {
@@ -205,5 +180,5 @@ export async function createServerRuntime(
     return closing;
   };
 
-  return { app, db, notes, runner, registry, logger, close };
+  return { app, db, notes, registry, logger, close };
 }
