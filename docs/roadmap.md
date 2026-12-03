@@ -133,7 +133,7 @@ starting moment, a coding session, happens many times a day.
   - `refactor(server)` (#68): built-in `Module` interface (MCP tools, CLI commands, migrations, policy actions); notes, finance, tasks and projects move behind it; `SB_MODULES` enables them. External plugins wait for v1.0.
 - **E1 · Decisions and principles model**
   - `feat(data)` (#61): note schema for decisions and principles in front matter, validated with Zod; the vault stays plain Markdown.
-  - `feat(runner)` (#64): `sb import decisions` reads ADRs, `CLAUDE.md` and memory files from paths the owner passes and creates proposals, never direct writes.
+  - `feat(cli)` (#64): `sb import decisions` reads ADRs, `CLAUDE.md` and memory files from paths the owner passes and creates proposals, never direct writes.
   - `feat(data)` (#65): derived decision graph, rebuilt from notes on start and on write (Should).
 - **E2 · Proposals and approval**
   - `feat(data)` (#62, replaces #33–#35): `proposals` table (kind, target, payload or diff, base revision, status, actor, source).
