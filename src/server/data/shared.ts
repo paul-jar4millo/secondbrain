@@ -53,31 +53,28 @@ export function parseInput<T>(schema: z.ZodType<T>, input: unknown): T {
 
 export type Page<T> = { items: T[]; nextCursor: string | null };
 
-// A cursor records the list it belongs to, the last ID and, for lists sorted
-// by another column first, that column's value on the last row.
-const cursorSchema = z.union([
-  z.tuple([z.string(), idSchema]),
-  z.tuple([z.string(), idSchema, z.string()]),
-]);
+// A cursor is base64url JSON: `[scope, ...position]`. The scope names the list
+// and its filters, so a cursor from one list is refused by another.
+export function encodeCursor(scope: string, ...position: unknown[]) {
+  return Buffer.from(JSON.stringify([scope, ...position])).toString(
+    "base64url",
+  );
+}
 
-export type CursorPosition = { id: number; sortKey: string };
-
-export function decodeCursor(
+/** Decodes a cursor for `scope`, returning its position parts. */
+export function decodeCursorParts<T extends unknown[]>(
   cursor: string | undefined,
   scope: string,
-  keyed = false,
-): CursorPosition | undefined {
+  position: z.ZodType<T>,
+): T | undefined {
   if (cursor === undefined) return undefined;
   try {
     const bytes = Buffer.from(cursor, "base64url");
     if (bytes.toString("base64url") === cursor) {
-      const parsed = cursorSchema.safeParse(JSON.parse(bytes.toString("utf8")));
-      if (
-        parsed.success &&
-        parsed.data[0] === scope &&
-        (parsed.data.length === 3) === keyed
-      ) {
-        return { id: parsed.data[1], sortKey: parsed.data[2] ?? "" };
+      const parts: unknown = JSON.parse(bytes.toString("utf8"));
+      if (Array.isArray(parts) && parts[0] === scope) {
+        const parsed = position.safeParse(parts.slice(1));
+        if (parsed.success) return parsed.data;
       }
     }
   } catch (error) {
@@ -89,6 +86,24 @@ export function decodeCursor(
   );
 }
 
+export type CursorPosition = { id: number; sortKey: string };
+
+// Table lists page by the last ID and, when sorted by another column first,
+// that column's value on the last row.
+const byId = z.tuple([idSchema]);
+const byKeyThenId = z.tuple([idSchema, z.string()]);
+
+export function decodeCursor(
+  cursor: string | undefined,
+  scope: string,
+  keyed = false,
+): CursorPosition | undefined {
+  const position = keyed
+    ? decodeCursorParts(cursor, scope, byKeyThenId)
+    : decodeCursorParts(cursor, scope, byId);
+  return position && { id: position[0], sortKey: position[1] ?? "" };
+}
+
 export function makePage<T extends { id: number }>(
   rows: T[],
   limit: number,
@@ -97,18 +112,9 @@ export function makePage<T extends { id: number }>(
 ): Page<T> {
   const items = rows.slice(0, limit);
   const last = items.at(-1);
-  const position = last && [
-    scope,
-    last.id,
-    ...(sortKey ? [sortKey(last)] : []),
-  ];
   const nextCursor =
-    position && rows.length > limit
-      ? Buffer.from(JSON.stringify(position)).toString("base64url")
+    last && rows.length > limit
+      ? encodeCursor(scope, last.id, ...(sortKey ? [sortKey(last)] : []))
       : null;
   return { items, nextCursor };
-}
-
-export function encodeCursor(scope: string, position: number) {
-  return Buffer.from(JSON.stringify([scope, position])).toString("base64url");
 }

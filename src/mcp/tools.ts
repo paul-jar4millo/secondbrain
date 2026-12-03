@@ -12,7 +12,12 @@ import {
   updateProject,
   updateProjectSchema,
 } from "../server/data/projects.js";
-import { DataError, parseInput } from "../server/data/shared.js";
+import {
+  DataError,
+  decodeCursorParts,
+  encodeCursor,
+  parseInput,
+} from "../server/data/shared.js";
 import {
   createTask,
   createTaskSchema,
@@ -61,24 +66,7 @@ export function tool<Input>(
 
 const noArguments = z.strictObject({});
 
-function decodeNoteCursor(cursor: string | undefined, prefix: string) {
-  if (!cursor) return "";
-  try {
-    const bytes = Buffer.from(cursor, "base64url");
-    if (bytes.toString("base64url") === cursor) {
-      const parsed = z
-        .tuple([z.string(), z.string()])
-        .safeParse(JSON.parse(bytes.toString("utf8")));
-      if (parsed.success && parsed.data[0] === prefix) return parsed.data[1];
-    }
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
-  }
-  throw new DataError(
-    "VALIDATION_ERROR",
-    "Cursor must match the requested list and filters",
-  );
-}
+const notePosition = z.tuple([z.string()]);
 
 export function createTools({ db, notes, getStatus }: ToolDependencies) {
   function notesStore(): NotesStore {
@@ -92,7 +80,12 @@ export function createTools({ db, notes, getStatus }: ToolDependencies) {
         "List Markdown note paths",
         notesListSchema,
         async ({ prefix, cursor, limit }, { notesVisible }) => {
-          const after = decodeNoteCursor(cursor, prefix);
+          // An empty cursor means the first page, as before the shared codec.
+          const [after] = decodeCursorParts(
+            cursor || undefined,
+            prefix,
+            notePosition,
+          ) ?? [""];
           const paths = (await notesStore().list(prefix, notesVisible)).filter(
             (path) => path > after,
           );
@@ -100,11 +93,7 @@ export function createTools({ db, notes, getStatus }: ToolDependencies) {
           return {
             items: page.map((path) => ({ path })),
             nextCursor:
-              paths.length > limit
-                ? Buffer.from(JSON.stringify([prefix, page.at(-1)])).toString(
-                    "base64url",
-                  )
-                : null,
+              paths.length > limit ? encodeCursor(prefix, page.at(-1)) : null,
           };
         },
       ),
