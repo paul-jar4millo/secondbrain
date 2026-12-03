@@ -323,6 +323,25 @@ describe("movement kinds", () => {
     expect(balances()).toMatchObject({ Savings: "0", Checking: "700" });
     expect(listMovements(db, { accountId: savings }).items).toHaveLength(2);
   });
+
+  test("an account with a balance cannot be closed, including future-dated movements", () => {
+    move("income", savings, salary, "700", "2026-01-05");
+    expectError(
+      () => closeAccount(db, { key: "close-funded", accountId: savings }),
+      "CONFLICT",
+    );
+    // The failed close leaves the account open and the key free to retry.
+    move("transfer", checking, savings, "700", "2026-02-01");
+    move("income", savings, salary, "50", "2099-01-01");
+    expectError(
+      () => closeAccount(db, { key: "close-funded", accountId: savings }),
+      "CONFLICT",
+    );
+    move("transfer", checking, savings, "50", "2099-01-01");
+    expect(
+      closeAccount(db, { key: "close-funded", accountId: savings }).closedAt,
+    ).toEqual(expect.any(Number));
+  });
 });
 
 test("balances are exact through asOf inclusive, beyond 64-bit sums", () => {
@@ -457,6 +476,8 @@ describe("idempotency keys", () => {
       effectiveOn: "2026-01-01",
     };
     const recorded = recordMovement(db, movement);
+    // Only an empty account can be closed.
+    reverse(recorded.id, "2026-01-02");
     closeAccount(db, { key: key(), accountId: created.id });
     expect(recordMovement(db, movement)).toEqual(recorded);
     expectError(
@@ -471,7 +492,7 @@ describe("idempotency keys", () => {
     expect(
       closeAccount(db, { key: "open-1", accountId: equity.id }).closedAt,
     ).not.toBeNull();
-    expect(rowCount("finance_movements")).toBe(1);
+    expect(rowCount("finance_movements")).toBe(2);
   });
 
   test("a failed write rolls back and leaves the key free to retry", () => {

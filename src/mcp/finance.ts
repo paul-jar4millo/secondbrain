@@ -63,7 +63,7 @@ export function createFinanceTools(db: Database) {
       ),
       finance_close_account: tool(
         "finance:write",
-        "Close a finance account to new movements. Retry with the same key to get the same result.",
+        "Close an empty finance account to new movements; move its balance out first. Retry with the same key to get the same result.",
         closeAccountSchema,
         (input) => closeAccount(db, input),
       ),

@@ -301,11 +301,36 @@ export function createAccount(db: Database, input: unknown): Account {
   });
 }
 
+/** Exact balance over every date, future-dated movements included. */
+function lifetimeBalance(db: Database, account: Account): bigint {
+  const total = (leg: "debit" | "credit") => {
+    let sum = 0n;
+    const amounts = db.$client
+      .prepare(
+        `SELECT amount_minor FROM finance_movements WHERE ${leg}_account_id = ?`,
+      )
+      .pluck()
+      .safeIntegers(true)
+      .iterate(account.id);
+    for (const amount of amounts) sum += amount as bigint;
+    return sum;
+  };
+  return sign(account.kind, total("debit"), total("credit"));
+}
+
 export function closeAccount(db: Database, input: unknown): Account {
   const request = parseInput(closeAccountSchema, input);
   return idempotent(db, "close_account", request, () => {
     const account = findAccount(db, request.accountId);
     if (account.closedAt !== null) return account;
+    // A closed account rejects every movement, reversals included, so a
+    // balance left in it could never be moved out.
+    if (lifetimeBalance(db, account) !== 0n) {
+      throw new DataError(
+        "CONFLICT",
+        "Move the balance to another account before closing it",
+      );
+    }
     const row = db.$client
       .prepare(
         `UPDATE finance_accounts SET closed_at = ?
