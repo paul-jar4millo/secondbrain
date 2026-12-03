@@ -5,6 +5,11 @@ diagrams at increasing zoom levels, each for a different reader. Diagrams are
 Mermaid, so GitHub renders them and they are reviewed in pull requests like
 code.
 
+These diagrams describe the system as built and the v0.1 chat target from
+before [ADR-0008](../adr/0008-model-of-you.md). Under ADR-0008 the phone chat
+is postponed and the default install is the developer's laptop; the diagrams
+will be updated when that work starts.
+
 | Document | C4 level | Question it answers |
 | --- | --- | --- |
 | [System context](c4-context.md) | 1 · Context | Who uses the system and which outside systems does it depend on? |

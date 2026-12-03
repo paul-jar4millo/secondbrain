@@ -3,7 +3,7 @@
   "owner": {
     "name": "Paúl Jaramillo"
   },
-  "description": "SecondBrain: a self-hosted memory and control plane for AI agents.",
+  "description": "SecondBrain: a model of you that every AI agent can ask, and only you can change.",
   "plugins": [
     {
       "name": "secondbrain",

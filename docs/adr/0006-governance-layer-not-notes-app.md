@@ -1,6 +1,6 @@
 # 0006. Build the agent governance layer, not a notes app
 
-- Status: Accepted
+- Status: Superseded by ADR-0008
 - Date: 2026-11-25
 
 ## Context and problem
