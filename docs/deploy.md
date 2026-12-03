@@ -51,9 +51,7 @@ Two volumes hold all state:
      `podman unshare chown 1000:1000 credentials.json git-credentials`), or
      use a shared group with `chmod 440`.
 
-4. **Settings.** Copy `.env.example` to `.env`, restrict its permissions (it
-   may hold alert webhook URLs such as `SB_NTFY_URL` or
-   `SB_DISCORD_WEBHOOK_URL`), and fill in the values you need:
+4. **Settings.** Copy `.env.example` to `.env`, restrict its permissions, and fill in the values you need:
 
    ```sh
    cp .env.example .env
@@ -120,6 +118,19 @@ The server listens on `127.0.0.1` only
   session; restrict the proxy to the networks you trust as a second layer.
 - **VPN or tunnel.** Treat it like a reverse proxy: it must serve HTTPS to the
   browser, and the server still authenticates every request.
+
+## Monitoring
+
+The server sends no notifications. Health is pulled, so it works the same on
+a laptop and on a server, with whatever monitor the deployer already uses:
+
+- `GET /healthz`: liveness, no token. Compose uses it as the health check.
+- `GET /status`: the state of each component (`ok`, `degraded`, `paused`,
+  `down` or `disabled`) and an `overall` state. It needs a token with
+  `status:read`. Point any monitor that can send an `Authorization` header at
+  it and alert when `overall` is not `ok`.
+- `sb status` and the MCP tool `status_get` return the same snapshot, so an
+  agent or the CLI sees a failure where the owner is already working.
 
 ## Releases and image tags
 

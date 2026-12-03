@@ -14,14 +14,12 @@ C4Context
   System_Ext(desktop, "Desktop agents", "Claude Code and Codex on the owner's PC")
   System_Ext(provider, "Model providers", "Anthropic and, from v0.3, OpenAI")
   System_Ext(gitremote, "Git remote", "Private notes repository on any Git host")
-  System_Ext(alerts, "Alert channels", "ntfy and Discord webhooks")
 
   Rel(owner, sb, "Chats and approves", "PWA over HTTPS")
   Rel(owner, desktop, "Works with")
   Rel(desktop, sb, "Reads and writes memory", "MCP over HTTP")
   Rel(sb, provider, "Sends prompts and tool results", "HTTPS")
   Rel(sb, gitremote, "Syncs notes", "Git over HTTPS")
-  Rel(sb, alerts, "Sends failures", "HTTPS")
 
   UpdateLayoutConfig($c4ShapeInRow="3", $c4BoundaryInRow="1")
 ```

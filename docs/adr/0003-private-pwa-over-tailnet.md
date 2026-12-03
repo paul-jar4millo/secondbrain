@@ -2,7 +2,7 @@
 
 - Status: Superseded by [ADR-0009](0009-localhost-first-exposure.md). Originally superseded the "OAuth 2.1 for remote MCP connectors" step of the previous plan.
 - Date: 2026-11-25
-- Edited: 2026-12-03 (the chat bot's platform and release removed from the decision; context and drivers restated as criteria; the decision is unchanged)
+- Edited: 2026-12-03 (the chat bot's platform and release removed from the decision; context and drivers restated as criteria; messaging vendors removed; the decision is unchanged)
 
 ## Context and problem
 
@@ -23,7 +23,7 @@ they worked, but were tied to one provider and had to be updated by hand.
 1. Own web app (PWA) served on the tailnet through Tailscale Serve.
 2. Public remote MCP endpoint with OAuth 2.1, used from provider chat apps.
 3. Claude Code Remote Control on the server.
-4. Chat bot (Telegram or Discord) on the server.
+4. Chat bot on a messaging platform, on the server.
 
 ## Decision
 

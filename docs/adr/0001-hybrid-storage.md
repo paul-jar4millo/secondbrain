@@ -2,6 +2,7 @@
 
 - Status: Accepted (recorded retroactively; decided 2026-11-22)
 - Date: 2026-11-25
+- Edited: 2026-12-03 (push alerts removed from the wording; the decision is unchanged)
 
 ## Context and problem
 
@@ -28,7 +29,7 @@ concurrently, and every change must be attributable and reversible.
 
 Option 1. Notes are files in Git with one commit per write and the acting
 agent as author; sync is fetch and rebase, and a conflict stops sync and
-alerts. Structured data lives in one SQLite file accessed through Drizzle.
+reports on `/status`. Structured data lives in one SQLite file accessed through Drizzle.
 New structured data (conversations, measurements, proposals, audit) goes to
 SQLite; the owner's profile is a note.
 

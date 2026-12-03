@@ -39,8 +39,6 @@ export interface ServerConfig {
   mcpUrl?: string;
   runnerProfilesFile?: string;
   runnerSocket?: string;
-  ntfyUrl?: string;
-  discordWebhookUrl?: string;
   notes?: NotesConfig;
   logLevel: LogLevel;
 }
@@ -185,8 +183,6 @@ const envSchema = z.object({
   SB_MCP_ALLOWED_ORIGINS: allowedOriginsSchema,
   SB_PORT: portSchema,
   SB_DATA_DIR: optionalTrimmedString,
-  SB_NTFY_URL: httpUrlSchema,
-  SB_DISCORD_WEBHOOK_URL: httpUrlSchema,
   SB_MCP_URL: httpUrlSchema.refine((value) => {
     if (value === undefined || !URL.canParse(value)) return true;
     const url = new URL(value);
@@ -275,18 +271,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     "SB_DATA_DIR_FILE",
     preErrors,
   );
-  const ntfyUrl = resolveEnvOrFile(
-    env,
-    "SB_NTFY_URL",
-    "SB_NTFY_URL_FILE",
-    preErrors,
-  );
-  const discordWebhookUrl = resolveEnvOrFile(
-    env,
-    "SB_DISCORD_WEBHOOK_URL",
-    "SB_DISCORD_WEBHOOK_URL_FILE",
-    preErrors,
-  );
   const notesDir = resolveEnvOrFile(
     env,
     "SB_NOTES_DIR",
@@ -297,8 +281,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
 
   const sourceNames: Record<string, string> = {
     SB_DATA_DIR: dataDir.sourceName,
-    SB_NTFY_URL: ntfyUrl.sourceName,
-    SB_DISCORD_WEBHOOK_URL: discordWebhookUrl.sourceName,
     SB_NOTES_DIR: notesDir.sourceName,
   };
 
@@ -309,8 +291,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     SB_MCP_ALLOWED_ORIGINS: env.SB_MCP_ALLOWED_ORIGINS,
     SB_PORT: env.SB_PORT,
     SB_DATA_DIR: dataDir.value,
-    SB_NTFY_URL: ntfyUrl.value,
-    SB_DISCORD_WEBHOOK_URL: discordWebhookUrl.value,
     SB_MCP_URL: env.SB_MCP_URL,
     SB_RUNNER_PROFILES_FILE: env.SB_RUNNER_PROFILES_FILE,
     SB_RUNNER_SOCKET: env.SB_RUNNER_SOCKET,
@@ -354,12 +334,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     }),
   };
 
-  if (parsed.SB_NTFY_URL !== undefined) {
-    config.ntfyUrl = parsed.SB_NTFY_URL;
-  }
-  if (parsed.SB_DISCORD_WEBHOOK_URL !== undefined) {
-    config.discordWebhookUrl = parsed.SB_DISCORD_WEBHOOK_URL;
-  }
   if (parsed.SB_NOTES_DIR !== undefined) {
     const notes: NotesConfig = {
       dir: parsed.SB_NOTES_DIR,

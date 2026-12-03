@@ -19,7 +19,6 @@ import {
   type RunEvent,
   RunStore,
 } from "../../src/runner/store.js";
-import type { AlertEvent } from "../../src/server/alerts.js";
 import { parseCredentials } from "../../src/server/auth/credentials.js";
 import { type Database, openDatabase } from "../../src/server/data/db.js";
 import { agentRuns } from "../../src/server/data/schema/runs.js";
@@ -36,14 +35,12 @@ let root: string;
 let db: Database;
 let runner: AgentRunner | undefined;
 let registry: StatusRegistry;
-let alerts: AlertEvent[];
 let taskId: number;
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "sb-runner-"));
   db = openDatabase(join(root, "run.sqlite"));
-  alerts = [];
-  registry = alertRegistry();
+  registry = new StatusRegistry();
   taskId = createTask(db, {
     title: "Fixture title",
     bodyMd: "Fixture body",
@@ -54,23 +51,9 @@ afterEach(async () => {
   await runner?.stop();
   runner = undefined;
   vi.restoreAllMocks();
-  await registry.close();
   db.$client.close();
   await rm(root, { recursive: true, force: true });
 });
-
-function alertRegistry() {
-  return new StatusRegistry({
-    alerters: [
-      {
-        name: "fixture",
-        async send(event) {
-          alerts.push(event);
-        },
-      },
-    ],
-  });
-}
 
 function start(
   mode: string,
@@ -265,14 +248,10 @@ it.each(["starting", "running"] as const)(
         .run(),
     ).toThrow(/UNIQUE constraint failed/);
     const active = start("success", { permission: "allow" });
-    await expect
-      .poll(() => alerts, pollOptions)
-      .toContainEqual(
-        expect.objectContaining({
-          severity: "degraded",
-          code: "server_restarted",
-        }),
-      );
+    expect(registry.getComponent("agents")).toMatchObject({
+      state: "degraded",
+      code: "server_restarted",
+    });
     const reconciled = delegate(active);
     expect(reconciled).toMatchObject({
       id: stale?.id,
@@ -298,7 +277,7 @@ it.each(["starting", "running"] as const)(
   },
 );
 
-it("hydrates a historical failure silently and reports a disabled runner", async () => {
+it("hydrates a historical failure and reports a disabled runner", async () => {
   const active = start("crash");
   const run = delegate(active);
   await expect
@@ -307,30 +286,24 @@ it("hydrates a historical failure silently and reports a disabled runner", async
       status: "failed",
     });
   await active.stop();
-  await registry.close();
-  alerts.length = 0;
-  registry = alertRegistry();
+  registry = new StatusRegistry();
   const restarted = start("success");
   expect(registry.getComponent("agents")).toMatchObject({
     state: "degraded",
     code: "agent_exited",
   });
   await restarted.stop();
-  await registry.close();
-  expect(alerts).toEqual([]);
-  registry = alertRegistry();
+  registry = new StatusRegistry();
   runner = new AgentRunner(db, registry, new Map(), undefined);
   expect(registry.getComponent("agents")).toMatchObject({ state: "disabled" });
 });
 
-it("clears previous failures when starting a run and alerts on the next failure", async () => {
+it("clears previous failures when starting a run and reports the next failure", async () => {
   const active = start("crash");
   const first = delegate(active);
   await expect
-    .poll(() => alerts, pollOptions)
-    .toContainEqual(
-      expect.objectContaining({ severity: "degraded", code: "agent_exited" }),
-    );
+    .poll(() => registry.getComponent("agents"), pollOptions)
+    .toMatchObject({ state: "degraded", code: "agent_exited" });
   const second = delegate(active, "another-failure");
   expect(active.get({ runId: first.id }).status).toBe("failed");
   expect(registry.getComponent("agents")).toMatchObject({
@@ -338,11 +311,12 @@ it("clears previous failures when starting a run and alerts on the next failure"
     details: { activity: "running", runId: second.id },
   });
   await expect
-    .poll(
-      () => alerts.filter(({ severity }) => severity === "degraded"),
-      pollOptions,
-    )
-    .toHaveLength(2);
+    .poll(() => active.get({ runId: second.id }).status, pollOptions)
+    .toBe("failed");
+  expect(registry.getComponent("agents")).toMatchObject({
+    state: "degraded",
+    code: "agent_exited",
+  });
 });
 
 it("keeps status healthy across a clean interruption after a failure", async () => {

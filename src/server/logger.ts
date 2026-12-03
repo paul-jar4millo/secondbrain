@@ -9,8 +9,6 @@ export const LOG_REDACT_PATHS = [
   "*.secret",
   "*.password",
   "*.webhookUrl",
-  "*.ntfyUrl",
-  "*.discordWebhookUrl",
 ] as const;
 
 export function createLogger(

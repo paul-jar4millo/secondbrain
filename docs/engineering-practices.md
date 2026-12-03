@@ -99,9 +99,9 @@ flowchart TB
 | SLI and SLO | A measured indicator and its target, with an error budget. | Draft in the [roadmap](roadmap.md#6-service-levels-draft-measured-from-v03); measured from v0.3. |
 | Structured logs | JSON logs with request ids and redaction. | pino, already in place. |
 | Tracing | One trace per request or agent run across components. | OpenTelemetry from v0.3, following the GenAI semantic conventions for model and tool spans. |
-| Alerting | Page on symptoms the owner must act on, not on every error. | ntfy and Discord; "an error the owner should see never lives only in a log". |
+| Alerting | Page on symptoms the owner must act on, not on every error. | Pull-based: `/status` for any external monitor, and `status_get` where agents and the CLI run. The server pushes nothing; "an error the owner should see never lives only in a log". |
 | Backups | RPO (how much data you can lose) and RTO (how long recovery may take), proven by restore drills. | RPO 24 h, RTO 2 h, quarterly drill. The 2026-11-24 encrypted restore was the first drill. |
-| Runbooks | Step-by-step fixes for known failures. | One per alert, linked from the alert text. |
+| Runbooks | Step-by-step fixes for known failures. | One per `/status` failure code, in [deploy](deploy.md). |
 | Blameless postmortem | After an incident: timeline, impact, causes, actions; no blame. | Short, in `docs/incidents/` when something breaks in production. |
 
 ## 7. Security

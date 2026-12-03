@@ -17,7 +17,6 @@ import {
   it,
   vi,
 } from "vitest";
-import type { AlertEvent, Alerter } from "../../src/server/alerts.js";
 import { loadCredentials, scopes } from "../../src/server/auth/credentials.js";
 import { loadConfig } from "../../src/server/config.js";
 import { NotesStore } from "../../src/server/notes/index.js";
@@ -176,23 +175,10 @@ it("delegates over MCP with the selected role token and reports agent failures",
     const address = bridge.address();
     if (!address || typeof address === "string")
       throw new Error("MCP bridge did not bind a port");
-    const alerts: AlertEvent[] = [];
-    const server = await start(
-      {
-        SB_RUNNER_PROFILES_FILE: profiles,
-        SB_MCP_URL: `http://127.0.0.1:${address.port}/mcp`,
-      },
-      {
-        alerters: [
-          {
-            name: "fixture",
-            async send(event) {
-              alerts.push(event);
-            },
-          },
-        ],
-      },
-    );
+    const server = await start({
+      SB_RUNNER_PROFILES_FILE: profiles,
+      SB_MCP_URL: `http://127.0.0.1:${address.port}/mcp`,
+    });
     const owner = await connect();
     const task = await call(owner, "tasks_create", {
       title: "Fixture title",
@@ -248,11 +234,6 @@ it("delegates over MCP with the selected role token and reports agent failures",
         },
       },
     });
-    await expect
-      .poll(() => alerts, { timeout: 5_000 })
-      .toContainEqual(
-        expect.objectContaining({ component: "agents", code: "spawn_failed" }),
-      );
   } finally {
     allowAgentMcp();
     await new Promise<void>((resolve) => bridge.close(() => resolve()));
@@ -816,14 +797,7 @@ it("creates, reads, lists and updates projects and tasks", async () => {
   );
 });
 
-it("reports a real rebase conflict in both status views and on alert channels, and recovers through scoped resume", async () => {
-  const events: AlertEvent[] = [];
-  const channel: Alerter = {
-    name: "fake",
-    send: async (event) => {
-      events.push(event);
-    },
-  };
+it("reports a real rebase conflict in both status views and recovers through scoped resume", async () => {
   const remote = join(root, "remote.git");
   const other = join(root, "other");
   git(root, "clone", "--bare", notes, remote);
@@ -832,10 +806,7 @@ it("reports a real rebase conflict in both status views and on alert channels, a
   await commitNote(notes, "Local fixture\n");
   await commitNote(other, "Remote fixture\n");
   git(other, "push");
-  const server = await start(
-    { SB_NOTES_REMOTE: "origin" },
-    { alerters: [channel] },
-  );
+  const server = await start({ SB_NOTES_REMOTE: "origin" });
   const client = await connect();
   await runtime?.notes?.syncOnce();
   const notesConflict = {
@@ -858,18 +829,9 @@ it("reports a real rebase conflict in both status views and on alert channels, a
     overall: "paused",
     components: {
       notes: notesConflict,
-      alerts: { state: "ok", message: "Alert channels active (fake)" },
     },
   });
   expect(JSON.stringify(http.json())).not.toContain("shared.md");
-  await expect.poll(() => events).toHaveLength(1);
-  expect(events[0]).toStrictEqual({
-    component: "notes",
-    severity: "paused",
-    previousState: "ok",
-    code: "conflict",
-    timestamp: expect.any(String),
-  });
   await expectToolError(
     client,
     "notes_write",
@@ -884,7 +846,6 @@ it("reports a real rebase conflict in both status views and on alert channels, a
     overall: "paused",
     components: { notes: notesConflict },
   });
-  expect(events).toHaveLength(1);
 
   await runtime?.close();
   await start({ SB_NOTES_REMOTE: "origin" });
@@ -913,7 +874,6 @@ it("reports a real rebase conflict in both status views and on alert channels, a
     overall: "ok",
     components: { notes: { state: "ok" } },
   });
-  expect(JSON.stringify(events)).not.toContain("shared.md");
 });
 
 it("reports a blocked checkout without failing startup and recovers once it is fixed", async () => {

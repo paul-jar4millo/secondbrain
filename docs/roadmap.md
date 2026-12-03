@@ -43,7 +43,7 @@ of each version, not in this file.
   serves one on every session.
 - **Guardrails** (must not get worse):
   - zero memories written without the owner's approval;
-  - zero lost or corrupted notes (Git sync conflicts stop sync and alert);
+  - zero lost or corrupted notes (Git sync conflicts stop sync and show on `/status`);
   - no memory outside an agent's domains reaches its prompt (from v0.2);
   - restore from backup verified at least once per quarter.
 
@@ -55,7 +55,7 @@ Released as **v0.0.1** and running on a home server since 2026-11-24:
   tasks, status, finance).
 - Notes in a private Git repository with per-write commits and conflict-safe
   sync; tasks, projects and a double-entry finance ledger in SQLite.
-- `sb` CLI, `/status` with ntfy and Discord alerts, Compose deployment, GHCR
+- `sb` CLI, `/status`, Compose deployment, GHCR
   images, CI with secret scanning.
 - Merged since: the sandboxed ACP agent runner (#2, #7, #10), `task run` and
   `task log` (#8, #54), the Agent Skills skill and Claude Code plugin (#58),
