@@ -32,6 +32,7 @@ of each version, not in this file.
 | The owner stays in control | Nothing enters the model without the owner's approval. |
 | Each agent sees only what its task needs | Notes carry domain tags; health and finance stay out of a coding session unless asked. |
 | Don't rebuild a commodity | Session memory comes from agentmemory, note editing from any Markdown editor, chat from apps that already speak MCP. |
+| Laptop first | One command runs it on the developer's machine; a homelab server is optional. |
 | One home per datum | Notes in Git are the source; the decision graph is derived and can be rebuilt; structured data in SQLite. |
 | Boring technology where possible | New dependencies need a reason in the pull request. |
 
@@ -113,7 +114,7 @@ the spot or later with `sb inbox`.
 - `sb inbox` and approval inside the session (#63).
 - `sb import decisions` from the owner's ADRs, `CLAUDE.md` files and memory files, as proposals (#64).
 - Session brief: `brief_get`, memory search, and a `SessionStart` hook in the Claude Code plugin (#66).
-- Real usage metric, weekly `sb checkin` score, and a one-command laptop run (#67).
+- Real usage metric, weekly `sb checkin` score, a one-command laptop run and a quickstart from a clean machine (#67).
 - Brief evals: 10 fixed tasks with and without the brief, to check that agents choose more like the owner (#71).
 
 **Should**
@@ -135,6 +136,7 @@ other than Claude Code, the web app, external plugins.
 
 - Every Must ships and runs on the owner's laptop and on the homelab from a tagged image.
 - CI green; tests for proposal conflicts, brief size limits and import idempotency.
+- A restore drill that includes the new tables passes, and the runbook exists (#43).
 - Brief evals show a higher match rate with the brief than without it.
 - Adoption: memory used on at least 7 of 14 consecutive days, and a weekly score of 3 or more. If not met, fix what blocks use before adding scope.
 
@@ -196,8 +198,8 @@ principles, goals and the knowledge map.
 
 - **Must:** web app scaffold served by the server (#36, [ADR-0005](adr/0005-web-stack.md)); inbox with diffs to approve, reject or edit (#38); model browser with search and filters by domain and status; decision graph view; access through Tailscale Serve with owner identity (#39, [ADR-0003](adr/0003-private-pwa-over-tailnet.md)); Playwright smoke test (#40).
 - **Should:** theme picker with JSON themes, the Catppuccin flavors built in, and user theme files (#69).
-- **Could:** chat with an agent that knows the owner (#27, #28, #29, #37, #41, [ADR-0007](adr/0007-chat-session-lifecycle.md)). Claude and other apps already chat over MCP, so this stays a Could.
-- **Exit:** the web app is used for reviews on at least 7 of 14 consecutive days.
+- **Could:** chat with an agent that knows the owner (#27, #28, #29, #37, #41, [ADR-0007](adr/0007-chat-session-lifecycle.md)), with resume after a server restart and voice input. Claude and other apps already chat over MCP, so this stays a Could.
+- **Exit:** the web app is used for reviews on at least 7 of 14 consecutive days, from the phone at least once a week.
 
 ### v1.0 · Public release · LATER
 
@@ -206,7 +208,7 @@ under 15 minutes and understand why it is built this way.
 
 - **Must:** security review and threat model refresh; README with quickstart and demo; complete ADR set; SBOM and build provenance for images; OpenSSF Scorecard in CI; data export.
 - **Should:** release automation from Conventional Commits; a short demo video of a briefed session and an approval.
-- **If still needed:** the full policy engine of [ADR-0004](adr/0004-policy-engine.md) (if domain tags prove too coarse); external module plugins (if others ask to write modules).
+- **If still needed:** the full policy engine of [ADR-0004](adr/0004-policy-engine.md) (if domain tags prove too coarse), preceded by an ADR comparing an in-house evaluator with [Cedar](https://www.cedarpolicy.com); external module plugins (if others ask to write modules).
 - **Exit:** a clean machine reaches a briefed agent session by following the quickstart; no open High security findings.
 
 ### Parked: decide at the v0.4 close
@@ -256,6 +258,7 @@ Work in progress is one issue at a time and at most two open pull requests.
 | Rework pattern (three earlier rewrites did not reach daily use) | Usage below 7 of 14 days for two reviews in a row | Stop adding scope; fix what blocks use. Never restart the repository. |
 | Building a commodity (Obsidian connectors, then agentmemory) | A planned feature exists in a free, maintained tool | Integrate or drop it and record why. |
 | Scope creep | A version's issue count grows by more than 30 % | Move issues to the next version in the same review. |
+| Long-lived pull requests | A pull request open longer than two weeks | Merge or close it; never stack more than two. |
 | No dates hide a stalled version | A "Now" version has no merged PR for four weeks | Cut its scope or swap it with "Next" in the monthly review. |
 | Provider lock-in or quota limits | A provider changes terms or quotas | MCP and per-agent plugins keep agents swappable; memory stays in the owner's systems. |
 | Memory poisoning through prompt injection | A test or audit entry shows an unexpected proposal or read | Proposals need approval; domains deny by default; fix the server, not the prompt. |
