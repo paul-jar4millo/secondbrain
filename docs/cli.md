@@ -14,6 +14,8 @@ repository containing the original token. On POSIX, restrict access with
 
 ```sh
 sb status
+sb brief --tag engineering
+sb brief --query database
 sb --json notes read "daily/today.md"
 sb notes write "daily/today.md" --hash "<hash>" --file ./today.md
 sb notes sync resume
@@ -40,6 +42,10 @@ matching tasks by due date then ID. Tasks accept
 `--recurrence <daily|weekly|monthly|null>` and `--recurrence-day <1-31|null>`
 (`--recurrence-day` is required for `monthly` and disallowed otherwise;
 recurrence is informational only).
+`sb brief` prints what an agent with the same token receives: active
+principles, then decisions newest first, each with its note path, and any
+decision or principle notes left out because their front matter is invalid.
+`--tag` can repeat.
 Use the owner token for `sb notes sync resume`, which prints the service
 status after the retry.
 

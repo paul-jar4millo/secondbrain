@@ -223,6 +223,34 @@ it("lists, reads, searches and writes notes using content hashes", async () => {
   });
 });
 
+it("prints the brief, filtered by tag, and the invalid model notes", async () => {
+  const note = (statement: string, updated: string) =>
+    `---\ntype: decision\nstatus: active\ntags: [database]\nupdated: ${updated}\ndecision: ${statement}\n---\n`;
+  await json(["notes", "write", "a.md"], note("Use SQLite", "2026-12-03"));
+  await writeFile(join(notes, "b.md"), note("Broken", "someday"));
+  git(notes, "add", "b.md");
+  git(
+    notes,
+    "-c",
+    "user.name=F",
+    "-c",
+    "user.email=f@example.invalid",
+    "commit",
+    "--no-gpg-sign",
+    "-m",
+    "Edit outside the server",
+  );
+
+  const { stdout } = await run(["brief", "--tag", "Database"]);
+  expect(stdout).toContain("- Use SQLite (2026-12-03, a.md)");
+  expect(stdout).toContain(
+    "Invalid model notes (left out of the brief):\n- b.md",
+  );
+  expect(await json(["brief", "--query", "nothing like it"])).toMatchObject({
+    included: 0,
+  });
+});
+
 it("lists, gets, creates and updates projects and tasks", async () => {
   const project = await json([
     "project",

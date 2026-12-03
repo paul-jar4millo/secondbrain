@@ -138,6 +138,7 @@ export async function handleMcp(
   tools: ReturnType<typeof createTools>,
   version: string,
   registry?: StatusRegistry,
+  instructions?: (credential: Credential) => Promise<string | undefined>,
 ) {
   if (Array.isArray(request.body)) {
     return Response.json(
@@ -148,10 +149,20 @@ export async function handleMcp(
       { status: 400 },
     );
   }
+  // The server is rebuilt for every request, so the brief is built only for
+  // the request that starts a session (ADR-0014).
+  const starting =
+    typeof request.body === "object" &&
+    request.body !== null &&
+    "method" in request.body &&
+    request.body.method === "initialize";
   const server = new Server(
     { name: "secondbrain-mcp", version },
     {
       capabilities: { tools: {} },
+      ...(starting && {
+        instructions: await instructions?.(credential),
+      }),
     },
   );
   server.setRequestHandler(ListToolsRequestSchema, () => ({

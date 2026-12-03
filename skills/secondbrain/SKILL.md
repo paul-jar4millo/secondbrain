@@ -18,6 +18,14 @@ working around it.
    `AGENTS.md`, then `Home.md`. They override the defaults below.
 3. Never create a local copy of the vault. The server is the only writer.
 
+## The user's model
+
+- The server may already have given you a brief of the user's decisions and
+  principles when you connected. Follow it, and say when you deviate.
+- Call `brief_get` for more, filtered by `tags` or a `query`, before a choice
+  the user may have decided before (a library, a pattern, a trade-off). Read
+  a note with `notes_read` to see the reasons behind a decision.
+
 ## Notes
 
 - Find context with `notes_list`, `notes_search`, then `notes_read`.

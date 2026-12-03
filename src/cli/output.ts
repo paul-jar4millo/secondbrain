@@ -116,6 +116,17 @@ export function formatResult(tool: string, result: Result) {
     });
     return `${fields(summary)}\n\n${table(["Component", "State", "Since", "Message"], rows)}`;
   }
+  if (tool === "brief_get" && typeof result.brief === "string") {
+    const invalid = Array.isArray(result.invalidPaths)
+      ? result.invalidPaths.map((path) => `- ${cell(path)}`)
+      : [];
+    return [
+      terminalMessage(result.brief),
+      ...(invalid.length
+        ? ["", "Invalid model notes (left out of the brief):", ...invalid]
+        : []),
+    ].join("\n");
+  }
   if (tool === "notes_read" && typeof result.markdown === "string") {
     const { markdown, ...metadata } = result;
     return `${fields(metadata)}\n\n${terminalMessage(markdown)}`;

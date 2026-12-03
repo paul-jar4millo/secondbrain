@@ -291,6 +291,23 @@ Sync retries on its own every interval; act if it does not clear.
 The server could not save the sync state to SQLite: usually a full disk or a
 read-only `sb-data` volume. Fix the volume, then restart the server.
 
+### `model` degraded: `invalid_model_note`
+
+One or more decision or principle notes have front matter that breaks the
+schema ([model of you](model-of-you.md)), usually after an edit outside the
+server. They are left out of the brief; sessions keep working.
+
+1. Run `sb brief` with the owner token: it lists the invalid notes after
+   the brief.
+2. Fix each note's front matter. The report clears the next time a brief is
+   built by a token that can see that note.
+
+### `model` degraded: `brief_failed`
+
+The server could not read the notes to build the brief. Sessions start
+without it. Check the `notes` component first: a paused or blocked checkout
+causes this. The report clears on the next successful brief.
+
 ## Backup and restore
 
 Backups are the operator's job: use whatever already backs up this host.

@@ -70,18 +70,24 @@ export class StatusRegistry {
    * Marks `component` degraded because `key` (for example a tool name)
    * failed unexpectedly. It recovers once every failing key has succeeded.
    */
-  reportFailure(component: string, code: string, key: string): void {
+  reportFailure(
+    component: string,
+    code: string,
+    key: string,
+    message = "Unexpected failure; see logs",
+  ): void {
     let keys = this.failing.get(component);
     if (!keys) {
       keys = new Set();
       this.failing.set(component, keys);
     }
     keys.add(key);
-    this.report(component, {
-      state: "degraded",
-      code,
-      message: "Unexpected failure; see logs",
-    });
+    this.report(component, { state: "degraded", code, message });
+  }
+
+  /** Keys still failing for `component`, as recorded by `reportFailure`. */
+  failingKeys(component: string): string[] {
+    return [...(this.failing.get(component) ?? [])];
   }
 
   /** Clears a failure recorded by `reportFailure` for `key`. */

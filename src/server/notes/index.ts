@@ -65,6 +65,8 @@ export interface WriteOptions {
 export interface NotesView {
   list(prefix?: string): Promise<string[]>;
   read(path: string): Promise<Note>;
+  /** Every visible note, read in one pass under one lock. */
+  readAll(): Promise<Note[]>;
   search(query: string, limit: number): Promise<NoteMatch[]>;
   writeWithCommit(
     path: string,
@@ -247,6 +249,7 @@ export class NotesStore {
     return {
       list: (prefix) => this.list(prefix, visible),
       read: (path) => this.read(path, visible),
+      readAll: () => this.readAll(visible),
       search: (query, limit) => this.search(query, limit, visible),
       writeWithCommit: (path, content, options) =>
         this.writeWithCommit(path, content, { ...options, visible }),
@@ -269,6 +272,21 @@ export class NotesStore {
         path,
         await readFile(await noteFilename(this.#root, path)),
       );
+    });
+  }
+
+  /**
+   * Every visible note in path order, read under one lock so no write lands
+   * halfway through (a consistent snapshot, with no request per note).
+   */
+  readAll(visible: NoteFilter = everyNote): Promise<Note[]> {
+    return this.#withLock(async () => {
+      await this.#git.assertNoOperation();
+      const notes: Note[] = [];
+      for (const path of (await listNotes(this.#root, "")).filter(visible)) {
+        notes.push(noteFrom(path, await readFile(join(this.#root, path))));
+      }
+      return notes;
     });
   }
 
