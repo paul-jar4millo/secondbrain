@@ -2,13 +2,13 @@
 
 - Status: Accepted
 - Date: 2026-11-25
-- Edited: 2026-12-03 (build output path removed; the decision is unchanged)
+- Edited: 2026-12-03 (build output path removed; drivers restated as criteria; the decision is unchanged)
 
 ## Context and problem
 
 The web app moves from "stage 3" to v0.1: a phone-first chat with streaming
 answers and approval cards, installable as a PWA, served by the existing
-Fastify server. The owner likes Bun and React. The server already runs in
+Fastify server. Bun was evaluated as a runtime. The server already runs in
 production on Node 24 with `better-sqlite3`, which does not run on Bun.
 
 ## Decision drivers
@@ -17,7 +17,7 @@ production on Node 24 with `better-sqlite3`, which does not run on Bun.
   (ACP, memory, policies), which is the differentiating part.
 - Installable PWA with an offline shell.
 - No migration of a server that just went to production.
-- Mainstream skills for the owner's CV.
+- Mainstream, well-documented libraries with a large ecosystem.
 
 ## Considered options
 

@@ -168,7 +168,7 @@ domains their task needs, and every read and write is recorded.
 
 **Could**
 
-- Import from a session-memory tool's export: propose decisions found in past sessions, if the owner uses such a tool by then.
+- Import from a session-memory tool's export: propose decisions found in past sessions, if such a tool is in use by then.
 - Contradiction warnings ("this conflicts with a decision from March").
 
 **Exit criteria:** no read outside an agent's domains and no unapproved write
@@ -218,7 +218,7 @@ under 15 minutes and understand why it is built this way.
 
 Both come from the 2026-11-25 roadmap. They stay parked, not deleted: the
 sandboxed ACP runner already exists, and a model of the owner is what would
-make background agents trustworthy. At the v0.4 close the owner decides to
+make background agents trustworthy. At the v0.4 close, decide whether to
 plan them, hand them to another tool, or drop them.
 
 Not planned: 3D refuge, Bun runtime trial, remote MCP with OAuth 2.1 (only if
