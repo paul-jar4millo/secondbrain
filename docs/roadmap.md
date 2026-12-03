@@ -192,8 +192,7 @@ domains their task needs, and every read and write is recorded.
 
 **Could**
 
-- Import from a session-memory tool's export: propose decisions found in past sessions, if such a tool is in use by then.
-  Constraints: read-only pull over the tool's versioned export API, never its storage files; validate only the fields used with own schemas and skip on drift; dedupe by source ID so re-runs are idempotent; keep source and session IDs as provenance; output proposals, never notes; tests use a fake HTTP server with synthetic exports.
+- Import from a session-memory tool's export: propose decisions found in past sessions, if such a tool is in use by then. Like `sb import decisions`, it creates proposals only; the design is decided when the item is planned.
 - Contradiction warnings ("this conflicts with a decision from March").
 
 **Exit criteria:** no read outside an agent's domains and no unapproved write
@@ -224,7 +223,7 @@ the owner sees and shapes their model: pending proposals, decisions,
 principles, goals and the knowledge map.
 
 - **Must:** web app scaffold served by the server (#36, [ADR-0005](adr/0005-web-stack.md)); inbox with diffs to approve, reject or edit (#38); model browser with search and filters by domain and status; decision graph view; owner login with sessions and an opt-in trusted proxy header (#39, [ADR-0009](adr/0009-localhost-first-exposure.md)); Playwright smoke test (#40).
-- **Should:** theme picker with JSON themes, the Catppuccin flavors built in, and user theme files (#69).
+- **Should:** theme picker with JSON theme files, a few built-in themes (Catppuccin is one example), and user theme files (#69).
 - **Could:** chat with an agent that knows the owner (#27, #28, #29, #37, #41, [ADR-0007](adr/0007-chat-session-lifecycle.md)), with resume after a server restart and voice input. Claude and other apps already chat over MCP, so this stays a Could.
 - **Exit:** the web app is used for reviews on at least 7 of 14 consecutive days, from the phone at least once a week.
 
@@ -249,7 +248,7 @@ runner code is on the tag `archive/server-runner`
 ([ADR-0011](adr/0011-remove-server-run-agents.md)). At the v0.4 close, decide whether to
 plan them, hand them to another tool, or drop them.
 
-Not planned: 3D refuge, Bun runtime trial, remote MCP with OAuth 2.1 (only if
+Not planned: a 3D interface (see the [postmortem](previous-version-postmortem.md)), a Bun runtime trial, remote MCP with OAuth 2.1 (only if
 a client that cannot use a token or an SSH bridge becomes necessary).
 
 ## 5. Capacity
