@@ -9,6 +9,12 @@ fixes (see [docs/engineering-practices.md](docs/engineering-practices.md#5-relea
 
 ## [Unreleased]
 
+### Fixed
+
+- Closing a finance account that still holds a balance is refused with
+  `CONFLICT`. A closed account rejects every movement, reversals included,
+  so that balance could never be moved out.
+
 ### Changed
 
 - The agents sandbox has no default provider. `compose.agents.yml` builds a

@@ -38,7 +38,9 @@ HTTP(S) origins. Both settings accept comma-separated lists.
 
 Grant `finance:read` to list accounts, balances, and movements. Grant
 `finance:write` to create or close accounts and record movements. Finance writes
-use an idempotency key. Correct a posted movement with a reversal.
+use an idempotency key. Correct a posted movement with a reversal. Only an
+account whose balance is zero on every date, future-dated movements
+included, can be closed; a closed account takes no further movements.
 
 ### Active finance records
 
