@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-03
+- Edited: 2026-12-03 (drivers restated as product requirements after the design review; the decision is unchanged)
 - Supersedes: [ADR-0004](0004-policy-engine.md)
 
 ## Context and problem
@@ -16,20 +17,20 @@ left for v0.2 and the evaluator (in-house or Cedar) still open. Since then:
   external actions.
 - The enforcement point already exists: every MCP call passes the role's
   scope check before a tool runs.
-- The vault already defines its policy as folders: `01-core/` is the model,
-  `02-domains/<domain>/` holds each life domain, and `99-meta/` holds
-  conventions. 61 of 78 active notes lack the `domain/` tag the vault schema
-  asks for, while the folder is always right.
+- Vaults are organized by folders, and a folder is always present, while
+  tags are often missing. The default layout uses `01-core/` for the model,
+  `02-domains/<domain>/` for each life domain, and `99-meta/` for
+  conventions.
 - Today any token with `notes:read` can read every note, health and finance
   included, which breaks ADR-0008's "the server enforces scope".
 
 ## Decision drivers
 
 - Safety must not depend on the prompt (unchanged from ADR-0004).
-- One owner and about 8 hours a week: the mechanism must be small enough to
-  test completely.
-- Policy should live where the owner already organizes notes, not in a
-  second taxonomy that drifts.
+- A single maintainer: the mechanism must be small enough to test
+  completely.
+- Policy should follow how users already organize notes, not a second
+  taxonomy that drifts.
 
 ## Considered options
 

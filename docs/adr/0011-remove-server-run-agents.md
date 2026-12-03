@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-03
+- Edited: 2026-12-03 (drivers restated as product requirements after the design review; the decision is unchanged)
 - Supersedes: [ADR-0002](0002-agents-over-acp.md), [ADR-0007](0007-chat-session-lifecycle.md), and the sandbox part of [ADR-0010](0010-provider-neutral-agents.md)
 
 ## Context and problem
@@ -25,7 +26,7 @@ It never ran in production.
 
 ## Decision drivers
 
-- Spend the maintenance budget (about 8 hours a week) only on what the
+- Spend a single maintainer's budget (a few hours a week) only on what the
   current outcome needs.
 - Agent safety must not depend on the prompt (ADR-0004); code that is not
   used cannot be kept safe by testing alone.

@@ -7,10 +7,13 @@ options considered, and the consequences. Format: [MADR](https://adr.github.io/m
 ## Rules
 
 - One decision per file, numbered `NNNN-title.md`, never renumbered.
-- Status: `Proposed` → `Accepted` → `Superseded by ADR-NNNN` or `Deprecated`.
+- Status: `Proposed` → `Accepted` → `Superseded by ADR-NNNN` or `Deprecated`; or `Deferred`.
 - An accepted ADR is not edited to change the decision; a new ADR supersedes it.
-  Allowed edits to an accepted ADR: typos, links and the status line. Anything
-  else goes in a new ADR, so readers see the reasoning as it was when decided.
+- Editorial edits (wording, links, typos, the status line, removing content
+  that does not change the decision) are allowed. Each one adds or extends a
+  dated `Edited:` line that says what changed. Git keeps the earlier text.
+- `Deferred` marks a decision postponed to a named version; it is re-decided
+  there, usually by a new ADR.
 
 ## Index
 

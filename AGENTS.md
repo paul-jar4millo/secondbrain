@@ -4,7 +4,7 @@ These rules apply to every contributor, human or agent.
 
 ## Direction
 
-- The owner decides on scope, stack and dependencies. Propose options with
+- Maintainers decide on scope, stack and dependencies. Propose options with
   their costs.
 - One pull request per feature or fix.
 

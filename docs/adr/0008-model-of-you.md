@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-03
-- Edited: 2026-12-03 (product comparisons and roadmap-level choices removed; drivers restated as criteria; the decision is unchanged)
+- Edited: 2026-12-03 (product comparisons and roadmap-level choices removed; drivers restated as criteria; the decision is unchanged; 2026-12-03: drivers restated as product requirements after the design review)
 - Supersedes: [ADR-0006](0006-governance-layer-not-notes-app.md)
 
 ## Context and problem
@@ -22,7 +22,7 @@ know, kept in files they own and changed only with their approval.
 
 ## Decision drivers
 
-- Daily use by its first user is the test before any public release.
+- Proven daily use by a real user is the test before any public release.
 - Limited maintenance time: build only where no free tool already does the job.
 - Reuse the existing code (MCP server, Git notes, SQLite domains, ACP
   sandbox); no restart.

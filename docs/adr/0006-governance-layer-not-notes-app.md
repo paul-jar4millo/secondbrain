@@ -2,7 +2,7 @@
 
 - Status: Superseded by ADR-0008
 - Date: 2026-11-25
-- Edited: 2026-12-03 (product comparisons removed; Obsidian kept only as a compatibility fact; drivers restated as criteria; the decision is unchanged)
+- Edited: 2026-12-03 (product comparisons removed; Obsidian kept only as a compatibility fact; drivers restated as criteria; the decision is unchanged; 2026-12-03: drivers restated as product requirements after the design review)
 
 ## Context and problem
 
@@ -22,7 +22,7 @@ unbuilt.
 
 ## Decision drivers
 
-- Maintenance budget of about 8 hours a week: spend it only where no free tool already does the job.
+- A single maintainer with a few hours a week: spend effort only where no free tool already does the job.
 - Agent safety must not depend on the prompt (ADR-0004).
 - Notes stay plain files the owner can edit without the application (ADR-0001).
 - A desktop Markdown editor on the phone needs a local vault copy and
