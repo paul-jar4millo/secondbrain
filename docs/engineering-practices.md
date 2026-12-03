@@ -100,8 +100,8 @@ flowchart TB
 | Structured logs | JSON logs with request ids and redaction. | pino, already in place. |
 | Tracing | One trace per request or agent run across components. | OpenTelemetry from v0.3, following the GenAI semantic conventions for model and tool spans. |
 | Alerting | Page on symptoms the owner must act on, not on every error. | Pull-based: `/status` for any external monitor, and `status_get` where agents and the CLI run. The server pushes nothing; "an error the owner should see never lives only in a log". |
-| Backups | RPO (how much data you can lose) and RTO (how long recovery may take), proven by restore drills. | RPO 24 h, RTO 2 h, quarterly drill. The 2026-11-24 encrypted restore was the first drill. |
-| Runbooks | Step-by-step fixes for known failures. | One per `/status` failure code, in [deploy](deploy.md). |
+| Backups | RPO (how much data you can lose) and RTO (how long recovery may take), proven by restore drills. | The operator's job, not the server's: back up both volumes together, consistently ([deploy](deploy.md#backup-and-restore)). Target RPO 24 h, RTO 2 h, proven by a quarterly restore drill (#43). |
+| Runbooks | Step-by-step fixes for known failures. | One per `/status` failure code, in [deploy](deploy.md#runbooks). |
 | Blameless postmortem | After an incident: timeline, impact, causes, actions; no blame. | Short, in `docs/incidents/` when something breaks in production. |
 
 ## 7. Security

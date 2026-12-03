@@ -21,6 +21,9 @@ coverage/
 .claude/
 CLAUDE.md
 
+# Local, never-committed work (audits, scratch)
+.local/
+
 # OS and editors
 .DS_Store
 Thumbs.db
