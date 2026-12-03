@@ -87,11 +87,22 @@ type FrontMatter =
   | { kind: "unparseable"; declaresModel: boolean }
   | { kind: "data"; data: Record<string, unknown> };
 
-function frontMatterOf(markdown: string): FrontMatter {
+function withoutByteOrderMark(markdown: string): string {
   const BYTE_ORDER_MARK = 0xfeff;
-  const text =
-    markdown.charCodeAt(0) === BYTE_ORDER_MARK ? markdown.slice(1) : markdown;
-  const block = FRONT_MATTER.exec(text)?.[1];
+  return markdown.charCodeAt(0) === BYTE_ORDER_MARK
+    ? markdown.slice(1)
+    : markdown;
+}
+
+/** The note's Markdown after its front matter. */
+export function bodyOf(markdown: string): string {
+  const text = withoutByteOrderMark(markdown);
+  const match = FRONT_MATTER.exec(text);
+  return match ? text.slice(match[0].length) : text;
+}
+
+function frontMatterOf(markdown: string): FrontMatter {
+  const block = FRONT_MATTER.exec(withoutByteOrderMark(markdown))?.[1];
   if (block === undefined) return { kind: "none" };
   try {
     const data: unknown = parseYaml(block);

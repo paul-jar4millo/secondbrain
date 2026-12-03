@@ -1,5 +1,5 @@
 import type { Note } from "../notes/index.js";
-import { type ModelNote, parseModelNote } from "./notes.js";
+import { bodyOf, type ModelNote, parseModelNote } from "./notes.js";
 
 /**
  * The session brief: a short text about the owner's decisions and principles
@@ -10,7 +10,7 @@ import { type ModelNote, parseModelNote } from "./notes.js";
 
 export interface ModelEntry extends ModelNote {
   path: string;
-  /** Lower-cased note text, for `query` filters. */
+  /** Lower-cased statement, tags and body (no front matter), for queries. */
   text: string;
 }
 
@@ -42,7 +42,13 @@ export function modelFrom(notes: readonly Note[]): Model {
     const parsed = parseModelNote(content);
     if (!parsed.ok) model.invalidPaths.push(path);
     else if (parsed.note)
-      model.entries.push({ ...parsed.note, path, text: content.toLowerCase() });
+      model.entries.push({
+        ...parsed.note,
+        path,
+        text: [parsed.note.statement, ...parsed.note.tags, bodyOf(content)]
+          .join("\n")
+          .toLowerCase(),
+      });
   }
   return model;
 }
@@ -68,13 +74,17 @@ function line(entry: ModelEntry, withPaths: boolean): string {
     : `- ${entry.statement}`;
 }
 
-function render(principles: string[], decisions: string[], omitted: number) {
+function render(
+  principles: string[],
+  decisions: string[],
+  omitted: number,
+  hint: string,
+) {
   const sections: string[] = [];
   if (principles.length)
     sections.push(["Principles:", ...principles].join("\n"));
   if (decisions.length) sections.push(["Decisions:", ...decisions].join("\n"));
-  if (omitted > 0)
-    sections.push(`(${omitted} more: call brief_get with tags or a query)`);
+  if (omitted > 0) sections.push(`(${omitted} more: ${hint})`);
   return sections.join("\n\n");
 }
 
@@ -105,17 +115,25 @@ export function renderBrief(model: Model, options: BriefOptions): Brief {
   ];
   const principles: string[] = [];
   const decisions: string[] = [];
-  let markdown = render([], [], ordered.length);
-  for (const [index, entry] of ordered.entries()) {
+  // brief_get adds paths; its callers narrow with filters instead.
+  const hint = options.withPaths
+    ? "narrow with tags or a query"
+    : "call brief_get with tags or a query";
+  const omitted = () => ordered.length - principles.length - decisions.length;
+  for (const entry of ordered) {
     const target = entry.kind === "principle" ? principles : decisions;
     target.push(line(entry, options.withPaths ?? false));
-    const candidate = render(principles, decisions, ordered.length - index - 1);
-    if (candidate.length > options.maxChars) {
+    // The footer counts every line not yet in, so its space is reserved.
+    if (
+      render(principles, decisions, omitted(), hint).length > options.maxChars
+    ) {
+      // Skip a line that does not fit; a shorter one after it may.
       target.pop();
-      break;
     }
-    markdown = candidate;
   }
-  const included = principles.length + decisions.length;
-  return { markdown, included, omitted: ordered.length - included };
+  return {
+    markdown: render(principles, decisions, omitted(), hint),
+    included: principles.length + decisions.length,
+    omitted: omitted(),
+  };
 }

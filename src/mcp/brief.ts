@@ -52,19 +52,24 @@ export async function loadModel(
       registry.reportSuccess(MODEL_COMPONENT, key);
     }
   }
-  const failing = new Set([
-    ...registry
-      .failingKeys(MODEL_COMPONENT)
-      .filter((key) => key.startsWith(NOTE_KEY)),
-    ...[...invalid].map((path) => NOTE_KEY + path),
-  ]);
   for (const path of invalid) {
     registry.reportFailure(
       MODEL_COMPONENT,
       "invalid_model_note",
       NOTE_KEY + path,
-      `${failing.size} decision or principle note(s) have invalid front matter and are left out of the brief; brief_get lists them`,
     );
+  }
+  // Derive the report from the keys still failing, so its code and count
+  // never go stale whichever caller cleared what.
+  const remaining = registry
+    .failingKeys(MODEL_COMPONENT)
+    .filter((key) => key.startsWith(NOTE_KEY)).length;
+  if (remaining > 0) {
+    registry.report(MODEL_COMPONENT, {
+      state: "degraded",
+      code: "invalid_model_note",
+      message: `${remaining} decision or principle note(s) have invalid front matter and are left out of the brief; sb brief lists them`,
+    });
   }
   return model;
 }
@@ -81,7 +86,9 @@ export async function instructionsFor(
   registry?: StatusRegistry,
 ): Promise<string | undefined> {
   if (!credential.scopes.has("notes:read")) return undefined;
-  if (!notes) return USAGE;
+  // Without notes there is nothing to read; do not point agents at tools
+  // that would fail.
+  if (!notes) return undefined;
   try {
     const model = await loadModel(
       notes.view(credential.notesVisible),

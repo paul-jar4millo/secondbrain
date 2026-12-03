@@ -3,6 +3,7 @@ import { z } from "zod";
 export class DataError extends Error {
   readonly code:
     | "NOT_FOUND"
+    | "FORBIDDEN"
     | "CONFLICT"
     | "VALIDATION_ERROR"
     | "BUSY"

@@ -74,6 +74,14 @@ so the connect-time brief is the same for every session of a token.
 If the notes cannot be read, the session still starts, with the usage
 instructions only, and `/status` reports `model` degraded.
 
+## Who can change the model
+
+An active decision or principle reaches every agent session, so only the
+owner can create, change or retire one. Another credential with
+`notes:write` gets `FORBIDDEN`; it may write a note with `status: draft` or
+`status: pending`, and the owner makes it `active`. From v0.1.1, agents
+propose changes instead (#62).
+
 ## Validation
 
 - **Strict on write.** `notes_write` rejects a decision or principle note

@@ -38,6 +38,11 @@ export const ownerImplicitScopes: readonly Scope[] = Object.freeze([
 const retiredScopes = ["delegate:run", "runs:read"] as const;
 
 export type Scope = (typeof scopes)[number];
+/** The one person the instance belongs to (ADR-0013); ADR-0017 makes this an explicit flag. */
+export function isOwner(credential: Pick<Credential, "roleId">): boolean {
+  return credential.roleId === "owner";
+}
+
 export interface Credential {
   readonly roleId: string;
   readonly scopes: ReadonlySet<Scope>;

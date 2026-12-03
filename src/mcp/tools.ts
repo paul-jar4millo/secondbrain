@@ -3,7 +3,11 @@ import {
   ToolSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import type { Credential, Scope } from "../server/auth/credentials.js";
+import {
+  type Credential,
+  isOwner,
+  type Scope,
+} from "../server/auth/credentials.js";
 import type { Database } from "../server/data/db.js";
 import {
   createProject,
@@ -170,7 +174,7 @@ export function createTools({
       notes_write: tool(
         "notes:write",
         write({ destructive: true, idempotent: true }),
-        "Create or replace a note and commit it with your role as author. Pass the hash from notes_read as expectedHash, or null to create a new note. On CONFLICT, read the note again, merge your change, and retry. A note with type: decision or type: principle must have status, tags, updated (YYYY-MM-DD) and a one-line decision or principle, or the write fails with VALIDATION_ERROR naming the field.",
+        "Create or replace a note and commit it with your role as author. Pass the hash from notes_read as expectedHash, or null to create a new note. On CONFLICT, read the note again, merge your change, and retry. A note with type: decision or type: principle must have status, tags, updated (YYYY-MM-DD) and a one-line decision or principle, or the write fails with VALIDATION_ERROR naming the field. Only the user can make such a note active; write yours with status: draft.",
         notesWriteSchema,
         async ({ path, markdown, expectedHash }, credential) => {
           // Strict on write: an invalid decision or principle never reaches
@@ -181,6 +185,30 @@ export function createTools({
               "VALIDATION_ERROR",
               `Invalid decision or principle front matter:\n${model.issues}`,
             );
+          }
+          // Only the owner changes the model (ADR-0008): an active decision
+          // or principle reaches every session's instructions, so an agent
+          // may not create, change or retire one. Drafts are allowed.
+          if (!isOwner(credential)) {
+            const current = await notesFor(credential)
+              .read(path)
+              .then(({ content }) => parseModelNote(content))
+              .catch((error: unknown) => {
+                // A new note has no current version; any other failure
+                // must stop the write (fail closed).
+                if ((error as { code?: unknown })?.code === "ENOENT")
+                  return null;
+                throw error;
+              });
+            if (
+              model.note?.status === "active" ||
+              (current?.ok && current.note?.status === "active")
+            ) {
+              throw new DataError(
+                "FORBIDDEN",
+                "Only the owner can create, change or retire an active decision or principle. Write it with status: draft for the owner to review.",
+              );
+            }
           }
           const note = await notesFor(credential).writeWithCommit(
             path,

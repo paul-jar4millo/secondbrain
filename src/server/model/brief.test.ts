@@ -70,6 +70,30 @@ describe("renderBrief", () => {
     ).toMatchObject({ included: 1, markdown: expect.stringContaining("New") });
   });
 
+  it("searches the statement, tags and body, not the front matter", () => {
+    expect(
+      renderBrief(model, { maxChars: 2000, query: "active" }),
+    ).toMatchObject({ included: 0 });
+    expect(
+      renderBrief(model, { maxChars: 2000, query: "database" }),
+    ).toMatchObject({ included: 1 });
+  });
+
+  it("skips a line that does not fit and keeps filling with shorter ones", () => {
+    const mixed = modelFrom([
+      note("long.md", "principle", "L".repeat(280), { updated: "2026-12-02" }),
+      note("short.md", "decision", "Short one"),
+    ]);
+    const brief = renderBrief(mixed, { maxChars: 120 });
+    expect(brief.markdown).toContain("- Short one");
+    expect(brief.markdown).toContain(
+      "(1 more: call brief_get with tags or a query)",
+    );
+    expect(
+      renderBrief(mixed, { maxChars: 150, withPaths: true }).markdown,
+    ).toContain("(1 more: narrow with tags or a query)");
+  });
+
   it("stays within the budget and says how many were left out", () => {
     const large = modelFrom(
       Array.from({ length: 200 }, (_, index) =>
