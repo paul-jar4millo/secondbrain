@@ -8,6 +8,8 @@ import {
 } from "./schema/finance.js";
 import {
   DataError,
+  decodeCursorParts,
+  encodeCursor,
   idSchema,
   type Page,
   pagingShape,
@@ -508,35 +510,6 @@ export function recordMovement(
   });
 }
 
-function encodeCursor(parts: unknown[]) {
-  return Buffer.from(JSON.stringify(parts)).toString("base64url");
-}
-
-/** Decodes a cursor whose first part is the list scope, returning the rest. */
-function decodeCursor<T extends unknown[]>(
-  cursor: string | undefined,
-  scope: string,
-  rest: z.ZodType<T>,
-): T | undefined {
-  if (cursor === undefined) return undefined;
-  try {
-    const bytes = Buffer.from(cursor, "base64url");
-    if (bytes.toString("base64url") === cursor) {
-      const parts: unknown = JSON.parse(bytes.toString("utf8"));
-      if (Array.isArray(parts) && parts[0] === scope) {
-        const parsed = rest.safeParse(parts.slice(1));
-        if (parsed.success) return parsed.data;
-      }
-    }
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
-  }
-  throw new DataError(
-    "VALIDATION_ERROR",
-    "Cursor must match the requested list and filters",
-  );
-}
-
 function isIntegerOverflow(error: unknown) {
   return error instanceof Error && error.message === "integer overflow";
 }
@@ -561,7 +534,7 @@ export function listAccounts(
 ): Page<AccountWithBalance> {
   const { cursor, limit, asOf } = parseInput(listAccountsSchema, input);
   const scope = JSON.stringify(["finance_accounts", asOf]);
-  const after = decodeCursor(cursor, scope, z.tuple([idSchema]))?.[0] ?? 0;
+  const after = decodeCursorParts(cursor, scope, z.tuple([idSchema]))?.[0] ?? 0;
   const through = asOf ?? lastDay;
   const page = `FROM finance_accounts a WHERE a.id > ? ORDER BY a.id LIMIT ?`;
   const sum = (leg: "debit" | "credit") =>
@@ -623,7 +596,7 @@ export function listAccounts(
   const last = items.at(-1);
   return {
     items,
-    nextCursor: last && hasMore ? encodeCursor([scope, last.id]) : null,
+    nextCursor: last && hasMore ? encodeCursor(scope, last.id) : null,
   };
 }
 
@@ -636,7 +609,7 @@ export function listMovements(
     input,
   );
   const scope = JSON.stringify(["finance_movements", accountId, from, through]);
-  const [afterDay, afterId] = decodeCursor(
+  const [afterDay, afterId] = decodeCursorParts(
     cursor,
     scope,
     z.tuple([daySchema, idSchema]),
@@ -677,7 +650,7 @@ export function listMovements(
     items,
     nextCursor:
       last && rows.length > limit
-        ? encodeCursor([scope, last.effectiveOn, last.id])
+        ? encodeCursor(scope, last.effectiveOn, last.id)
         : null,
   };
 }
