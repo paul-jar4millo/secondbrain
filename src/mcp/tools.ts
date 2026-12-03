@@ -28,7 +28,7 @@ import {
   updateTask,
   updateTaskSchema,
 } from "../server/data/tasks.js";
-import type { NotesStore } from "../server/notes/index.js";
+import type { NotesView, ScopedNotes } from "../server/notes/index.js";
 import type { StatusSnapshot } from "../server/status.js";
 import {
   notesListSchema,
@@ -39,7 +39,7 @@ import {
 
 export interface ToolDependencies {
   db: Database;
-  notes: NotesStore | undefined;
+  notes: ScopedNotes | undefined;
   getStatus: () => StatusSnapshot & { version: string; uptime: number };
 }
 
@@ -69,9 +69,13 @@ const noArguments = z.strictObject({});
 const notePosition = z.tuple([z.string()]);
 
 export function createTools({ db, notes, getStatus }: ToolDependencies) {
-  function notesStore(): NotesStore {
+  function configuredNotes(): ScopedNotes {
     if (!notes) throw new DataError("UNAVAILABLE", "Notes are not configured");
     return notes;
+  }
+  /** The notes this credential may see; tools never get unfiltered access. */
+  function notesFor({ notesVisible }: Credential): NotesView {
+    return configuredNotes().view(notesVisible);
   }
   return new Map(
     Object.entries({
@@ -79,14 +83,14 @@ export function createTools({ db, notes, getStatus }: ToolDependencies) {
         "notes:read",
         "List Markdown note paths",
         notesListSchema,
-        async ({ prefix, cursor, limit }, { notesVisible }) => {
+        async ({ prefix, cursor, limit }, credential) => {
           // An empty cursor means the first page, as before the shared codec.
           const [after] = decodeCursorParts(
             cursor || undefined,
             prefix,
             notePosition,
           ) ?? [""];
-          const paths = (await notesStore().list(prefix, notesVisible)).filter(
+          const paths = (await notesFor(credential).list(prefix)).filter(
             (path) => path > after,
           );
           const page = paths.slice(0, limit);
@@ -101,8 +105,8 @@ export function createTools({ db, notes, getStatus }: ToolDependencies) {
         "notes:read",
         "Read a note and its content hash",
         notesReadSchema,
-        async ({ path }, { notesVisible }) => {
-          const note = await notesStore().read(path, notesVisible);
+        async ({ path }, credential) => {
+          const note = await notesFor(credential).read(path);
           return {
             path: note.path,
             markdown: note.content,
@@ -114,12 +118,8 @@ export function createTools({ db, notes, getStatus }: ToolDependencies) {
         "notes:read",
         "Search note contents for a literal query",
         notesSearchSchema,
-        async ({ query, limit }, { notesVisible }) => {
-          const matches = await notesStore().search(
-            query,
-            limit + 1,
-            notesVisible,
-          );
+        async ({ query, limit }, credential) => {
+          const matches = await notesFor(credential).search(query, limit + 1);
           return {
             items: matches.slice(0, limit),
             truncated: matches.length > limit,
@@ -130,15 +130,12 @@ export function createTools({ db, notes, getStatus }: ToolDependencies) {
         "notes:write",
         "Write a note using its current hash, or null to create it",
         notesWriteSchema,
-        async (
-          { path, markdown, expectedHash },
-          { gitAuthor, notesVisible },
-        ) => {
-          const note = await notesStore().writeWithCommit(path, markdown, {
-            author: gitAuthor,
-            expectedRevision: expectedHash,
-            visible: notesVisible,
-          });
+        async ({ path, markdown, expectedHash }, credential) => {
+          const note = await notesFor(credential).writeWithCommit(
+            path,
+            markdown,
+            { author: credential.gitAuthor, expectedRevision: expectedHash },
+          );
           return {
             path: note.path,
             hash: note.revision,
@@ -202,7 +199,7 @@ export function createTools({ db, notes, getStatus }: ToolDependencies) {
         "Retry notes sync after a conflict and return service status",
         noArguments,
         async () => {
-          await notesStore().resume();
+          await configuredNotes().resume();
           return { ...getStatus() };
         },
       ),
