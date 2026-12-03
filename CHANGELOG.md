@@ -24,6 +24,9 @@ fixes (see [docs/engineering-practices.md](docs/engineering-practices.md#5-relea
 
 ### Changed
 
+- The `owner` credential no longer receives future scopes automatically.
+  It keeps `finance:read` and `finance:write` without listing them, as
+  before; any scope added from now on must be listed in the owner's roster.
 - `SB_IMAGE` is required. `compose.yml` no longer falls back to the rolling
   `main` image; set `SB_IMAGE` in `.env` to a released version before
   `docker compose up`.

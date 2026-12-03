@@ -18,6 +18,18 @@ const coreScopes = [
 export const scopes = [...coreScopes, "finance:read", "finance:write"] as const;
 
 /**
+ * Scopes the owner gets without listing them: the ones that existed before
+ * rosters had to list them, so older owner rosters keep working. Frozen on
+ * purpose. A new scope, such as an approval scope, is granted only when the
+ * owner's roster lists it, so it can never reach an agent that was given the
+ * owner token by accident (audit F3).
+ */
+export const ownerImplicitScopes: readonly Scope[] = Object.freeze([
+  "finance:read",
+  "finance:write",
+] as const);
+
+/**
  * Scopes of the removed server-run agents (ADR-0011). A roster may still list
  * them for one release; they are ignored and reported so the operator can
  * delete them. Drop this list at v0.1.0.
@@ -134,8 +146,7 @@ export function parseCredentials(input: unknown) {
           "Invalid SB_MCP_CREDENTIALS_FILE: owner credential requires all core scopes",
         );
       }
-      // Older owner rosters already grant full access for their deployed stage.
-      for (const scope of scopes) allowedScopes.add(scope);
+      for (const scope of ownerImplicitScopes) allowedScopes.add(scope);
     }
     digests.add(key);
     roleIds.add(roleId);
