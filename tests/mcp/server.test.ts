@@ -539,6 +539,42 @@ it.each([
   },
 );
 
+it("degrades mcp on unexpected tool failures, recovers on success and maps expected errors", async () => {
+  const list = vi.spyOn(NotesStore.prototype, "list");
+  await start();
+  const client = await connect();
+  list.mockRejectedValueOnce(
+    Object.assign(new Error("/secret/path too long"), {
+      code: "ENAMETOOLONG",
+    }),
+  );
+  await expectToolError(client, "notes_list", {}, "VALIDATION_ERROR");
+  list.mockRejectedValueOnce(
+    Object.assign(new Error("busy"), { code: "SQLITE_BUSY_SNAPSHOT" }),
+  );
+  await expectToolError(client, "notes_list", {}, "BUSY");
+  const healthy = await call(client, "status_get");
+  expect(healthy).not.toHaveProperty("components.mcp");
+  expect(healthy).toMatchObject({
+    overall: "ok",
+    components: { sqlite: { state: "ok" } },
+  });
+
+  list.mockRejectedValueOnce(new Error("/secret/path exploded"));
+  await expectToolError(client, "notes_list", {}, "UNAVAILABLE");
+  const degraded = await call(client, "status_get");
+  expect(degraded).toMatchObject({
+    overall: "degraded",
+    components: { mcp: { state: "degraded", code: "tool_failed" } },
+  });
+  expect(JSON.stringify(degraded)).not.toContain("secret");
+
+  await call(client, "notes_list");
+  expect(await call(client, "status_get")).toMatchObject({
+    components: { mcp: { state: "ok" } },
+  });
+});
+
 it("closes the MCP transport when a client disconnects during a tool call", async () => {
   const started = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();

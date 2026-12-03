@@ -95,7 +95,8 @@ function mapError(
     return toolError("NOT_FOUND", "Note was not found");
   }
   const code = errorCode(error);
-  if (code === "SQLITE_BUSY" || code === "SQLITE_LOCKED") {
+  // better-sqlite3 reports extended codes such as SQLITE_BUSY_SNAPSHOT.
+  if (/^SQLITE_(BUSY|LOCKED)(_|$)/.test(code ?? "")) {
     return toolError("BUSY", "Database is busy. Try again later.");
   }
   if (code === "ENAMETOOLONG") {
