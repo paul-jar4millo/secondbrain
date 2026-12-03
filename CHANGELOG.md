@@ -11,6 +11,13 @@ fixes (see [docs/engineering-practices.md](docs/engineering-practices.md#5-relea
 
 ### Added
 
+- Session brief (ADR-0014): the MCP `initialize` response carries usage
+  instructions and about 400 tokens of the user's active principles and
+  newest decisions, built through the caller's notes view. The new
+  `brief_get` tool and `sb brief` return more, filtered by tags or a query.
+  Invalid model notes are left out and reported on `/status` as `model`
+  degraded (`invalid_model_note`), by count only; a brief that cannot be
+  built never blocks a session (`brief_failed`).
 - Decision and principle notes: a note with `type: decision` or
   `type: principle` in its front matter is part of the model of the owner.
   `notes_write` rejects one that breaks the schema with `VALIDATION_ERROR`

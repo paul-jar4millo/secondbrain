@@ -54,6 +54,26 @@ The schema starts small on purpose: an optional property can be added later
 without touching existing notes, but a required one cannot be removed without
 editing them.
 
+## The session brief
+
+Agents receive the model in two ways ([ADR-0014](adr/0014-brief-in-mcp-instructions.md)):
+
+- **At connect time.** The MCP `initialize` response carries short usage
+  instructions and a brief of about 400 tokens: active principles first,
+  then active decisions, newest first, until the budget is full. MCP clients
+  that support server instructions put it in the model's context, with no
+  tool call.
+- **On demand.** `brief_get` (or `sb brief`) returns up to about 800 tokens,
+  with each note's path, filtered by `tags` or a text `query`.
+
+The brief is built only through the caller's notes view, so it never holds
+a note the token may not read; a token without `notes:read` gets no brief at
+all. The handshake does not say which repository or task the agent works on,
+so the connect-time brief is the same for every session of a token.
+
+If the notes cannot be read, the session still starts, with the usage
+instructions only, and `/status` reports `model` degraded.
+
 ## Validation
 
 - **Strict on write.** `notes_write` rejects a decision or principle note

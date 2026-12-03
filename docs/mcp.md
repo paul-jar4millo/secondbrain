@@ -58,6 +58,7 @@ They are hints for clients; the server enforces scopes and path rules.
 | `notes_read` | `notes:read` | Read a note and its hash; note path rules apply |
 | `notes_search` | `notes:read` | Literal search over note contents; note path rules apply |
 | `notes_write` | `notes:write` | Write a note with its current hash; note path rules apply |
+| `brief_get` | `notes:read` | The user's decisions and principles, filtered by tags or a query; lists invalid model notes |
 | `notes_sync_resume` | `notes:sync` | Retry notes sync after a conflict; owner only |
 | `projects_list` | `projects:read` | List projects |
 | `projects_get` | `projects:read` | Get a project |

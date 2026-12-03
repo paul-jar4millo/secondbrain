@@ -1,6 +1,7 @@
 import { parseArgs } from "node:util";
 import { z } from "zod";
 import {
+  briefGetSchema,
   notesListSchema,
   notesReadSchema,
   notesSearchSchema,
@@ -34,6 +35,8 @@ const options = {
   help: { type: "boolean", short: "h" },
   json: { type: "boolean" },
   prefix: stringOption,
+  tag: { type: "string", multiple: true },
+  query: stringOption,
   cursor: stringOption,
   limit: stringOption,
   file: stringOption,
@@ -181,6 +184,13 @@ const noArguments = z.strictObject({});
 
 const commands: Record<string, Command> = {
   status: { tool: "status_get", schema: noArguments },
+  brief: {
+    tool: "brief_get",
+    schema: briefGetSchema,
+    flags: ["tag", "query"],
+    usage: "[--tag <tag>]... [--query <text>]",
+    input: ({ tag, query }) => ({ tags: tag, query }),
+  },
   "notes list": {
     tool: "notes_list",
     schema: notesListSchema,

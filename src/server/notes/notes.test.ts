@@ -425,6 +425,16 @@ describe("NotesStore", () => {
     const view = store.view((path) => !path.startsWith("private/"));
 
     expect(await view.list()).toEqual(["public/a.md", "shared.md"]);
+    expect(await view.readAll()).toEqual([
+      {
+        path: "public/a.md",
+        content: "Shared [synthetic] text\n",
+        revision: createHash("sha256")
+          .update("Shared [synthetic] text\n")
+          .digest("hex"),
+      },
+      expect.objectContaining({ path: "shared.md" }),
+    ]);
     expect(await view.search("[synthetic]", 10)).toEqual([
       { path: "public/a.md", excerpt: expect.any(String) },
     ]);

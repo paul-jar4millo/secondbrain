@@ -181,6 +181,7 @@ it("negotiates the protocol and enforces composable scopes on discovery and call
     "notes_read",
     "notes_search",
     "notes_write",
+    "brief_get",
     "projects_list",
     "projects_get",
     "projects_create",
@@ -208,7 +209,12 @@ it("negotiates the protocol and enforces composable scopes on discovery and call
       annotations,
     ]),
   );
-  for (const name of ["notes_read", "status_get", "finance_accounts"]) {
+  for (const name of [
+    "notes_read",
+    "brief_get",
+    "status_get",
+    "finance_accounts",
+  ]) {
     expect(hints[name]).toEqual({ readOnlyHint: true, openWorldHint: false });
   }
   expect(hints.notes_write).toMatchObject({
@@ -229,6 +235,7 @@ it("negotiates the protocol and enforces composable scopes on discovery and call
     "notes_list",
     "notes_read",
     "notes_search",
+    "brief_get",
     "projects_create",
     "projects_update",
   ]);
@@ -780,6 +787,161 @@ it("rejects an invalid decision note on write and names the field", async () => 
     expectedHash: null,
   });
   expect(git(notes, "rev-parse", "HEAD")).not.toBe(before);
+});
+
+const modelNote = (
+  type: "decision" | "principle",
+  statement: string,
+  extra = "",
+) =>
+  `---\ntype: ${type}\nstatus: active\ntags: [database]\nupdated: 2026-12-03\n${type}: ${statement}\n${extra}---\n\n## Why\n- Synthetic reason\n`;
+
+it("sends a brief built through the credential's view at connect time", async () => {
+  await writeFile(
+    credentialsFile,
+    JSON.stringify([
+      { roleId: "owner", token: ownerToken, scopes, gitAuthor },
+      {
+        roleId: "reader",
+        token: readerToken,
+        scopes: ["notes:read"],
+        gitAuthor,
+        notesExclude: ["02-domains/health"],
+      },
+    ]),
+  );
+  await start();
+  const owner = await connect();
+  await call(owner, "notes_write", {
+    path: "01-core/Boring-Tech.md",
+    markdown: modelNote("principle", "Prefer boring technology"),
+    expectedHash: null,
+  });
+  await call(owner, "notes_write", {
+    path: "02-domains/health/Diet.md",
+    markdown: modelNote("decision", "Synthetic private health choice"),
+    expectedHash: null,
+  });
+
+  const reader = await connect(readerToken);
+  const instructions = reader.getInstructions() ?? "";
+  expect(instructions).toContain("brief_get");
+  expect(instructions).toContain("- Prefer boring technology");
+  expect(instructions).not.toContain("health");
+  expect((await connect()).getInstructions()).toContain(
+    "Synthetic private health choice",
+  );
+
+  const brief = await call(reader, "brief_get", { tags: ["Database"] });
+  expect(brief).toEqual({
+    brief: "Principles:\n- Prefer boring technology (01-core/Boring-Tech.md)",
+    included: 1,
+    omitted: 0,
+    invalidPaths: [],
+  });
+  expect(await call(reader, "brief_get", { query: "nothing like it" })).toEqual(
+    expect.objectContaining({ included: 0 }),
+  );
+});
+
+it("reports invalid model notes on /status by count, without flapping", async () => {
+  await writeFile(
+    credentialsFile,
+    JSON.stringify([
+      { roleId: "owner", token: ownerToken, scopes, gitAuthor },
+      {
+        roleId: "reader",
+        token: readerToken,
+        scopes: ["notes:read", "status:read"],
+        gitAuthor,
+        notesExclude: ["private"],
+      },
+    ]),
+  );
+  const server = await start();
+  // Written outside the server, as a Markdown editor would.
+  const broken = modelNote("decision", "Synthetic", "updated: never\n");
+  await writeFile(join(notes, "private.md"), broken);
+  git(notes, "add", "private.md");
+  git(
+    notes,
+    "-c",
+    "user.name=Fixture",
+    "-c",
+    "user.email=f@example.invalid",
+    "commit",
+    "--no-gpg-sign",
+    "-m",
+    "Edit outside the server",
+  );
+
+  const owner = await connect();
+  expect(await call(owner, "brief_get")).toMatchObject({
+    invalidPaths: ["private.md"],
+  });
+  const status = async () =>
+    (
+      await server.inject({ url: "/status", headers: bearer(ownerToken) })
+    ).json();
+  expect((await status()).components.model).toMatchObject({
+    state: "degraded",
+    code: "invalid_model_note",
+  });
+  expect(JSON.stringify(await status())).not.toContain("private.md");
+
+  // A token that cannot see the note must not clear the report.
+  await connect(readerToken);
+  expect((await status()).components.model.state).toBe("degraded");
+
+  const { hash } = await call(owner, "notes_read", { path: "private.md" });
+  await call(owner, "notes_write", {
+    path: "private.md",
+    markdown: modelNote("decision", "Fixed"),
+    expectedHash: hash,
+  });
+  await call(owner, "brief_get");
+  expect((await status()).components.model.state).toBe("ok");
+});
+
+it("sends no brief to a credential that may not read notes", async () => {
+  const statusToken = randomBytes(32).toString("base64url");
+  await writeFile(
+    credentialsFile,
+    JSON.stringify([
+      { roleId: "owner", token: ownerToken, scopes, gitAuthor },
+      {
+        roleId: "monitor",
+        token: statusToken,
+        scopes: ["status:read"],
+        gitAuthor,
+      },
+    ]),
+  );
+  await start();
+  await call(await connect(), "notes_write", {
+    path: "01-core/Boring-Tech.md",
+    markdown: modelNote("principle", "Prefer boring technology"),
+    expectedHash: null,
+  });
+  expect((await connect(statusToken)).getInstructions()).toBeUndefined();
+});
+
+it("never blocks a session when the brief cannot be built", async () => {
+  const server = await start();
+  vi.spyOn(NotesStore.prototype, "readAll").mockRejectedValue(
+    new Error("synthetic failure"),
+  );
+  const client = await connect();
+  expect(client.getInstructions()).toContain("brief_get");
+  expect(client.getInstructions()).not.toContain("Principles:");
+  const http = await server.inject({
+    url: "/status",
+    headers: bearer(ownerToken),
+  });
+  expect(http.json().components.model).toMatchObject({
+    state: "degraded",
+    code: "brief_failed",
+  });
 });
 
 it("creates, reads, lists and updates projects and tasks", async () => {

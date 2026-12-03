@@ -11,6 +11,7 @@ import {
 } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { VERSION } from "../index.js";
+import { instructionsFor } from "../mcp/brief.js";
 import { createFinanceTools } from "../mcp/finance.js";
 import { createTools, type ToolDependencies } from "../mcp/tools.js";
 import { handleMcp, jsonRpcError } from "../mcp/transport.js";
@@ -155,7 +156,7 @@ export function buildApp(options: BuildAppOptions) {
 
   if (options.mcp) {
     const tools = new Map([
-      ...createTools({ ...options.mcp, getStatus }),
+      ...createTools({ ...options.mcp, getStatus, registry }),
       ...createFinanceTools(options.mcp.db),
     ]);
     const onRequest = authorize();
@@ -202,6 +203,8 @@ export function buildApp(options: BuildAppOptions) {
           tools,
           version,
           registry,
+          (caller) =>
+            instructionsFor(caller, options.mcp?.notes, request.log, registry),
         );
         if (!response || reply.raw.destroyed) return reply.hijack();
         reply.code(response.status);

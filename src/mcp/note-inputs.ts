@@ -17,6 +17,11 @@ export const notesSearchSchema = z.strictObject({
   limit: pagingShape.limit,
 });
 
+export const briefGetSchema = z.strictObject({
+  tags: z.array(z.string().trim().min(1).max(100)).max(20).optional(),
+  query: z.string().max(200).trim().min(1).optional(),
+});
+
 export const notesWriteSchema = z.strictObject({
   path: notePath,
   markdown: z.string(),

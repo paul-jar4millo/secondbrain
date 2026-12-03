@@ -31,10 +31,13 @@ import {
   updateTask,
   updateTaskSchema,
 } from "../server/data/tasks.js";
+import { renderBrief } from "../server/model/brief.js";
 import { parseModelNote } from "../server/model/notes.js";
 import type { NotesView, ScopedNotes } from "../server/notes/index.js";
-import type { StatusSnapshot } from "../server/status.js";
+import type { StatusRegistry, StatusSnapshot } from "../server/status.js";
+import { BRIEF_GET_CHARS, loadModel } from "./brief.js";
 import {
+  briefGetSchema,
   notesListSchema,
   notesReadSchema,
   notesSearchSchema,
@@ -45,6 +48,7 @@ export interface ToolDependencies {
   db: Database;
   notes: ScopedNotes | undefined;
   getStatus: () => StatusSnapshot & { version: string; uptime: number };
+  registry?: StatusRegistry;
 }
 
 /** Hints for clients (MCP tool annotations): reads change nothing. */
@@ -97,7 +101,12 @@ const noArguments = z.strictObject({});
 
 const notePosition = z.tuple([z.string()]);
 
-export function createTools({ db, notes, getStatus }: ToolDependencies) {
+export function createTools({
+  db,
+  notes,
+  getStatus,
+  registry,
+}: ToolDependencies) {
   function configuredNotes(): ScopedNotes {
     if (!notes) throw new DataError("UNAVAILABLE", "Notes are not configured");
     return notes;
@@ -182,6 +191,31 @@ export function createTools({ db, notes, getStatus }: ToolDependencies) {
             path: note.path,
             hash: note.revision,
             commitOid: note.commitOid,
+          };
+        },
+      ),
+      brief_get: tool(
+        "notes:read",
+        read,
+        "Get the user's model: the principles they follow and the decisions they made, newest first, each with its note path. Filter by tags or by a text query; read a note with notes_read to see its reasons. Also lists model notes with invalid front matter, which are left out.",
+        briefGetSchema,
+        async ({ tags, query }, credential) => {
+          const model = await loadModel(
+            notesFor(credential),
+            credential,
+            registry,
+          );
+          const brief = renderBrief(model, {
+            maxChars: BRIEF_GET_CHARS,
+            withPaths: true,
+            ...(tags && { tags }),
+            ...(query && { query }),
+          });
+          return {
+            brief: brief.markdown,
+            included: brief.included,
+            omitted: brief.omitted,
+            invalidPaths: model.invalidPaths,
           };
         },
       ),
