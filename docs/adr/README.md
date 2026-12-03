@@ -20,7 +20,7 @@ options considered, and the consequences. Format: [MADR](https://adr.github.io/m
 | [0002](0002-agents-over-acp.md) | Run agents through ACP, Claude Code first | Superseded by ADR-0011 |
 | [0003](0003-private-pwa-over-tailnet.md) | Own PWA on the tailnet instead of remote MCP connectors | Superseded by ADR-0009 |
 | [0004](0004-policy-engine.md) | Govern agent actions with per-role policies: auto, propose, deny | Superseded by ADR-0012 |
-| [0005](0005-web-stack.md) | Web stack: React, Vite, PWA plugin, assistant-ui; server stays on Node 24 | Accepted |
+| [0005](0005-web-stack.md) | Web stack: React, Vite, PWA plugin, assistant-ui; server stays on Node 24 | Deferred to v0.4 |
 | [0006](0006-governance-layer-not-notes-app.md) | Build the agent governance layer, not a notes app | Superseded by ADR-0008 |
 | [0007](0007-chat-session-lifecycle.md) | Keep long-lived ACP chat sessions with session/resume and SQLite replay fallback | Superseded by ADR-0011 |
 | [0008](0008-model-of-you.md) | Position SecondBrain as a model of the owner that every agent can ask | Accepted |

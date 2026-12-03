@@ -96,7 +96,7 @@ flowchart TB
 
 | Practice | What it is | Here |
 | --- | --- | --- |
-| SLI and SLO | A measured indicator and its target, with an error budget. | Draft in the [roadmap](roadmap.md#6-service-levels-draft-measured-from-v03); measured from v0.3. |
+| SLI and SLO | A measured indicator and its target, with an error budget. | Draft in the [roadmap](roadmap.md#6-service-levels-draft-measured-from-v02); measured from v0.2. |
 | Structured logs | JSON logs with request ids and redaction. | pino, already in place. |
 | Tracing | One trace per request or agent run across components. | OpenTelemetry from v0.3, following the GenAI semantic conventions for model and tool spans. |
 | Alerting | Page on symptoms the owner must act on, not on every error. | Pull-based: `/status` for any external monitor, and `status_get` where agents and the CLI run. The server pushes nothing; "an error the owner should see never lives only in a log". |

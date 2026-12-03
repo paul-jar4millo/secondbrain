@@ -1,54 +1,48 @@
-# Policy decisions (v0.2)
+# Access decisions
 
-How every agent tool call is governed. The vocabulary is the standard one
-from access-control systems (XACML, OPA, Cedar): a **policy enforcement
-point** (PEP) intercepts the call, a **policy decision point** (PDP) returns
-an effect, and every decision is written to the audit log.
+How every agent tool call is checked ([ADR-0012](../adr/0012-path-effects.md)).
+In access-control terms, the MCP layer is the one **policy enforcement point**:
+tools never check permissions themselves, so a new tool cannot forget a check.
 
 ```mermaid
 flowchart TD
-  A["Agent tool call<br/>(role token, tool, arguments)"] --> PEP
-  PEP["PEP: MCP layer<br/>maps the call to an action<br/>e.g. profile.update"] --> PDP
-  PDP{"PDP: policy of the role<br/>for this action and resource"}
-  PDP -- auto --> X["Execute the tool"]
-  PDP -- propose --> P["Create proposal<br/>return 'pending' to the agent"]
-  PDP -- deny --> D["Refuse with FORBIDDEN<br/>and the rule that denied it"]
-  P --> I["Owner inbox"]
-  I -- approve --> X
-  I -- reject --> R["Proposal rejected<br/>agent is told"]
-  X --> L[("Audit log<br/>append-only")]
-  P --> L
-  D --> L
-  R --> L
+  A["Tool call<br/>(bearer token, tool, arguments)"] --> T{"Token in the roster?"}
+  T -- no --> U["401 Unauthorized"]
+  T -- yes --> S{"Credential has the<br/>tool's scope?"}
+  S -- no --> F["FORBIDDEN"]
+  S -- yes --> K{"Notes tool?"}
+  K -- no --> X["Execute"]
+  K -- yes --> P{"Path rules of the credential<br/>(longest prefix wins)"}
+  P -- deny --> N["NOT_FOUND, like a missing note;<br/>left out of lists and search"]
+  P -- read --> R["Read, list, search"]
+  P -- "propose (v0.1, #62)" --> Q["Writes become proposals<br/>for the owner"]
+  P -- write --> W["Write with a revision check"]
 ```
 
-## Design rules
+## Rules
 
-1. **Deny by default.** An action with no rule for the role is denied.
-2. **One enforcement point.** Tools never check permissions themselves; the
-   PEP does it before the tool runs, so a new tool cannot forget a check.
-3. **The PDP is a pure function** of (actor, role, action, resource,
-   context) → (effect, rule id). It is tested with a table of cases.
-4. **Prompts are not controls.** Instructions in a prompt can be overridden
-   by injected content (OWASP ASI01). Only the PDP decides.
-5. **The audit entry is written in the same transaction** as the change it
-   records, so there is never a change without its entry.
+1. **One enforcement point.** The scope check runs before every tool; the
+   path filter is passed into the notes store, which applies it to list,
+   search, read and write.
+2. **Hidden means missing.** A denied note answers like a note that does not
+   exist, so an agent cannot probe for names it may not see.
+3. **The owner has no path rules** and always sees every note; give agents
+   their own credential.
+4. **Prompts are not controls.** Instructions in a note or prompt can be
+   overridden by injected content (OWASP ASI01). Only the server decides.
 
-## Example role policy (illustrative)
+Enforced today: scopes, and `deny`/`read` through `notesExclude` and
+`notesInclude`. `propose` lands with #62 and the explicit `write` effect with
+the proposal apply path.
 
-```yaml
-role: finance
-provider: claude
-policy:
-  finance.read: auto
-  finance.write: propose
-  notes.read: auto
-  notes.write:
-    effect: propose
-    paths: ["Finanzas/**"]
-  profile.update: deny
-  "*": deny
+## Example credential
+
+```json
+{
+  "roleId": "agent",
+  "tokenSha256": "<sha-256 of the agent's token>",
+  "scopes": ["notes:read", "notes:write", "tasks:read", "tasks:write", "status:read"],
+  "gitAuthor": { "name": "SecondBrain agent", "email": "agent@example.invalid" },
+  "notesExclude": ["02-domains/health", "02-domains/finance", "05-archive", "99-meta/private"]
+}
 ```
-
-Whether to evaluate this in-house or with [Cedar](https://www.cedarpolicy.com)
-is decided by an ADR at the start of v0.2.
