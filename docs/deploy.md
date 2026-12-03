@@ -128,7 +128,11 @@ a laptop and on a server, with whatever monitor the deployer already uses:
 - `GET /status`: the state of each component (`ok`, `degraded`, `paused`,
   `down` or `disabled`) and an `overall` state. It needs a token with
   `status:read`. Point any monitor that can send an `Authorization` header at
-  it and alert when `overall` is not `ok`.
+  it and alert when `overall` is not `ok`. While notes sync is paused on a
+  conflict, the `notes` component's `details` carry `localOid` (the local
+  commit that failed to rebase), `upstreamOid` (the remote commit it failed
+  on) and `conflictingPathCount`. They are commit IDs and a count, never
+  note paths; the count is `null` after a restart.
 - `sb status` and the MCP tool `status_get` return the same snapshot, so an
   agent or the CLI sees a failure where the owner is already working.
 
