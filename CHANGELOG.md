@@ -9,6 +9,8 @@ fixes (see [docs/engineering-practices.md](docs/engineering-practices.md#5-relea
 
 ## [Unreleased]
 
+## [0.0.2] - 2026-12-03
+
 ### Added
 
 - Note path rules per credential: `notesInclude` and `notesExclude` path
@@ -28,6 +30,9 @@ fixes (see [docs/engineering-practices.md](docs/engineering-practices.md#5-relea
 
 ### Changed
 
+- Notes sync fetches from the remote outside the store lock, so reads,
+  searches and writes no longer wait on a slow remote. A write made during a
+  fetch now commits right away and is rebased with the other local commits.
 - The `owner` credential no longer receives future scopes automatically.
   It keeps `finance:read` and `finance:write` without listing them, as
   before; any scope added from now on must be listed in the owner's roster.
@@ -83,5 +88,6 @@ Baseline release: what runs in production since 2026-11-24.
 - Roadmap, C4 architecture, ADRs 0001 to 0005, threat model and engineering
   practices documentation.
 
-[Unreleased]: https://github.com/paul-jar4millo/secondbrain/compare/v0.0.1...HEAD
+[Unreleased]: https://github.com/paul-jar4millo/secondbrain/compare/v0.0.2...HEAD
+[0.0.2]: https://github.com/paul-jar4millo/secondbrain/compare/v0.0.1...v0.0.2
 [0.0.1]: https://github.com/paul-jar4millo/secondbrain/releases/tag/v0.0.1
