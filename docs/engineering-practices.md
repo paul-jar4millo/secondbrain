@@ -20,7 +20,7 @@ flowchart LR
   P --> C["CI<br/>typecheck, lint, tests,<br/>image, commit checks"]
   C --> G["Squash merge<br/>to main"]
   G --> T["Release tag<br/>image on GHCR"]
-  T --> O["Deploy to CT 205<br/>watch /status"]
+  T --> O["Deploy to the server<br/>watch /status"]
   O --> F["Measure<br/>adoption, SLOs"]
   F --> R
 ```
@@ -109,10 +109,10 @@ flowchart TB
 | Practice | Here |
 | --- | --- |
 | Least privilege | Scoped tokens per role today; per-action policies from v0.2 ([ADR-0004](adr/0004-policy-engine.md)). |
-| Network isolation | Tailnet only; agents behind an allowlisted egress proxy. |
+| Network isolation | Server bound to localhost, exposure left to the deployer ([ADR-0009](adr/0009-localhost-first-exposure.md)); agents behind an allowlisted egress proxy. |
 | Secrets | Outside the repository, mounted as files, redacted in logs. Secret scanning with gitleaks runs in CI on every pull request and push to `main`. |
 | Supply chain | Actions pinned by commit SHA, Dependabot, lockfile installs; SBOM and provenance attestations for images by v1.0 (the SLSA build-provenance idea). |
-| Web | OWASP ASVS level 1 as the checklist for the web app: authentication by tailnet identity, CSRF protection on state-changing routes, a Content Security Policy. |
+| Web | OWASP ASVS level 1 as the checklist for the web app: login sessions from the owner token, CSRF protection on state-changing routes, a Content Security Policy. |
 | Agents | OWASP Top 10 for Agentic Applications as the checklist; prompts are never the only control. |
 | Data classification | Health and finance data are **sensitive**: kept minimal in prompts, never in logs, never in tests. |
 

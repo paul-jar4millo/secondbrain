@@ -9,6 +9,13 @@ fixes (see [docs/engineering-practices.md](docs/engineering-practices.md#5-relea
 
 ## [Unreleased]
 
+### Changed
+
+- The server binds to `127.0.0.1` by default; exposure beyond the host is the
+  deployer's choice (ADR-0009, supersedes ADR-0003). `SB_PUBLISH_HOST` is
+  replaced by `SB_BIND_ADDR`; remove `SB_PUBLISH_HOST` from `.env` (an install
+  that set it to `127.0.0.1` keeps the same behavior).
+
 ## [0.0.1] - 2026-11-25
 
 Baseline release: what runs in production since 2026-11-24.

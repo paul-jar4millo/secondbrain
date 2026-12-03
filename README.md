@@ -64,7 +64,7 @@ are planned for v0.1.
 | Agent protocols | MCP and ACP SDKs | Reuse existing agent harnesses instead of writing one |
 | Storage | SQLite (Drizzle) and a Git repository | Structured data with transactions; notes with history ([ADR-0001](docs/adr/0001-hybrid-storage.md)) |
 | Runtime | Docker Compose, Squid egress proxy | Compose on a home server today, a laptop install is planned; server-run agents stay sandboxed |
-| Network | Tailscale (server installs) | Private access to a home server without exposing a port |
+| Network | Localhost by default; any SSH, proxy, VPN or tunnel in front | No vendor lock-in; authentication does not depend on the network ([ADR-0009](docs/adr/0009-localhost-first-exposure.md)) |
 | Delivery | GitHub Actions, GHCR, gitleaks | Every change is tested, scanned, and shipped as a pinned image |
 
 ## Quick start

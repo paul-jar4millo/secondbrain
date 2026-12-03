@@ -25,17 +25,17 @@ per trust boundary, plus the
 
 ```mermaid
 flowchart LR
-  subgraph T0["Tailnet (owner devices)"]
-    P["Phone PWA"]
-    PC["PC: CLI, desktop agents"]
+  subgraph T0["Owner devices"]
+    P["Browser (web app)"]
+    PC["CLI, desktop agents"]
   end
-  subgraph T1["CT 205: server network"]
-    TS["Tailscale Serve"]
+  subgraph T1["Docker host: server network"]
+    E["Deployer's edge (optional)"]
     S["Server"]
     DB[("SQLite")]
     N[("Notes")]
   end
-  subgraph T2["CT 205: agents-internal network"]
+  subgraph T2["Docker host: agents-internal network"]
     W["Worker"]
     A["Agent process"]
     X["Egress proxy"]
@@ -44,8 +44,8 @@ flowchart LR
     M["Model provider"]
     G["GitHub"]
   end
-  P -- "HTTPS + tailnet identity" --> TS --> S
-  PC -- "MCP + bearer token" --> TS
+  P -- "session cookie (HTTPS outside localhost)" --> E --> S
+  PC -- "MCP + bearer token" --> E
   S --> DB
   S --> N
   S -- "Unix socket" --> W --> A
@@ -63,8 +63,8 @@ provider.
 
 | ID | Threat | Category | Mitigation | Milestone |
 | --- | --- | --- | --- | --- |
-| T1 | A device on the tailnet that is not the owner's calls the chat API | Spoofing | Tailscale identity headers checked against an owner allowlist; headers trusted only from localhost (Tailscale Serve). Tailnet ACLs restrict who can reach CT 205. | v0.1 |
-| T2 | A web page in the browser makes a state-changing request to the API (CSRF) | Tampering | Same-origin checks, no cookies-only authentication on state-changing routes, strict CORS and Content Security Policy. | v0.1 |
+| T1 | Someone who can reach the server, through any edge the deployer added, calls the web API | Spoofing | The server binds to `127.0.0.1`. The web app needs a session obtained with the owner token; sessions expire and can be revoked. An opt-in trusted proxy header is accepted only from configured proxy addresses ([ADR-0009](adr/0009-localhost-first-exposure.md)). | v0.4 |
+| T2 | A web page in the browser makes a state-changing request to the API (CSRF) | Tampering | `SameSite=Strict` session cookie, `Origin` check and a CSRF token on state-changing routes, strict CORS and Content Security Policy. | v0.4 |
 | T3 | The agent writes the profile or measurements directly | Elevation of privilege | The general role's token has no write scope for them; it can only call `memory_propose`. | v0.1 |
 | T4 | An approval overwrites a profile edited after the proposal | Tampering | Base-revision check; stale approvals become `conflict`. | v0.1 |
 | T5 | Sensitive data in logs or alerts | Information disclosure | pino redaction extended to message bodies; logs carry ids, not content. | v0.1 |

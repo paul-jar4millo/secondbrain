@@ -9,7 +9,7 @@ services:
     # Fallback for a host that cannot pull: `docker compose up -d --build`.
     build: .
     # Settings and secrets come from the host. `.env` is also what Compose
-    # reads to fill ${SB_PUBLISH_HOST} and the host secret paths below. Set
+    # reads to fill ${SB_BIND_ADDR} and the host secret paths below. Set
     # SB_ENV_FILE when running Compose from a checkout with `.env` outside it.
     env_file: ${SB_ENV_FILE:-.env}
     environment:
@@ -30,8 +30,9 @@ services:
       - sb-data:/data # SQLite
       - sb-notes:/notes # notes Git checkout
     ports:
-      # Bind to the host's Tailscale address; 127.0.0.1 until it is set.
-      - "${SB_PUBLISH_HOST:-${SB_BIND_ADDR:-127.0.0.1}}:8787:8787"
+      # Localhost only by default (ADR-0009). Exposure beyond this host is the
+      # deployer's choice: SSH, a reverse proxy, a VPN or a tunnel.
+      - "${SB_BIND_ADDR:-127.0.0.1}:8787:8787"
     restart: unless-stopped
     read_only: true
     tmpfs:

@@ -1,6 +1,6 @@
 # 0003. Use an own PWA on the tailnet instead of remote MCP connectors
 
-- Status: Accepted. Supersedes the "OAuth 2.1 for remote MCP connectors" step of the previous plan.
+- Status: Superseded by [ADR-0009](0009-localhost-first-exposure.md). Originally superseded the "OAuth 2.1 for remote MCP connectors" step of the previous plan.
 - Date: 2026-11-25
 - Edited: 2026-12-03 (the chat bot's platform and release removed from the decision; context and drivers restated as criteria; the decision is unchanged)
 

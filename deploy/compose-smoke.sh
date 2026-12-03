@@ -21,7 +21,7 @@ trap cleanup EXIT
 
 token="$(openssl rand -hex 32)"
 export SB_IMAGE=secondbrain-mcp:ci
-export SB_PUBLISH_HOST=127.0.0.1
+export SB_BIND_ADDR=127.0.0.1
 touch .env git-credentials
 printf '[{"roleId":"smoke","token":"%s","scopes":["notes:read","notes:write","tasks:read","tasks:write","status:read"],"gitAuthor":{"name":"Compose Smoke","email":"smoke@example.invalid"}}]\n' "$token" >credentials.json
 # The fixtures are disposable. The non-root container needs read access

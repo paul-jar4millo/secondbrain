@@ -29,7 +29,8 @@ Start the built server with `pnpm start`. Configure an HTTP MCP client with
 `http://127.0.0.1:8787/mcp` and the bearer token. `GET /status` also
 requires `status:read`. `GET /healthz` is available without a token.
 
-For tailnet access, add the intended hostname or IP to `SB_ALLOWED_HOSTS`.
+When clients reach the server through an SSH tunnel, a reverse proxy or a VPN, add
+the hostname or IP they send in the `Host` header to `SB_ALLOWED_HOSTS`.
 For browser clients, set `SB_MCP_ALLOWED_ORIGINS` to the exact allowed
 HTTP(S) origins. Both settings accept comma-separated lists.
 

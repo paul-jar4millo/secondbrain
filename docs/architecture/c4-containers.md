@@ -7,7 +7,7 @@ runs or stores data, not only a Docker container.
 C4Container
   title Containers of the second brain (target v0.1)
 
-  Person(owner, "Owner", "Phone and PC on the tailnet")
+  Person(owner, "Owner", "Browser and desktop agents")
   System_Ext(desktop, "Desktop agents", "Claude Code, Codex")
   System_Ext(provider, "Model providers", "Anthropic API")
   System_Ext(github, "GitHub", "Private notes repository")

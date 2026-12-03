@@ -28,7 +28,7 @@ Note: issue #26 referenced `docs/adr/0006-*.md`, which was already taken by
 
 Throwaway scripts were run outside `src/` against the pinned versions:
 Linux container measurements inside `secondbrain-mcp-agents:local`
-(`node:24-slim` on Proxmox CT 205, using `/proc/<pid>/status` `VmRSS`), and
+(`node:24-slim` on a Linux container host, using `/proc/<pid>/status` `VmRSS`), and
 live multi-turn plus process-restart runs against Claude Code (`claude.ai`
 auth) in disposable temp directories.
 
