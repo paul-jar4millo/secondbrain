@@ -13,6 +13,7 @@ import {
   CheckoutError,
   type CheckoutProblem,
   defaultGitTimeoutMs,
+  type FetchResult,
   type GitIdentity,
   type GitRemote,
   GitTimeoutError,
@@ -179,6 +180,7 @@ export class NotesStore {
   #state: SyncState;
   #conflictingPaths: readonly string[] = [];
   #syncing: Promise<SyncState> | undefined;
+  readonly #fetches = new Set<Promise<void>>();
   #timer: NodeJS.Timeout | undefined;
 
   /** Creates a store and checks its working copy before returning it. */
@@ -313,8 +315,8 @@ export class NotesStore {
       return Promise.resolve(this.#state);
     if (this.#syncing) return this.#syncing;
 
-    this.#syncing = this.#withLock(() =>
-      this.#syncIfAllowed(remote, false),
+    this.#syncing = this.#fetchThenLock(remote, (fetched) =>
+      this.#syncIfAllowed(remote, false, fetched),
     ).finally(() => {
       this.#syncing = undefined;
     });
@@ -343,6 +345,7 @@ export class NotesStore {
   /** Stops periodic sync and waits for any in-flight operation to finish. */
   async close(): Promise<void> {
     this.stop();
+    await Promise.all(this.#fetches);
     await this.#tail;
   }
 
@@ -351,17 +354,43 @@ export class NotesStore {
     const remote = this.#remote;
     if (!remote || this.#state.status !== "conflict")
       return Promise.resolve(this.#state);
-    return this.#withLock(() => this.#syncIfAllowed(remote, true));
+    return this.#fetchThenLock(remote, (fetched) =>
+      this.#syncIfAllowed(remote, true, fetched),
+    );
+  }
+
+  /**
+   * Fetches without the lock, so reads and writes do not wait on the network,
+   * then runs `operation` under it. `close()` waits for these fetches too.
+   */
+  #fetchThenLock<T>(
+    remote: GitRemote,
+    operation: (fetched: FetchResult) => Promise<T>,
+  ): Promise<T> {
+    const result = this.#git
+      .fetch(remote)
+      .then((fetched) => this.#withLock(() => operation(fetched)));
+    const settled = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.#fetches.add(settled);
+    void settled.then(() => this.#fetches.delete(settled));
+    return result;
   }
 
   /** Runs under the store lock, retaining a conflict pause through the retry. */
-  async #syncIfAllowed(remote: GitRemote, resume: boolean): Promise<SyncState> {
+  async #syncIfAllowed(
+    remote: GitRemote,
+    resume: boolean,
+    fetched: FetchResult,
+  ): Promise<SyncState> {
     const previous = this.#state;
     const paused = previous.status === "conflict";
     if (paused !== resume) return previous;
 
     try {
-      return await this.#runSync(remote, previous, paused);
+      return await this.#runSync(remote, previous, paused, fetched);
     } catch (error) {
       if (!(error instanceof SyncPersistenceError)) throw error;
       return this.#setState({
@@ -377,6 +406,7 @@ export class NotesStore {
     remote: GitRemote,
     previous: SyncState,
     paused: boolean,
+    fetched: FetchResult,
   ): Promise<SyncState> {
     const attemptAt = Date.now();
     const { lastSuccessAt } = previous;
@@ -393,41 +423,45 @@ export class NotesStore {
           lastError: null,
         });
       }
-      outcome = await this.#git.sync(remote, {
-        fetched: ({ preRebaseOid, upstreamOid }) => {
-          if (paused) {
-            this.#persist({
-              phase: "paused",
-              lastAttemptAt: attemptAt,
-              lastSuccessAt: this.#persisted?.lastSuccessAt ?? null,
-              lastPushedOid: this.#persisted?.lastPushedOid ?? null,
-              preRebaseOid,
-              upstreamOid,
-              conflictUpstreamOid:
-                this.#persisted?.conflictUpstreamOid ?? upstreamOid,
-              issueCode: "conflict",
-              issueSince: this.#persisted?.issueSince ?? attemptAt,
-            });
-          } else {
-            this.#persist({
-              phase: "syncing",
-              lastAttemptAt: attemptAt,
-              lastSuccessAt: this.#persisted?.lastSuccessAt ?? null,
-              lastPushedOid: this.#persisted?.lastPushedOid ?? null,
-              preRebaseOid,
-              upstreamOid,
-              conflictUpstreamOid: null,
-              issueCode: null,
-              issueSince: null,
-            });
-          }
+      outcome = await this.#git.sync(
+        remote,
+        {
+          fetched: ({ preRebaseOid, upstreamOid }) => {
+            if (paused) {
+              this.#persist({
+                phase: "paused",
+                lastAttemptAt: attemptAt,
+                lastSuccessAt: this.#persisted?.lastSuccessAt ?? null,
+                lastPushedOid: this.#persisted?.lastPushedOid ?? null,
+                preRebaseOid,
+                upstreamOid,
+                conflictUpstreamOid:
+                  this.#persisted?.conflictUpstreamOid ?? upstreamOid,
+                issueCode: "conflict",
+                issueSince: this.#persisted?.issueSince ?? attemptAt,
+              });
+            } else {
+              this.#persist({
+                phase: "syncing",
+                lastAttemptAt: attemptAt,
+                lastSuccessAt: this.#persisted?.lastSuccessAt ?? null,
+                lastPushedOid: this.#persisted?.lastPushedOid ?? null,
+                preRebaseOid,
+                upstreamOid,
+                conflictUpstreamOid: null,
+                issueCode: null,
+                issueSince: null,
+              });
+            }
+          },
+          conflict: (conflict) => {
+            if (!this.#db) return;
+            conflictState = this.#outcomeState(conflict);
+            this.#persistOutcome(conflictState, conflict, attemptAt);
+          },
         },
-        conflict: (conflict) => {
-          if (!this.#db) return;
-          conflictState = this.#outcomeState(conflict);
-          this.#persistOutcome(conflictState, conflict, attemptAt);
-        },
-      });
+        fetched,
+      );
       if (conflictState) return this.#setState(conflictState);
       next = this.#outcomeState(outcome);
     } catch (error) {
