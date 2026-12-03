@@ -23,7 +23,7 @@ nothing enters the model until you approve it
 
 | | |
 | --- | --- |
-| **Running** | `v0.0.1` in production since 2026-11-24: MCP server with scoped tokens, notes in Git, tasks and a double-entry finance ledger in SQLite, `sb` CLI, a `/status` health endpoint, and a Claude Code plugin. |
+| **Running** | `v0.0.2` in production since 2026-12-03: MCP server with scoped tokens and per-credential note path rules, notes in Git, tasks and a double-entry finance ledger in SQLite, `sb` CLI, a `/status` health endpoint, and a Claude Code plugin. |
 | **Now (v0.1)** | *My agents know how I decide:* every coding session starts with a brief about your decisions and principles, and agents propose new ones for you to approve. |
 
 Scope and exit criteria for every version are in the [roadmap](docs/roadmap.md);
