@@ -1,7 +1,7 @@
 # Deployment
 
-Where each container runs. The same Compose stack runs on a laptop or on a
-Linux server. The server listens on `127.0.0.1` only; how a server install is
+Where each container runs. The same Compose stack runs on the owner's computer or
+on a Linux server. The server listens on `127.0.0.1` only; how a server install is
 reached from other devices is the deployer's choice
 ([ADR-0009](../adr/0009-localhost-first-exposure.md)).
 
@@ -9,7 +9,7 @@ reached from other devices is the deployer's choice
 C4Deployment
   title Deployment of the second brain (target v0.1)
 
-  Deployment_Node(pc, "Owner's computer", "Laptop or desktop") {
+  Deployment_Node(pc, "Owner's computer", "Any personal computer") {
     Container(cli, "sb CLI", "Node 24", "Owner commands")
     Container(agents, "The owner's agents", "MCP clients", "Coding agents, chat apps")
   }

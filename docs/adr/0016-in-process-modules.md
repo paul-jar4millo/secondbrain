@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-03
+- Edited: 2026-12-03 (examples from one installation replaced with general wording; the decision is unchanged)
 
 ## Context and problem
 
@@ -32,10 +33,10 @@ Option 1.
 - A module contributes tools, scopes, tables and status components through
   one interface (#68). Disabled modules register nothing.
 - Notes, the brief and proposals are the core, not modules.
-- Things outside the model of the owner, such as a catalog of agent tools,
-  are separate MCP servers, not modules.
-- Knowledge the owner is building (for example, language corrections and
-  engineering practices) belongs to the knowledge map, not to new modules.
+- Things outside the model of the owner are separate MCP servers, not
+  modules.
+- What the owner is learning belongs to the knowledge map (v0.3), not to new
+  modules.
 
 ## Consequences
 

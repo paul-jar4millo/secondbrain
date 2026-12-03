@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-03
+- Edited: 2026-12-03 ("laptop" restated as "the owner's own computer"; the decision is unchanged)
 - Supersedes: [ADR-0003](0003-private-pwa-over-tailnet.md)
 
 ## Context and problem
@@ -11,15 +12,15 @@ from headers the VPN adds. That ties every install to one VPN product, and it
 makes the network the only authentication: an install placed behind a public
 reverse proxy would have none.
 
-The project now runs on a laptop first and on servers too. The two cases
-need different exposure: nothing on a laptop; SSH, a reverse proxy, a VPN or
+The project runs on the owner's own computer and on servers. The two cases
+need different exposure: nothing on a personal computer; SSH, a reverse proxy, a VPN or
 a tunnel on a server, chosen by whoever runs it. The application cannot know
 which one is in front of it.
 
 ## Decision drivers
 
-- Secure by default on a laptop, with no extra software.
-- The same build and configuration on a laptop and on a server.
+- Secure by default on a personal computer, with no extra software.
+- The same build and configuration on a personal computer and on a server.
 - Authentication does not depend on the network in front of the server.
 - No dependency on one network vendor.
 - One maintainer can keep it patched.
@@ -54,7 +55,7 @@ Option 1.
 
 ## Consequences
 
-- Good: a laptop install exposes nothing; a server install works behind any
+- Good: a local install exposes nothing; a server install works behind any
   proxy, VPN or tunnel; authentication holds even if the network is open.
 - Good: the deployment docs describe a generic Linux host and no vendor.
 - Bad: the server owns login, sessions and CSRF protection, which is
