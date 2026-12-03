@@ -10,7 +10,7 @@ C4Container
   Person(owner, "Owner", "Browser and desktop agents")
   System_Ext(desktop, "Desktop agents", "Claude Code, Codex")
   System_Ext(provider, "Model providers", "Anthropic API")
-  System_Ext(github, "GitHub", "Private notes repository")
+  System_Ext(gitremote, "Git remote", "Private notes repository on any Git host")
 
   System_Boundary(sb, "Second brain") {
     Container(web, "Web app", "React, Vite, assistant-ui, PWA", "Chat, proposals, later the inbox and board")
@@ -29,7 +29,7 @@ C4Container
   Rel(desktop, server, "Calls tools", "MCP over HTTP")
   Rel(server, sqlite, "Reads and writes", "SQL")
   Rel(server, notes, "Reads and commits", "Files, git")
-  Rel(notes, github, "Fetches, rebases, pushes", "Git over HTTPS")
+  Rel(notes, gitremote, "Fetches, rebases, pushes", "Git over HTTPS")
   Rel(server, worker, "Launches and stops agents", "JSON lines, Unix socket")
   Rel(worker, agent, "Spawns, pipes stdio", "ACP JSON-RPC")
   Rel(agent, server, "Calls memory tools", "MCP over HTTP, role token")

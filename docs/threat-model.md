@@ -17,7 +17,7 @@ per trust boundary, plus the
 | --- | --- | --- |
 | Profile, health measurements, conversations | High (personal, health) | Notes, SQLite |
 | Finance ledger | High | SQLite |
-| Notes | Medium to high | Git working copy, private GitHub repository |
+| Notes | Medium to high | Git working copy, private Git remote |
 | Role tokens, Git credentials, agent logins | Critical (they grant the above) | Secret files, agent login volume |
 | Integrity of the owner's truth | High | Everything agents can write |
 
@@ -42,7 +42,7 @@ flowchart LR
   end
   subgraph T3["Internet"]
     M["Model provider"]
-    G["GitHub"]
+    G["Git remote"]
   end
   P -- "session cookie (HTTPS outside localhost)" --> E --> S
   PC -- "MCP + bearer token" --> E
