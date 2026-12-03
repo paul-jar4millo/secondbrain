@@ -832,6 +832,14 @@ tcp.listen(53, "0.0.0.0", () => console.log("READY:tcp"));
   assert_proxy_denied "post-DNS allowlisted -> IPv6 link-local fe80::/10" "https://linklocal.provider.test/" "http://${dns_probe_name}:3128"
   assert_proxy_denied "post-DNS mixed public A + CGNAT/Tailscale A (1.1.1.1 + 100.64.0.1)" "https://cgnat.provider.test/" "http://${dns_probe_name}:3128"
 
+  # The denials above only prove the IP checks if Squid resolved the hosts,
+  # that is, if it loaded the synthetic provider allowlist.
+  if docker logs "$fake_dns_name" 2>/dev/null | grep -Fq "private.provider.test"; then
+    pass "probe proxy resolved the synthetic provider hosts (post-DNS path exercised)"
+  else
+    fail "probe proxy never resolved the synthetic provider hosts; the post-DNS denials above prove nothing"
+  fi
+
   # Positive control: allowlisted domain mapped solely to public IP passes ACLs
   # (returns 503 on the internal-only probe network rather than 403).
   probe_public_code="$(docker exec -u "$AGENT_USER" "$container_id" curl -sg --proxy "http://${dns_probe_name}:3128" --noproxy '' -o /dev/null -w '%{http_connect}' --max-time 5 https://registry.npmjs.org/ || true)"
