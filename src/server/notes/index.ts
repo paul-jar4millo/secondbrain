@@ -42,10 +42,22 @@ export interface NoteMatch {
   excerpt: string;
 }
 
+/** Decides whether a caller may see a note path (ADR-0012). */
+export type NoteFilter = (path: string) => boolean;
+
+/** A hidden note fails exactly like a missing one, so its existence never leaks. */
+function hiddenNote(): Error {
+  return Object.assign(new Error("Note was not found"), { code: "ENOENT" });
+}
+
+const everyNote: NoteFilter = () => true;
+
 export interface WriteOptions {
   author: GitIdentity;
   expectedRevision?: string | null;
   message?: string;
+  /** Paths outside the filter fail as not found. */
+  visible?: NoteFilter;
 }
 
 export interface DeleteOptions {
@@ -205,16 +217,17 @@ export class NotesStore {
     });
   }
 
-  list(prefix = ""): Promise<string[]> {
+  list(prefix = "", visible: NoteFilter = everyNote): Promise<string[]> {
     return this.#withLock(async () => {
       await this.#git.assertNoOperation();
-      return listNotes(this.#root, prefix);
+      return (await listNotes(this.#root, prefix)).filter(visible);
     });
   }
 
-  read(input: string): Promise<Note> {
+  read(input: string, visible: NoteFilter = everyNote): Promise<Note> {
     return this.#withLock(async () => {
       const path = normalizeNotePath(input);
+      if (!visible(path)) throw hiddenNote();
       await this.#git.assertNoOperation();
       return noteFrom(
         path,
@@ -236,6 +249,7 @@ export class NotesStore {
   ): Promise<Note & { commitOid: string | null }> {
     return this.#withLock(async () => {
       const path = normalizeNotePath(input);
+      if (!(options.visible ?? everyNote)(path)) throw hiddenNote();
       const bytes = Buffer.from(content, "utf8");
       const commitOid = await this.#mutate(
         path,
@@ -254,7 +268,11 @@ export class NotesStore {
     });
   }
 
-  search(query: string, limit: number): Promise<NoteMatch[]> {
+  search(
+    query: string,
+    limit: number,
+    visible: NoteFilter = everyNote,
+  ): Promise<NoteMatch[]> {
     return this.#withLock(async () => {
       if (!Number.isInteger(limit) || limit < 0)
         throw new RangeError("Invalid search limit");
@@ -265,7 +283,7 @@ export class NotesStore {
       const pattern = new RegExp(literal, "iu");
       const matches: NoteMatch[] = [];
       // listNotes returns the on-disk spelling of plain files only.
-      for (const path of await listNotes(this.#root, "")) {
+      for (const path of (await listNotes(this.#root, "")).filter(visible)) {
         const content = await readFile(join(this.#root, path), "utf8");
         const match = pattern.exec(content);
         if (!match) continue;

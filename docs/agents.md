@@ -16,7 +16,11 @@ The two parts use open standards, so they work across agents:
 You need a running server (see [deploy](deploy.md) or
 [development](development.md)) and a token from its credential roster (see
 [MCP reference](mcp.md#connect-a-client)). Give each agent its own role with
-only the scopes it needs; a `reader` role is enough to try it out.
+only the scopes it needs; a `reader` role is enough to try it out. A
+`notes:read` role reads **every** note unless its roster entry lists
+`notesExclude` prefixes, so keep health, finance and identity folders out of
+agents that do not need them ([note path rules](mcp.md#note-path-rules)).
+Never give an agent the owner token.
 
 Set two environment variables where the agent runs:
 
