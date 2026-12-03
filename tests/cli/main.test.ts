@@ -5,8 +5,9 @@ import { chmod, copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Readable } from "node:stream";
+import { PassThrough, Readable } from "node:stream";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { main } from "../../src/cli/main.js";
 import { scopes } from "../../src/server/auth/credentials.js";
@@ -384,6 +385,149 @@ it("lists, gets, creates and updates projects and tasks", async () => {
     recurrence: null,
     recurrenceDay: null,
   });
+});
+
+/** An MCP client transport over the proxy's stdio, as an agent would use it. */
+function stdioPair() {
+  const toProxy = new PassThrough();
+  const fromProxy = new PassThrough();
+  let buffered = "";
+  const transport: Transport = {
+    async start() {
+      fromProxy.on("data", (chunk: Buffer) => {
+        buffered += chunk.toString("utf8");
+        for (
+          let end = buffered.indexOf("\n");
+          end >= 0;
+          end = buffered.indexOf("\n")
+        ) {
+          const line = buffered.slice(0, end).trim();
+          buffered = buffered.slice(end + 1);
+          if (line) transport.onmessage?.(JSON.parse(line));
+        }
+      });
+    },
+    async send(message) {
+      toProxy.write(`${JSON.stringify(message)}\n`);
+    },
+    async close() {
+      toProxy.end();
+      transport.onclose?.();
+    },
+  };
+  return { toProxy, fromProxy, transport };
+}
+
+function startProxy(argv: string[], config: NodeJS.ProcessEnv = env) {
+  const { toProxy, fromProxy, transport } = stdioPair();
+  let stderr = "";
+  const exit = main(["mcp", ...argv], {
+    env: config,
+    stdin: toProxy,
+    stdout: fromProxy,
+    stderr: {
+      write: (chunk) => {
+        stderr += chunk;
+      },
+    },
+  });
+  return { transport, exit, stderr: () => stderr };
+}
+
+it("relays the whole protocol over stdio with the given role token", async () => {
+  await json(
+    ["notes", "write", "principle.md"],
+    "---\ntype: principle\nstatus: active\ntags: []\nupdated: 2026-12-03\nprinciple: Prefer boring technology\n---\n",
+  );
+  // SB_MCP_TOKEN_FILE holds the owner token; the proxy must not use it.
+  const proxy = startProxy(["--token-file", join(root, "reader.token")]);
+  const client = new Client({ name: "stdio-agent", version: "1" });
+  await client.connect(proxy.transport);
+
+  expect(client.getInstructions()).toContain("- Prefer boring technology");
+  expect(
+    await client.callTool({
+      name: "notes_read",
+      arguments: { path: "principle.md" },
+    }),
+  ).toMatchObject({ structuredContent: { path: "principle.md" } });
+  // The reader role lacks status:read, so this proves which token is used.
+  expect(
+    await client.callTool({ name: "status_get", arguments: {} }),
+  ).toMatchObject({ isError: true, structuredContent: { code: "FORBIDDEN" } });
+
+  await client.close();
+  expect(await proxy.exit).toBe(0);
+  expect(proxy.stderr()).toBe("");
+});
+
+it("delivers replies still in flight when the agent closes stdin", async () => {
+  const toProxy = new PassThrough();
+  const fromProxy = new PassThrough();
+  let stdout = "";
+  fromProxy.on("data", (chunk: Buffer) => {
+    stdout += chunk.toString("utf8");
+  });
+  let stderr = "";
+  const exit = main(["mcp", "--token-file", join(root, "reader.token")], {
+    env,
+    stdin: toProxy,
+    stdout: fromProxy,
+    stderr: { write: (chunk) => (stderr += chunk) },
+  });
+  toProxy.end(
+    `${JSON.stringify({
+      jsonrpc: "2.0",
+      id: 7,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "batch", version: "1" },
+      },
+    })}\nnot json\n`,
+  );
+  expect(await exit).toBe(0);
+  const replies = stdout
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+  // A result, not the error the proxy sends when a request is cut off.
+  expect(replies).toContainEqual(
+    expect.objectContaining({
+      id: 7,
+      result: expect.objectContaining({ serverInfo: expect.any(Object) }),
+    }),
+  );
+  expect(stderr).toContain("invalid message from the agent");
+  expect(stderr).not.toContain("Could not reach");
+});
+
+it("prints usage for sb mcp --help", async () => {
+  expect(await run(["mcp", "--help"])).toMatchObject({
+    code: 0,
+    stdout: expect.stringContaining("--token-file"),
+  });
+});
+
+it("refuses to start the proxy without an explicit token file", async () => {
+  expect(await run(["mcp"])).toMatchObject({
+    code: 2,
+    stdout: "",
+    stderr: expect.stringContaining("--token-file"),
+  });
+});
+
+it("answers with a JSON-RPC error when the server cannot be reached", async () => {
+  const proxy = startProxy(["--token-file", join(root, "reader.token")], {
+    SB_MCP_URL: "http://127.0.0.1:9/mcp",
+  });
+  const client = new Client({ name: "stdio-agent", version: "1" });
+  await expect(client.connect(proxy.transport)).rejects.toThrow(
+    /SecondBrain server/,
+  );
+  await client.close();
+  expect(await proxy.exit).toBe(0);
 });
 
 it("prints help and rejects invalid usage before connecting", async () => {

@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-03
+- Edited: 2026-12-03 (the role token comes from a required `--token-file`, never from the CLI's `SB_MCP_TOKEN_FILE`, which holds the owner token; the decision is unchanged)
 
 ## Context and problem
 
@@ -30,8 +31,8 @@ lost, and nothing tests or versions it.
 
 Option 1.
 
-- `sb mcp` reads the endpoint and the role token like the rest of the CLI
-  and forwards JSON-RPC messages in both directions, including `initialize`
+- `sb mcp` reads the endpoint like the rest of the CLI, takes the role
+  token from a required `--token-file`, and forwards JSON-RPC messages in both directions, including `initialize`
   and its `instructions`, notifications, and server-to-client requests.
 - It holds a role token for one agent, never the owner token.
 - Host-specific bridges are replaced by it; a remote host is reached by

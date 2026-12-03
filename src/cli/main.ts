@@ -1,11 +1,9 @@
 #!/usr/bin/env node
-import { constants } from "node:fs";
-import { open, readFile } from "node:fs/promises";
-import type { Readable } from "node:stream";
-import { buffer, text } from "node:stream/consumers";
+import { readFile } from "node:fs/promises";
+import { text } from "node:stream/consumers";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import {
-  StreamableHTTPClientTransport,
+  type StreamableHTTPClientTransport,
   StreamableHTTPError,
 } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import {
@@ -15,7 +13,14 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { VERSION } from "../index.js";
 import { parseCommand } from "./commands.js";
+import {
+  type CliIO,
+  endpointFrom,
+  httpTransport,
+  readToken,
+} from "./connection.js";
 import { formatResult, terminalMessage } from "./output.js";
+import { runProxy, UsageError } from "./proxy.js";
 
 type ExitCode = 0 | 1 | 2 | 3 | 4;
 type ToolArguments = Record<string, unknown>;
@@ -30,88 +35,15 @@ class ToolFailure extends Error {
   }
 }
 
-interface CliIO {
-  env: NodeJS.ProcessEnv;
-  stdin: Readable;
-  stdout: { write: (chunk: string) => unknown };
-  stderr: { write: (chunk: string) => unknown };
-}
-
-const minTokenLength = 32;
-const maxTokenLength = 512;
-// Leave room for a trailing CRLF after an ASCII token.
-const maxTokenFileBytes = maxTokenLength + 2;
-
-function tokenFileReadError(): never {
-  throw new Error("Could not read SB_MCP_TOKEN_FILE.");
-}
-
-async function readToken(filePath: string, stderr: CliIO["stderr"]) {
-  const file = await open(
-    filePath,
-    constants.O_RDONLY | constants.O_NONBLOCK,
-  ).catch(tokenFileReadError);
-  try {
-    const info = await file.stat().catch(tokenFileReadError);
-    if (!info.isFile())
-      throw new Error("SB_MCP_TOKEN_FILE must be a regular file.");
-    if (info.size > maxTokenFileBytes)
-      throw new Error("SB_MCP_TOKEN_FILE is too large.");
-
-    const contents = await buffer(
-      file.createReadStream({
-        start: 0,
-        end: maxTokenFileBytes,
-        autoClose: false,
-      }),
-    ).catch(tokenFileReadError);
-    if (contents.length > maxTokenFileBytes)
-      throw new Error("SB_MCP_TOKEN_FILE is too large.");
-    const token = contents.toString("utf8").trim();
-    if (
-      token.length < minTokenLength ||
-      token.length > maxTokenLength ||
-      !/^[A-Za-z0-9._~+/-]+=*$/.test(token)
-    ) {
-      throw new Error(
-        "SB_MCP_TOKEN_FILE must contain a 32â€“512 character Bearer token.",
-      );
-    }
-    if (process.platform !== "win32" && (info.mode & 0o077) !== 0) {
-      stderr.write(
-        "Warning: SB_MCP_TOKEN_FILE grants permissions to group or other users. Use chmod 600 to restrict access.\n",
-      );
-    }
-    return token;
-  } finally {
-    await file.close().catch(tokenFileReadError);
-  }
-}
-
 async function createTransport({ env, stderr }: CliIO) {
-  const url = URL.parse(env.SB_MCP_URL?.trim() ?? "");
-  if (
-    !url ||
-    !["http:", "https:"].includes(url.protocol) ||
-    url.username ||
-    url.password ||
-    url.hash
-  ) {
-    throw new Error("Set SB_MCP_URL to the full HTTP(S) MCP endpoint URL.");
-  }
+  const url = endpointFrom(env);
   const tokenFile = env.SB_MCP_TOKEN_FILE?.trim();
   if (!tokenFile) {
     throw new Error(
       "Set SB_MCP_TOKEN_FILE to a file containing the Bearer token.",
     );
   }
-  const token = await readToken(tokenFile, stderr);
-  return new StreamableHTTPClientTransport(url, {
-    requestInit: {
-      redirect: "error",
-      headers: { authorization: `Bearer ${token}` },
-    },
-  });
+  return httpTransport(url, await readToken(tokenFile, stderr));
 }
 
 async function callTool(client: Client, name: string, args: ToolArguments) {
@@ -140,6 +72,16 @@ export async function main(
     io.stderr.write(`${terminalMessage(message)}\n`);
     return code;
   };
+  if (argv[0] === "mcp") {
+    try {
+      return await runProxy(argv.slice(1), io);
+    } catch (error) {
+      return fail(
+        error instanceof UsageError ? 2 : 3,
+        `${(error as Error).message}`,
+      );
+    }
+  }
   let invocation: ReturnType<typeof parseCommand>;
   try {
     invocation = parseCommand(argv);
