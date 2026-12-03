@@ -31,7 +31,7 @@ of each version, not in this file.
 | The owner stays in control | Nothing enters the model without the owner's approval. |
 | Each agent sees only what its task needs | Notes carry domain tags; health and finance stay out of a coding session unless asked. |
 | Don't rebuild a commodity | Session memory comes from tools built for it, note editing from any Markdown editor, chat from apps that already speak MCP. |
-| Laptop first | One command runs it on the developer's machine; a server install is supported, not required. |
+| Runs where you are | A local install (one command on your own computer) and a server install (Docker) are both supported; the local install ships in v1.0. |
 | One home per datum | Notes in Git are the source; the decision graph is derived and can be rebuilt; structured data in SQLite. |
 | Boring technology where possible | New dependencies need a reason in the pull request. |
 
@@ -86,7 +86,7 @@ flowchart LR
 
 | Version | Outcome for the owner | Horizon | Size |
 | --- | --- | --- | --- |
-| v0.1 | Every coding session starts with my decisions and principles, and agents propose new ones that I approve. | Now | L (~50–60 h) |
+| v0.1 | Every coding session starts with my decisions and principles, and agents propose new ones that I approve. Ships in three slices (v0.1.0–v0.1.2). | Now | L (~40–50 h) |
 | v0.2 | Agents know my goals and priorities, see only the domains their task needs, and every read and write is recorded. | Next | M (~35–45 h) |
 | v0.3 | The model knows what I understand and what I am still learning, checked with short questions. | Later | M (~35–45 h) |
 | v0.4 | I see and curate my model from any device. | Later | M (~40–50 h) |
@@ -108,16 +108,28 @@ already knows the decisions and principles that apply. When the owner makes a
 new decision in a session, the agent proposes it, and the owner approves it
 with `sb inbox` ([ADR-0014](adr/0014-brief-in-mcp-instructions.md)).
 
+**Slices.** v0.1 ships as three releases, ordered by need. The read loop
+(agents read the owner's decisions) comes first because it is useful on its
+own; the write loop (agents propose, the owner approves) only pays off once
+agents read what was approved. Each slice is tagged, deployed and used before
+the next one starts.
+
+| Slice | The owner can… | Must | Size |
+| --- | --- | --- | --- |
+| v0.1.0 · Agents read my decisions | start any MCP session with their decisions and principles already in context | #61, #66, `sb mcp` (#113), usage metric and `sb checkin` (#67), about 15 decisions written by hand | ~15–20 h |
+| v0.1.1 · Agents propose, I approve | grow the model without editing files | #62 with the #68 module extraction, #63, threat model for proposals (#44) | ~12–15 h |
+| v0.1.2 · Scale and proof | import existing decisions in bulk, and show that the brief changes choices | #64, #71 | ~10–12 h |
+
 **Must**
 
-- Decision and principle notes with a schema, including a status: active, superseded or revisited (#61).
-- Proposals, `memory_propose`, and approve or reject with a revision check (#62).
-- `sb inbox` to approve or reject proposals; approval is never an MCP tool (#63). In-session approval through MCP elicitation comes later as a fast path.
-- `sb import decisions` from the owner's ADRs and agent instruction and memory files (`AGENTS.md` and per-agent equivalents), as proposals (#64).
-- Session brief: a short brief per credential in the MCP `initialize` instructions, plus `brief_get` and memory search for detail (#66, [ADR-0014](adr/0014-brief-in-mcp-instructions.md)).
-- `sb mcp` stdio proxy that forwards the whole protocol, so the brief reaches stdio clients and host-specific bridges go away ([ADR-0018](adr/0018-stdio-proxy.md)).
-- Real usage metric, weekly `sb checkin` score, a one-command laptop run as an npm package on Node 24 (Docker stays the server install), and a quickstart from a clean machine (#67).
-- Brief evals: 10 fixed tasks with and without the brief, to check that agents choose more like the owner (#71).
+- v0.1.0: Decision and principle notes with a schema, including a status: active, superseded or revisited (#61).
+- v0.1.0: Session brief: a short brief per credential in the MCP `initialize` instructions, plus `brief_get` and memory search for detail (#66, [ADR-0014](adr/0014-brief-in-mcp-instructions.md)).
+- v0.1.0: `sb mcp` stdio proxy that forwards the whole protocol, so the brief reaches stdio clients and host-specific bridges go away (#113, [ADR-0018](adr/0018-stdio-proxy.md)). The current host bridge drops `initialize`, so without it the brief would not arrive.
+- v0.1.0: Real usage metric and weekly `sb checkin` score (#67), so adoption is measured from the first slice.
+- v0.1.1: Proposals, `memory_propose`, and approve or reject with a revision check (#62).
+- v0.1.1: `sb inbox` to approve or reject proposals; approval is never an MCP tool (#63). In-session approval through MCP elicitation comes later as a fast path.
+- v0.1.2: `sb import decisions` from the owner's ADRs and agent instruction and memory files (`AGENTS.md` and per-agent equivalents), as proposals (#64).
+- v0.1.2: Brief evals: 10 fixed tasks with and without the brief, to check that agents choose more like the owner (#71).
 
 **Should**
 
@@ -126,8 +138,7 @@ with `sb inbox` ([ADR-0014](adr/0014-brief-in-mcp-instructions.md)).
   (#68, [ADR-0016](adr/0016-in-process-modules.md)). Extract it inside #62, when proposals
   become the second consumer, rather than designing it ahead with one; it
   serves no v0.1 exit criterion on its own.
-- Derived decision graph, rebuilt from notes (#65).
-- Full-text index of notes (SQLite FTS5), derived and rebuildable, for ranked search and the brief.
+- Full-text index of notes (SQLite FTS5), derived and rebuildable, for ranked search and the brief (#114), once search over the hand-written decisions is too slow or ranks badly.
 
 **Could**
 
@@ -135,16 +146,17 @@ with `sb inbox` ([ADR-0014](adr/0014-brief-in-mcp-instructions.md)).
 - Optional session-start hooks for agents that support them, each calling `brief_get`.
 
 **Operations and docs:** failure reporting and conflict paths on `/status`
-(#53), runbook and restore drill (#43), threat model for proposals and the
-brief (#44), and the owner's initial profile note (#30).
+(#53) and the runbook and restore drill (#43) before v0.1 closes; the threat
+model for proposals and the brief (#44) before v0.1.1 ships.
 
 **Won't (this version):** goals, the knowledge map, domain scoping, the web app, external plugins, new features for
 finance, tasks and projects (they stay as structured memory agents can
-read).
+read). Moved out: the derived decision graph (#65) to v0.3, where links
+between topics and decisions need it; the local install and a quickstart from a clean machine to v1.0.
 
 **Exit criteria**
 
-- Every Must ships and runs on the owner's laptop and on a server from a tagged image.
+- Every Must ships and runs on a server from a tagged image.
 - CI green; tests for proposal conflicts, brief size limits and import idempotency.
 - A restore drill that includes the new tables passes, and the runbook exists (#43).
 - Brief evals show a higher match rate with the brief than without it.
@@ -200,6 +212,7 @@ still learning, measured with short checks, so agents
 explain at the right level and skip what the owner already knows.
 
 - **Must:** a knowledge map (topics and claims, each with a level and its evidence); short checks an agent asks at a natural moment; level changes the owner approves; the map in the brief.
+- **Should:** derived decision graph, rebuilt from notes (#65), so topics link to the decisions that use them.
 - **Should:** spaced repetition for checks; links from topics to the decisions and notes that use them.
 - **Could:** import from course notes and study material.
 - **Exit:** the map covers the owner's active study and work topics, and checks are answered at least weekly for two consecutive weeks.
@@ -220,7 +233,7 @@ principles, goals and the knowledge map.
 **Outcome.** The repository is public under MIT, and a stranger can run it in
 under 15 minutes and understand why it is built this way.
 
-- **Must:** security review and threat model refresh; README with quickstart and demo; complete ADR set; SBOM and build provenance for images; OpenSSF Scorecard in CI; data export.
+- **Must:** a local install: one command runs it on your own computer as an npm package on Node 24, with Docker staying the server install (#67, moved from v0.1); a quickstart from a clean machine; security review and threat model refresh; README with quickstart and demo; complete ADR set; SBOM and build provenance for images; OpenSSF Scorecard in CI; data export.
 - **Should:** release automation from Conventional Commits; a short demo video of a briefed session and an approval.
 - **If still needed:** a policy engine beyond path effects (if [ADR-0012](adr/0012-path-effects.md) proves too coarse in the injection evals), preceded by an ADR comparing an in-house evaluator with [Cedar](https://www.cedarpolicy.com); external module plugins (if others ask to write modules).
 - **Exit:** a clean machine reaches a briefed agent session by following the quickstart; no open High security findings.

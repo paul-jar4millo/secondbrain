@@ -12,6 +12,10 @@ options considered, and the consequences. Format: [MADR](https://adr.github.io/m
 - Editorial edits (wording, links, typos, the status line, removing content
   that does not change the decision) are allowed. Each one adds or extends a
   dated `Edited:` line that says what changed. Git keeps the earlier text.
+- Write an ADR when the decision is near and expensive to reverse (the last
+  responsible moment), before the code. An ADR for a version that is not
+  "Now" stays `Proposed` until that version starts. Decisions that are cheap
+  to reverse go in the pull request description instead.
 - `Deferred` marks a decision postponed to a named version; it is re-decided
   there, usually by a new ADR.
 
