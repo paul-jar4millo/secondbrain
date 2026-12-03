@@ -125,7 +125,7 @@ starting moment, a coding session, happens many times a day.
 
 | Must | Should | Could | Won't (this version) |
 | --- | --- | --- | --- |
-| Built-in modules enabled in config (#68). Decision and principle notes with a schema (what, why, rejected options, date, source). Import from the owner's ADRs, `CLAUDE.md` files and memory files, as proposals. Proposals table and `memory_propose`. Approve and reject in the session and with `sb inbox`, with revision checks. Session-start brief through the Claude Code plugin, plus MCP search. Laptop-first run with one command. Days-used metric on `/status`. | A minimal derived graph: decisions linked to the principles and projects they touch, rebuilt from notes. Measurements table, read-only for agents. | Brief tuned per project (repository path → relevant decisions). | Goals, the knowledge map, scoping policies, other agents than Claude Code, the web app, external plugins, background runs. |
+| Built-in modules enabled in config (#68). Decision and principle notes with a schema (what, why, rejected options, date, source). Import from the owner's ADRs, `CLAUDE.md` files and memory files, as proposals. Proposals table and `memory_propose`. Approve and reject in the session and with `sb inbox`, with revision checks. Session-start brief through the Claude Code plugin, plus MCP search. Laptop-first run with one command. Days-used metric on `/status`. | A minimal derived graph: decisions linked to the principles and projects they touch, rebuilt from notes. | Brief tuned per project (repository path → relevant decisions). | Goals, the knowledge map, scoping policies, other agents than Claude Code, the web app, external plugins, background runs. |
 
 **Epics and issues.**
 
@@ -133,8 +133,8 @@ starting moment, a coding session, happens many times a day.
   - `refactor(server)` (#68): built-in `Module` interface (MCP tools, CLI commands, migrations, policy actions); notes, finance, tasks and projects move behind it; `SB_MODULES` enables them. External plugins wait for v1.0.
 - **E1 · Decisions and principles model**
   - `feat(data)` (#61): note schema for decisions and principles in front matter, validated with Zod; the vault stays plain Markdown.
-  - `feat(cli)` (#64): `sb import decisions` reads ADRs, `CLAUDE.md` and memory files from paths the owner passes and creates proposals, never direct writes.
-  - `feat(runner)` (#65): derived decision graph, rebuilt from notes on start and on write (Should).
+  - `feat(runner)` (#64): `sb import decisions` reads ADRs, `CLAUDE.md` and memory files from paths the owner passes and creates proposals, never direct writes.
+  - `feat(data)` (#65): derived decision graph, rebuilt from notes on start and on write (Should).
 - **E2 · Proposals and approval**
   - `feat(data)` (#62, replaces #33–#35): `proposals` table (kind, target, payload or diff, base revision, status, actor, source).
   - `feat(mcp)` (#62): `memory_propose`; agent credentials have no direct write to decision, principle or profile notes.
@@ -145,7 +145,6 @@ starting moment, a coding session, happens many times a day.
   - `feat(mcp)` (#66): `brief_get` and `memory_search` tools (SQLite FTS5).
   - `feat(plugin)` (#66): the Claude Code plugin (#58) adds a `SessionStart` hook that injects the brief.
   - Owner task (#30): write the initial profile note.
-  - `feat(data)` (#31): `measurements` table and MCP tools (Should; owner-only writes).
 - **E4 · Laptop first**
   - `feat(server)` (#67): one command runs the server on a laptop (`npx` or one Docker command) with a local vault and SQLite; Proxmox stays a supported deployment.
   - `docs`: quickstart from a clean machine to a briefed Claude Code session.
@@ -193,7 +192,7 @@ them down.
 
 | Must | Should | Could | Won't |
 | --- | --- | --- | --- |
-| Goals and priorities notes (year, quarter, week) in the brief. Task-relevant scoping: a policy decision point per agent and task ([ADR-0004](adr/0004-policy-engine.md)) applied to reads as well as writes. Append-only audit log. agentmemory feed: scan session memory and propose decisions. | Plugins for Codex, Gemini CLI and Copilot. Policy dry-run ("what would this agent see?"). | Contradiction warnings ("this conflicts with a decision from March"). | Multiple users; external policy services. |
+| Goals and priorities notes (year, quarter, week) in the brief. Task-relevant scoping: a policy decision point per agent and task ([ADR-0004](adr/0004-policy-engine.md)) applied to reads as well as writes. Append-only audit log. agentmemory feed: scan session memory and propose decisions. | Plugins for Codex, Gemini CLI and Copilot. Policy dry-run ("what would this agent see?"). Measurements table, read-only for agents (#31). | Contradiction warnings ("this conflicts with a decision from March"). | Multiple users; external policy services. |
 
 **Epics.**
 
