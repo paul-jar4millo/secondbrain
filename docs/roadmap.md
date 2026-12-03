@@ -67,8 +67,8 @@ Production has run on Proxmox CT 205 since 2026-11-24, released as **v0.0.1**:
 Merged since the release: the agent runtime stack, which runs one ACP agent
 inside an isolated sandbox container (#2, #7, #10), CLI `task run`, `task log`
 and recurrence flags (#8, #54), and an Agent Skills skill with a Claude Code
-plugin (#58). ADR-0007 records the chat-session spike for when the phone chat
-returns (v0.4).
+plugin (#58). ADR-0007 records the chat-session spike for when the chat
+returns in the web app (v0.4).
 
 ## 3. Roadmap at a glance
 
@@ -78,7 +78,7 @@ flowchart LR
   V1["v0.1<br/>My agents know how I decide<br/><b>NOW</b>"] --> V2
   V2["v0.2<br/>Agents weigh trade-offs my way<br/><b>NEXT</b>"] --> V3
   V3["v0.3<br/>It knows what I know<br/><b>LATER</b>"] --> V4
-  V4["v0.4<br/>From my phone<br/><b>LATER</b>"] --> V10
+  V4["v0.4<br/>The web app<br/><b>LATER</b>"] --> V10
   V10["v1.0<br/>Public release<br/><b>LATER</b>"] --> P["After 1.0<br/>office of agents · collaboration<br/>re-evaluated at v0.4 close"]
   classDef now fill:#1f6feb,color:#fff,stroke:#1f6feb
   classDef next fill:#8250df,color:#fff,stroke:#8250df
@@ -95,7 +95,7 @@ flowchart LR
 | v0.1 | Every coding session starts with my decisions and principles, and agents propose new ones that I approve. | Now | M (~40–50 h) | Dec 2026 – Jan 2027 |
 | v0.2 | Agents know my goals and priorities, see only what their task needs, and every read and write is audited. | Next | M (~40–50 h) | Feb – Mar 2027 |
 | v0.3 | The model knows what I understand and what I am still learning, checked with short questions. | Later | M (~35–45 h) | Apr – May 2027 |
-| v0.4 | I talk to an agent that knows me from my phone, at any hour. | Later | L (~50–60 h) | Jun – Jul 2027 |
+| v0.4 | I talk to an agent that knows me in a web app on any device, at any hour, with themes I pick. | Later | L (~50–60 h) | Jun – Jul 2027 |
 | v1.0 | Anyone can run it in minutes, read why it is built this way, and trust it. | Later | M (~30–40 h) | Aug – Sep 2027 |
 
 \* Windows assume **8 focused hours a week** with the allocation in §5. They
@@ -125,35 +125,37 @@ starting moment, a coding session, happens many times a day.
 
 | Must | Should | Could | Won't (this version) |
 | --- | --- | --- | --- |
-| Decision and principle notes with a schema (what, why, rejected options, date, source). Import from the owner's ADRs, `CLAUDE.md` files and memory files, as proposals. Proposals table and `memory_propose`. Approve and reject in the session and with `sb inbox`, with revision checks. Session-start brief through the Claude Code plugin, plus MCP search. Laptop-first run with one command. Days-used metric on `/status`. | A minimal derived graph: decisions linked to the principles and projects they touch, rebuilt from notes. Measurements table, read-only for agents. | Brief tuned per project (repository path → relevant decisions). | Goals, the knowledge map, scoping policies, other agents than Claude Code, the phone chat, background runs. |
+| Built-in modules enabled in config (#68). Decision and principle notes with a schema (what, why, rejected options, date, source). Import from the owner's ADRs, `CLAUDE.md` files and memory files, as proposals. Proposals table and `memory_propose`. Approve and reject in the session and with `sb inbox`, with revision checks. Session-start brief through the Claude Code plugin, plus MCP search. Laptop-first run with one command. Days-used metric on `/status`. | A minimal derived graph: decisions linked to the principles and projects they touch, rebuilt from notes. Measurements table, read-only for agents. | Brief tuned per project (repository path → relevant decisions). | Goals, the knowledge map, scoping policies, other agents than Claude Code, the web app, external plugins, background runs. |
 
 **Epics and issues.**
 
+- **E0 · Modules** (first, so new domains are built on it)
+  - `refactor(server)` (#68): built-in `Module` interface (MCP tools, CLI commands, migrations, policy actions); notes, finance, tasks and projects move behind it; `SB_MODULES` enables them. External plugins wait for v1.0.
 - **E1 · Decisions and principles model**
-  - `feat(data)`: note schema for decisions and principles in front matter, validated with Zod; the vault stays plain Markdown.
-  - `feat(cli)`: `sb import decisions` reads ADRs, `CLAUDE.md` and memory files from paths the owner passes and creates proposals, never direct writes.
-  - `feat(runner)`: derived decision graph, rebuilt from notes on start and on write (Should).
+  - `feat(data)` (#61): note schema for decisions and principles in front matter, validated with Zod; the vault stays plain Markdown.
+  - `feat(cli)` (#64): `sb import decisions` reads ADRs, `CLAUDE.md` and memory files from paths the owner passes and creates proposals, never direct writes.
+  - `feat(runner)` (#65): derived decision graph, rebuilt from notes on start and on write (Should).
 - **E2 · Proposals and approval**
-  - `feat(data)` (#33): `proposals` table (kind, target, payload or diff, base revision, status, actor, source).
-  - `feat(mcp)` (#34): `memory_propose`; agent credentials have no direct write to decision, principle or profile notes.
-  - `feat(server)` (#35): approve and reject with a revision check, so a stale proposal fails with `CONFLICT`.
-  - `feat(cli)`: `sb inbox` lists pending proposals with a diff; approve, reject, or edit and approve.
+  - `feat(data)` (#62, replaces #33–#35): `proposals` table (kind, target, payload or diff, base revision, status, actor, source).
+  - `feat(mcp)` (#62): `memory_propose`; agent credentials have no direct write to decision, principle or profile notes.
+  - `feat(server)` (#62): approve and reject with a revision check, so a stale proposal fails with `CONFLICT`.
+  - `feat(cli)` (#63): `sb inbox` lists pending proposals with a diff; approve, reject, or edit and approve.
 - **E3 · Recall in the session**
-  - `feat(runner)` (#32, re-scoped): brief assembly: principles plus the decisions most relevant to the current repository, with a size budget and truncation that are tested.
-  - `feat(mcp)`: `memory_brief` and `memory_search` tools (SQLite FTS5).
-  - `feat(plugin)`: the Claude Code plugin (#58) adds a `SessionStart` hook that injects the brief.
+  - `feat(runner)` (#66, replaces #32): brief assembly: principles plus the decisions most relevant to the current repository, with a size budget and truncation that are tested.
+  - `feat(mcp)` (#66): `brief_get` and `memory_search` tools (SQLite FTS5).
+  - `feat(plugin)` (#66): the Claude Code plugin (#58) adds a `SessionStart` hook that injects the brief.
   - Owner task (#30): write the initial profile note.
   - `feat(data)` (#31): `measurements` table and MCP tools (Should; owner-only writes).
 - **E4 · Laptop first**
-  - `feat(server)`: one command runs the server on a laptop (`npx` or one Docker command) with a local vault and SQLite; Proxmox stays a supported deployment.
+  - `feat(server)` (#67): one command runs the server on a laptop (`npx` or one Docker command) with a local vault and SQLite; Proxmox stays a supported deployment.
   - `docs`: quickstart from a clean machine to a briefed Claude Code session.
 - **E5 · Operability**
-  - `feat(server)` (#42, re-scoped): days-used metric (last 14 days) on `/status`.
+  - `feat(server)` (#67, replaces #42): days-used metric (last 14 days) on `/status`.
   - `fix(server)` (#53): surface unexpected MCP and SQLite failures and conflict paths on `/status`.
   - `docs` (#43): runbook, backup scope including the new tables, and a restore drill.
   - `docs` (#44, re-scoped): threat model update for proposals and the session brief.
 
-**Moved to v0.4 (phone chat):** #27 (conversations and messages), #28
+**Moved to v0.4 (web app):** #27 (conversations and messages), #28
 (chat session manager), #29 (chat API with SSE), #36–#40 (PWA scaffold,
 chat screen, proposal card, Tailscale Serve access, Playwright smoke test),
 and #41 (worker and session status). They are not dropped: the chat returns
@@ -229,15 +231,16 @@ explain at the right level and skip what the owner already knows.
 
 ---
 
-### v0.4: From my phone (LATER)
+### v0.4: The web app (LATER)
 
-**Outcome.** From the phone, at any hour, the owner chats with a general agent
-that already knows them and approves its proposals there. This is the
+**Outcome.** In a web app that works on any device (desktop browser or
+phone, installable as a PWA), at any hour, the owner chats with a general
+agent that already knows them and approves its proposals there. This is the
 postponed v0.1 of the 2026-11-25 roadmap.
 
 - **Must:** conversations and messages with full-text search (#27); chat session manager (#28, [ADR-0007](adr/0007-chat-session-lifecycle.md)); chat API with Server-Sent Events (#29); Vite and React PWA (#36, [ADR-0005](adr/0005-web-stack.md)); chat screen (#37); proposal card with a diff (#38); web access through Tailscale Serve with owner identity (#39, [ADR-0003](adr/0003-private-pwa-over-tailnet.md)); Playwright smoke test (#40); worker and session status and alerts (#41).
-- **Should:** resume a conversation after a server restart; voice input through the browser.
-- **Exit:** used from the phone on at least 7 of 14 consecutive days.
+- **Should:** theme picker with JSON themes, the four Catppuccin flavors built in and user theme files (#69); resume a conversation after a server restart; voice input through the browser.
+- **Exit:** the web app is used on at least 7 of 14 consecutive days, from the phone at least once a week.
 
 ---
 
