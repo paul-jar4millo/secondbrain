@@ -54,9 +54,19 @@ const isoDate = z
     return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(text);
   }, "must be a real calendar date");
 
+// YAML reads `tags:` as null and `[2026]` as a number; both are fine tags.
+const tags = z.preprocess(
+  (value) => value ?? [],
+  z.array(
+    z
+      .union([z.string(), z.number(), z.boolean()])
+      .transform((tag) => String(tag)),
+  ),
+);
+
 const common = {
   status: z.enum(MODEL_NOTE_STATUSES),
-  tags: z.array(z.string()),
+  tags,
   updated: isoDate,
   supersedes: z.string().trim().min(1).optional(),
 };
@@ -67,27 +77,49 @@ const schemas = {
   principle: z.looseObject({ ...common, principle: statement }),
 };
 
-const FRONT_MATTER = /^﻿?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
+const FRONT_MATTER = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 
-function frontMatterOf(markdown: string): Record<string, unknown> | null {
-  const block = FRONT_MATTER.exec(markdown)?.[1];
-  if (block === undefined) return null;
+/** A `type:` line that names the model, read without a YAML parser. */
+const DECLARES_MODEL = /^\s*type\s*:\s*["']?\s*(?:decision|principle)\b/im;
+
+type FrontMatter =
+  | { kind: "none" }
+  | { kind: "unparseable"; declaresModel: boolean }
+  | { kind: "data"; data: Record<string, unknown> };
+
+function frontMatterOf(markdown: string): FrontMatter {
+  const BYTE_ORDER_MARK = 0xfeff;
+  const text =
+    markdown.charCodeAt(0) === BYTE_ORDER_MARK ? markdown.slice(1) : markdown;
+  const block = FRONT_MATTER.exec(text)?.[1];
+  if (block === undefined) return { kind: "none" };
   try {
     const data: unknown = parseYaml(block);
     return data !== null && typeof data === "object" && !Array.isArray(data)
-      ? (data as Record<string, unknown>)
-      : null;
+      ? { kind: "data", data: data as Record<string, unknown> }
+      : { kind: "none" };
   } catch {
-    // Unparseable front matter carries no readable type, so the note is
-    // outside the model.
-    return null;
+    return { kind: "unparseable", declaresModel: DECLARES_MODEL.test(block) };
   }
 }
 
+function modelKind(type: unknown): ModelNote["kind"] | null {
+  const kind = typeof type === "string" ? type.trim().toLowerCase() : null;
+  return kind === "decision" || kind === "principle" ? kind : null;
+}
+
 export function parseModelNote(markdown: string): ModelNoteParse {
-  const data = frontMatterOf(markdown);
-  const kind = data?.type;
-  if (data === null || (kind !== "decision" && kind !== "principle")) {
+  const frontMatter = frontMatterOf(markdown);
+  if (frontMatter.kind === "unparseable") {
+    // A note that says it is a decision must not slip past validation just
+    // because its YAML is broken (for example, a duplicated key).
+    return frontMatter.declaresModel
+      ? { ok: false, issues: "Front matter is not valid YAML" }
+      : { ok: true, note: null };
+  }
+  const data = frontMatter.kind === "data" ? frontMatter.data : null;
+  const kind = modelKind(data?.type);
+  if (data === null || kind === null) {
     return { ok: true, note: null };
   }
   const parsed =

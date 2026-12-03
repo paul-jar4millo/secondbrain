@@ -58,9 +58,45 @@ describe("parseModelNote", () => {
     ["no front matter", "# Just a note\n"],
     ["another type", decision("type: journal\nstatus: active")],
     ["an unclosed front matter block", "---\ntype: decision\n"],
-    ["front matter that is not YAML", "---\ntype: [decision\n---\n"],
+    ["front matter that is not YAML", "---\ntitle: [unclosed\n---\n"],
+    ["front matter after a blank line", `\n${decision("type: decision")}`],
   ])("treats a note with %s as outside the model", (_case, markdown) => {
     expect(parseModelNote(markdown)).toEqual({ ok: true, note: null });
+  });
+
+  it.each([
+    ["a duplicated key", `${validDecision}\ntags: [other]`],
+    [
+      "an unclosed list",
+      validDecision.replace("[engineering]", "[engineering"),
+    ],
+  ])(
+    "reports a decision whose front matter is not YAML (%s)",
+    (_case, frontMatter) => {
+      expect(parseModelNote(decision(frontMatter))).toEqual({
+        ok: false,
+        issues: expect.stringContaining("YAML"),
+      });
+    },
+  );
+
+  it("accepts a type written with other case or spaces", () => {
+    expect(
+      parseModelNote(
+        decision(validDecision.replace("type: decision", 'type: " Decision "')),
+      ),
+    ).toMatchObject({ ok: true, note: { kind: "decision" } });
+  });
+
+  it("reads empty and numeric tags as strings", () => {
+    expect(
+      parseModelNote(decision(validDecision.replace("[engineering]", ""))),
+    ).toMatchObject({ ok: true, note: { tags: [] } });
+    expect(
+      parseModelNote(
+        decision(validDecision.replace("[engineering]", "[2026, x]")),
+      ),
+    ).toMatchObject({ ok: true, note: { tags: ["2026", "x"] } });
   });
 
   it.each([

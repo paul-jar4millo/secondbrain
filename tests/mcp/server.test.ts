@@ -756,6 +756,7 @@ it("rejects an invalid decision note on write and names the field", async () => 
   const client = await connect();
   const decision = (statement: string) =>
     `---\ntype: decision\nstatus: active\ntags: []\nupdated: 2026-12-03\n${statement}---\n\n## Why\n`;
+  const before = git(notes, "rev-parse", "HEAD");
   const result = await client.callTool({
     name: "notes_write",
     arguments: {
@@ -771,7 +772,7 @@ it("rejects an invalid decision note on write and names the field", async () => 
       message: expect.stringContaining("decision"),
     },
   });
-  const before = git(notes, "rev-parse", "HEAD");
+  expect(git(notes, "rev-parse", "HEAD")).toBe(before);
   expect(git(notes, "status", "--porcelain")).toBe("");
   await call(client, "notes_write", {
     path: "02-domains/engineering/Use-SQLite.md",
