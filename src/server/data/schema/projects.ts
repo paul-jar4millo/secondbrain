@@ -7,7 +7,6 @@ import {
   text,
 } from "drizzle-orm/sqlite-core";
 import {
-  legacyIdCheck,
   positiveSafeIntegerCheck,
   textCheck,
   timestampCheck,
@@ -20,7 +19,6 @@ export const projects = sqliteTable(
   "projects",
   {
     id: integer().primaryKey(),
-    legacyId: text("legacy_id").unique(),
     title: text().notNull(),
     bodyMd: text("body_md").notNull(),
     status: text({ enum: projectStatuses }).notNull().default("active"),
@@ -30,7 +28,6 @@ export const projects = sqliteTable(
   },
   (table) => [
     check("projects_id", positiveSafeIntegerCheck(table.id)),
-    check("projects_legacy_id", legacyIdCheck(table.legacyId)),
     check("projects_title", titleCheck(table.title)),
     check("projects_body_md", textCheck(table.bodyMd)),
     check("projects_status", sql`${table.status} IN ('active', 'archived')`),

@@ -8,7 +8,6 @@ import {
 } from "drizzle-orm/sqlite-core";
 import {
   dayCheck,
-  legacyIdCheck,
   positiveSafeIntegerCheck,
   textCheck,
   timestampCheck,
@@ -23,7 +22,6 @@ export const tasks = sqliteTable(
   "tasks",
   {
     id: integer().primaryKey(),
-    legacyId: text("legacy_id").unique(),
     projectId: integer("project_id").references(() => projects.id, {
       onDelete: "restrict",
     }),
@@ -42,7 +40,6 @@ export const tasks = sqliteTable(
   },
   (table) => [
     check("tasks_id", positiveSafeIntegerCheck(table.id)),
-    check("tasks_legacy_id", legacyIdCheck(table.legacyId)),
     check("tasks_title", titleCheck(table.title)),
     check("tasks_body_md", textCheck(table.bodyMd)),
     check(

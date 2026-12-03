@@ -1,8 +1,6 @@
 # sb CLI reference
 
-`sb` is the command-line client for the [MCP server](mcp.md). The import
-commands are the exception: they run offline (see
-[Import legacy data](import-legacy-data.md)).
+`sb` is the command-line client for the [MCP server](mcp.md).
 
 ## Setup
 

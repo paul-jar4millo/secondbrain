@@ -14,7 +14,6 @@ import {
   titleSchema,
 } from "./shared.js";
 
-const legacyId = z.string().min(1).max(500).optional();
 const kinds = ["installment", "recurring", "pending"] as const;
 const minorPattern = /^(0|[1-9][0-9]{0,18})$/;
 const minor = z
@@ -50,7 +49,6 @@ export const activeFinanceRecordSchema = z.discriminatedUnion("kind", [
   z
     .strictObject({
       kind: z.literal("installment"),
-      legacyId,
       label: titleSchema,
       accountId: idSchema.optional(),
       months: z.int().positive(),
@@ -66,7 +64,6 @@ export const activeFinanceRecordSchema = z.discriminatedUnion("kind", [
     ),
   z.strictObject({
     kind: z.literal("recurring"),
-    legacyId,
     label: titleSchema,
     accountId: idSchema.optional(),
     amountMinor: positiveMinor,
@@ -77,7 +74,6 @@ export const activeFinanceRecordSchema = z.discriminatedUnion("kind", [
   }),
   z.strictObject({
     kind: z.literal("pending"),
-    legacyId,
     label: titleSchema,
     movement: pendingMovementSchema,
   }),
