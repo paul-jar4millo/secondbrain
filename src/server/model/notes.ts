@@ -1,0 +1,116 @@
+import { parse as parseYaml } from "yaml";
+import { z } from "zod";
+
+/**
+ * Decision and principle notes: the model of the owner (ADR-0008).
+ *
+ * A note is part of the model when its front matter says `type: decision` or
+ * `type: principle`, wherever it lives in the vault. The schema is in
+ * docs/model-of-you.md.
+ */
+
+export const MODEL_NOTE_STATUSES = [
+  "active",
+  "draft",
+  "pending",
+  "archived",
+  "superseded",
+] as const;
+
+export interface ModelNote {
+  kind: "decision" | "principle";
+  /** The one-line decision or principle that the brief shows. */
+  statement: string;
+  status: (typeof MODEL_NOTE_STATUSES)[number];
+  tags: string[];
+  /** Date of the last change, `YYYY-MM-DD`. */
+  updated: string;
+  /** Name of the note this one replaces. */
+  supersedes?: string;
+}
+
+/**
+ * Never throws: a reader skips invalid notes and reports them, and a writer
+ * rejects them. `note` is null for notes outside the model.
+ */
+export type ModelNoteParse =
+  | { ok: true; note: ModelNote | null }
+  | { ok: false; issues: string };
+
+const MAX_STATEMENT_LENGTH = 300;
+
+const statement = z
+  .string()
+  .trim()
+  .min(1)
+  .max(MAX_STATEMENT_LENGTH)
+  .refine((text) => !/[\r\n]/.test(text), "must be a single line");
+
+const isoDate = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "must be a date as YYYY-MM-DD")
+  .refine((text) => {
+    const date = new Date(`${text}T00:00:00Z`);
+    return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(text);
+  }, "must be a real calendar date");
+
+const common = {
+  status: z.enum(MODEL_NOTE_STATUSES),
+  tags: z.array(z.string()),
+  updated: isoDate,
+  supersedes: z.string().trim().min(1).optional(),
+};
+
+// Loose objects: vault notes carry other properties (policy, role...).
+const schemas = {
+  decision: z.looseObject({ ...common, decision: statement }),
+  principle: z.looseObject({ ...common, principle: statement }),
+};
+
+const FRONT_MATTER = /^﻿?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
+
+function frontMatterOf(markdown: string): Record<string, unknown> | null {
+  const block = FRONT_MATTER.exec(markdown)?.[1];
+  if (block === undefined) return null;
+  try {
+    const data: unknown = parseYaml(block);
+    return data !== null && typeof data === "object" && !Array.isArray(data)
+      ? (data as Record<string, unknown>)
+      : null;
+  } catch {
+    // Unparseable front matter carries no readable type, so the note is
+    // outside the model.
+    return null;
+  }
+}
+
+export function parseModelNote(markdown: string): ModelNoteParse {
+  const data = frontMatterOf(markdown);
+  const kind = data?.type;
+  if (data === null || (kind !== "decision" && kind !== "principle")) {
+    return { ok: true, note: null };
+  }
+  const parsed =
+    kind === "decision"
+      ? schemas.decision
+          .transform((note) => ({ ...note, statement: note.decision }))
+          .safeParse(data)
+      : schemas.principle
+          .transform((note) => ({ ...note, statement: note.principle }))
+          .safeParse(data);
+  if (!parsed.success) {
+    return { ok: false, issues: z.prettifyError(parsed.error) };
+  }
+  const { statement, status, tags, updated, supersedes } = parsed.data;
+  return {
+    ok: true,
+    note: {
+      kind,
+      statement,
+      status,
+      tags,
+      updated,
+      ...(supersedes !== undefined && { supersedes }),
+    },
+  };
+}

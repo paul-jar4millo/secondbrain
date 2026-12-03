@@ -22,6 +22,7 @@ facts you look up, and explanation for why the system is built this way.
 | --- | --- |
 | [MCP server](mcp.md) | Credential roster, scopes, host and origin settings, finance tools |
 | [sb CLI](cli.md) | Commands, flags, and exit codes |
+| [Decision and principle notes](model-of-you.md) | The front-matter schema of the model and how it is validated |
 | [`.env.example`](../.env.example) | Every environment variable the server, CLI, and Compose read |
 
 ## Explanation

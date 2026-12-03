@@ -31,6 +31,7 @@ import {
   updateTask,
   updateTaskSchema,
 } from "../server/data/tasks.js";
+import { parseModelNote } from "../server/model/notes.js";
 import type { NotesView, ScopedNotes } from "../server/notes/index.js";
 import type { StatusSnapshot } from "../server/status.js";
 import {
@@ -160,9 +161,18 @@ export function createTools({ db, notes, getStatus }: ToolDependencies) {
       notes_write: tool(
         "notes:write",
         write({ destructive: true, idempotent: true }),
-        "Create or replace a note and commit it with your role as author. Pass the hash from notes_read as expectedHash, or null to create a new note. On CONFLICT, read the note again, merge your change, and retry.",
+        "Create or replace a note and commit it with your role as author. Pass the hash from notes_read as expectedHash, or null to create a new note. On CONFLICT, read the note again, merge your change, and retry. A note with type: decision or type: principle must have status, tags, updated (YYYY-MM-DD) and a one-line decision or principle, or the write fails with VALIDATION_ERROR naming the field.",
         notesWriteSchema,
         async ({ path, markdown, expectedHash }, credential) => {
+          // Strict on write: an invalid decision or principle never reaches
+          // the vault through the server.
+          const model = parseModelNote(markdown);
+          if (!model.ok) {
+            throw new DataError(
+              "VALIDATION_ERROR",
+              `Invalid decision or principle front matter:\n${model.issues}`,
+            );
+          }
           const note = await notesFor(credential).writeWithCommit(
             path,
             markdown,
