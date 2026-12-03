@@ -9,6 +9,13 @@ fixes (see [docs/engineering-practices.md](docs/engineering-practices.md#5-relea
 
 ## [Unreleased]
 
+### Added
+
+- While notes sync is paused on a conflict, `/status`, `sb status` and
+  `status_get` show the local and upstream commit IDs and the number of
+  conflicting paths in the `notes` component's `details`. Note paths are
+  never included.
+
 ### Fixed
 
 - Closing a finance account that still holds a balance is refused with

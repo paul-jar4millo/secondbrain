@@ -82,6 +82,8 @@ describe("createServerRuntime", () => {
       SB_LOG_LEVEL: "silent",
     });
 
+    let localHead = "";
+    let remoteHead = "";
     const runtime1 = await createServerRuntime({
       config,
       logger: createLogger("silent"),
@@ -111,6 +113,8 @@ describe("createServerRuntime", () => {
       await git(other, "add", "shared.md");
       await git(other, "commit", "-m", "Remote edit");
       await git(other, "push", "origin", "main");
+      localHead = await git(local, "rev-parse", "HEAD");
+      remoteHead = await git(other, "rev-parse", "HEAD");
 
       let phaseBeforeAbort: string | undefined;
       const runGit = NotesGit.prototype.run;
@@ -137,9 +141,18 @@ describe("createServerRuntime", () => {
       expect(paused.json()).toMatchObject({
         overall: "paused",
         components: {
-          [NOTES_COMPONENT]: { state: "paused", code: "conflict" },
+          [NOTES_COMPONENT]: {
+            state: "paused",
+            code: "conflict",
+            details: {
+              localOid: localHead,
+              upstreamOid: remoteHead,
+              conflictingPathCount: 1,
+            },
+          },
         },
       });
+      expect(paused.body).not.toContain("shared.md");
     } finally {
       await runtime1.close();
     }
@@ -163,7 +176,11 @@ describe("createServerRuntime", () => {
       expect(afterRestart.json()).toMatchObject({
         overall: "paused",
         components: {
-          [NOTES_COMPONENT]: { state: "paused", code: "conflict" },
+          [NOTES_COMPONENT]: {
+            state: "paused",
+            code: "conflict",
+            details: { localOid: localHead, upstreamOid: remoteHead },
+          },
         },
       });
 

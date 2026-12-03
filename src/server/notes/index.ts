@@ -66,7 +66,8 @@ export type SyncCode =
 /**
  * The sync state given to observers. `lastError` uses fixed summaries and
  * never carries Git output, remote URLs or note paths, so it can
- * go to `/status` and alerts. Conflicting paths are only available through
+ * go to `/status`. A conflict adds commit IDs and a path count only;
+ * the paths themselves are only available through
  * `NotesStore.conflictingPaths`.
  */
 export interface SyncState {
@@ -85,6 +86,10 @@ export interface SyncState {
   readonly issueSince?: string;
   /** Upstream OID that triggered the latched conflict pause, when persisted. */
   readonly conflictUpstreamOid?: string;
+  /** Local HEAD that failed to rebase onto `conflictUpstreamOid`. */
+  readonly conflictLocalOid?: string;
+  /** Number of conflicting paths; unknown after a restart. */
+  readonly conflictingPathCount?: number;
   /** Set when the state change callback threw or rejected for this state. */
   readonly observerFailed?: true;
 }
@@ -457,6 +462,12 @@ export class NotesStore {
         ...(previous.conflictUpstreamOid !== undefined && {
           conflictUpstreamOid: previous.conflictUpstreamOid,
         }),
+        ...(previous.conflictLocalOid !== undefined && {
+          conflictLocalOid: previous.conflictLocalOid,
+        }),
+        ...(previous.conflictingPathCount !== undefined && {
+          conflictingPathCount: previous.conflictingPathCount,
+        }),
       });
     }
     this.#persistOutcome(next, outcome, attemptAt);
@@ -487,6 +498,8 @@ export class NotesStore {
         lastSuccessAt,
         code: "conflict",
         lastError: summaries.conflict,
+        conflictLocalOid: outcome.preRebaseOid,
+        conflictingPathCount: outcome.paths.length,
         ...(this.#db !== undefined && {
           issueSince,
           conflictUpstreamOid: outcome.upstreamOid,
@@ -521,6 +534,9 @@ export class NotesStore {
         }),
         ...(this.#persisted.conflictUpstreamOid !== null && {
           conflictUpstreamOid: this.#persisted.conflictUpstreamOid,
+        }),
+        ...(this.#persisted.preRebaseOid !== null && {
+          conflictLocalOid: this.#persisted.preRebaseOid,
         }),
       };
     }

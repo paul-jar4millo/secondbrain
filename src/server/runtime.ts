@@ -41,6 +41,7 @@ export function syncStateToComponentReport(
           state.lastError ??
           "Notes sync stopped on a rebase conflict; resolve it, then resume",
         ...(state.issueSince !== undefined && { since: state.issueSince }),
+        details: conflictDetails(state),
       };
     case "blocked":
       return {
@@ -69,6 +70,15 @@ export function syncStateToComponentReport(
           : "Notes ready",
       };
   }
+}
+
+/** Commit IDs and a count only: enough to find the conflict, no note paths. */
+function conflictDetails(state: SyncState): Record<string, unknown> {
+  return {
+    localOid: state.conflictLocalOid ?? null,
+    upstreamOid: state.conflictUpstreamOid ?? null,
+    conflictingPathCount: state.conflictingPathCount ?? null,
+  };
 }
 
 export async function createServerRuntime(
