@@ -92,3 +92,16 @@ The other ASI entries are reviewed in the full v0.2 analysis.
 | --- | --- | --- |
 | Prompts with profile and health data are processed by the model provider | No local model matches the harness quality; the owner accepts the provider's data terms. | A local model is good enough for the general agent. |
 | Single host, no high availability | Personal system; RTO of 2 hours is acceptable. | Downtime blocks daily use. |
+
+## Changes under ADR-0008 (planned, not built)
+
+[ADR-0008](adr/0008-model-of-you.md) changes where SecondBrain runs and what
+reaches agent prompts. None of the items below exists yet; each one gets its
+own threats and tests when it is built.
+
+| Change | New threat | Planned mitigation |
+| --- | --- | --- |
+| Laptop-first default; the server is optional | The memory sits on a developer laptop that can be lost or stolen, or that other local processes can read | Bind to loopback only; keep data under the user's profile; document disk encryption; give the server mode its own boundary review |
+| Session-start brief about the owner | Life data (health, finance, goals) reaches every agent prompt and the model provider | Scope each brief to the task and the agent's role; coding briefs exclude health and finance by default; set a size budget; log which notes went into each brief |
+| agentmemory feed (v0.2) | Session memory is untrusted input; a captured page or file can carry an indirect prompt injection | The feed only creates proposals that the owner approves; it never writes directly; proposals show their source |
+| One plugin per agent (Claude Code, Codex, Gemini, Copilot) | Plugins become a supply-chain surface: a tampered plugin or hook runs code inside the user's agent | Plugins ship from this repository only, pinned by version; hooks stay minimal and readable; releases are signed (v1.0 provenance) |
