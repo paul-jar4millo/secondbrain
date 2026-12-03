@@ -10,15 +10,8 @@
 #   raw.githubusercontent.com and objects.githubusercontent.com host arbitrary user-controlled
 #   files and release blobs and are omitted unless a specific role overrides SB_AGENT_EGRESS_ALLOWLIST_FILE.
 
-# Anthropic (Claude Code / claude-agent-acp)
-# - api.anthropic.com: Messages API inference endpoint
-# - claude.ai: Claude subscription OAuth login and token refresh
-# - platform.claude.com: Anthropic Console login and OAuth endpoint
-# - console.anthropic.com: legacy Anthropic Console OAuth redirect host
-api.anthropic.com
-claude.ai
-platform.claude.com
-console.anthropic.com
+# Provider hosts (model API, login) are not listed here. Each provider overlay
+# adds its own list (deploy/agents/providers/<name>/allowlist.txt).
 
 # npm registry
 # - registry.npmjs.org: Node.js / pnpm package metadata and tarballs for /workspace tasks

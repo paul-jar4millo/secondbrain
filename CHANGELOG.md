@@ -9,6 +9,22 @@ fixes (see [docs/engineering-practices.md](docs/engineering-practices.md#5-relea
 
 ## [Unreleased]
 
+### Changed
+
+- The agents sandbox has no default provider. `compose.agents.yml` builds a
+  base image without any agent adapter, login mountpoint or provider egress
+  host. Claude Code moved to an overlay that brings its adapter, login volume
+  and allowlist: replace `deploy/agents/provider-claude.yml` with
+  `deploy/agents/providers/claude/compose.yml` in `COMPOSE_FILE`, then
+  rebuild the agents image. The `agent-login-claude` volume is kept.
+- The runner no longer passes `CLAUDE_CONFIG_DIR` or `CODEX_HOME` to agents.
+  A local profile that needs one sets it in `agentCommand` with `env`, as
+  `deploy/agents/providers/claude/providers.json` does.
+- The server binds to `127.0.0.1` by default; exposure beyond the host is the
+  deployer's choice (ADR-0009, supersedes ADR-0003). `SB_PUBLISH_HOST` is
+  replaced by `SB_BIND_ADDR`; remove `SB_PUBLISH_HOST` from `.env` (an install
+  that set it to `127.0.0.1` keeps the same behavior).
+
 ### Removed
 
 - The one-time import of the previous version's vault and finance data
@@ -20,12 +36,6 @@ fixes (see [docs/engineering-practices.md](docs/engineering-practices.md#5-relea
   is pulled from `/status`, `status_get` and `sb status`; point an external
   monitor at `/status` to be paged. Remove those variables from `.env`.
 
-### Changed
-
-- The server binds to `127.0.0.1` by default; exposure beyond the host is the
-  deployer's choice (ADR-0009, supersedes ADR-0003). `SB_PUBLISH_HOST` is
-  replaced by `SB_BIND_ADDR`; remove `SB_PUBLISH_HOST` from `.env` (an install
-  that set it to `127.0.0.1` keeps the same behavior).
 
 ## [0.0.1] - 2026-11-25
 

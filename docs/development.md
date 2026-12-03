@@ -30,7 +30,7 @@ pnpm build
 
 In production, delegated runs start inside the separate `agents` container over
 the private Unix control socket (`SB_RUNNER_SOCKET`), where profiles name a
-`provider` (`claude` in v0.1–v0.2) instead of a local `agentCommand`. See
+`provider` (the one whose overlay is enabled) instead of a local `agentCommand`. See
 [Agents sandbox](deploy.md#agents-sandbox) for the combined
 Compose setup.
 

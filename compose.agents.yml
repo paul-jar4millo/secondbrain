@@ -3,6 +3,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.agents
+      # No provider; a provider overlay switches the target.
+      target: base
     image: secondbrain-mcp-agents:local
     init: true
     # deploy/agents/start.sh starts as root only to drop to the worker
@@ -45,8 +47,8 @@ services:
       - /tmp:rw,nosuid,nodev,mode=1777,size=512m
       - /home/agent/.cache:rw,nosuid,nodev,uid=10001,gid=10001,mode=0700,size=256m
       - /home/agent/.config:rw,nosuid,nodev,uid=10001,gid=10001,mode=0700,size=32m
-    # No provider login volume is mounted by default (fail-closed).
-    # Mount the Claude login volume via deploy/agents/provider-claude.yml for active roles.
+    # No provider login volume is mounted by default (fail-closed). A provider
+    # overlay (deploy/agents/providers/<name>/compose.yml) adds its own.
     volumes:
       - agent-workspace:/workspace
       # Worker control socket, shared only with the server (compose.server.yml).
@@ -101,6 +103,7 @@ services:
     volumes:
       - ./deploy/agents/squid.conf:/etc/squid/squid.conf:ro
       - ${SB_AGENT_EGRESS_ALLOWLIST_FILE:-./deploy/agents/allowlist.txt}:/etc/squid/allowlist.txt:ro
+      - ./deploy/agents/no-provider-allowlist.txt:/etc/squid/provider-allowlist.txt:ro
     networks:
       - agents-internal
       - agents-egress

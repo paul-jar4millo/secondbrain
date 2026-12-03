@@ -249,18 +249,19 @@ checkout (`SB_ENV_FILE`, `SB_CREDENTIALS_HOST_FILE`,
    }
    ```
 
-   `provider` is `claude` in v0.1–v0.2 (`deploy/agents/providers.json`), `cwd`
+   `provider` names the provider overlay you enable (here `claude`; see
+   [Providers](../deploy/agents/README.md#providers)), `cwd`
    is the agent's workspace inside the agents container under `/workspace`,
    and `permission` answers the agent's ACP permission requests (`reject` by
    default).
 
-3. **One combined stack.** Add `SB_ENV_FILE`, the compose files including the
-   Claude provider overlay, and absolute host paths for the secret files and
+3. **One combined stack.** Add `SB_ENV_FILE`, the compose files including
+   one provider overlay (Claude Code in this example), and absolute host paths for the secret files and
    runner directory to your external `.env`:
 
    ```sh
    SB_ENV_FILE=/srv/secondbrain/.env
-   COMPOSE_FILE=compose.yml:compose.agents.yml:deploy/agents/compose.server.yml:deploy/agents/provider-claude.yml
+   COMPOSE_FILE=compose.yml:compose.agents.yml:deploy/agents/compose.server.yml:deploy/agents/providers/claude/compose.yml
    SB_CREDENTIALS_HOST_FILE=/srv/secondbrain/credentials.json
    SB_GIT_CREDENTIALS_HOST_FILE=/srv/secondbrain/git-credentials
    SB_RUNNER_HOST_DIR=/srv/secondbrain/runner
@@ -283,7 +284,7 @@ checkout (`SB_ENV_FILE`, `SB_CREDENTIALS_HOST_FILE`,
    `:deploy/agents/compose.apparmor.yml` as the deploy/agents README shows.
 
 4. **Provider login, once.** The login lives in the provider's volume
-   (`agent-login-claude`) and survives restarts. Log in as the agent user
+   (`agent-login-claude` for Claude Code) and survives restarts. Log in as the agent user
    through the egress proxy:
 
    ```sh
@@ -312,7 +313,7 @@ checkout (`SB_ENV_FILE`, `SB_CREDENTIALS_HOST_FILE`,
 
    ```sh
    export SB_ENV_FILE=/srv/secondbrain/.env
-   export COMPOSE_FILE=compose.yml:compose.agents.yml:deploy/agents/compose.server.yml:deploy/agents/provider-claude.yml
+   export COMPOSE_FILE=compose.yml:compose.agents.yml:deploy/agents/compose.server.yml:deploy/agents/providers/claude/compose.yml
    bash tests/sandbox/check.sh
    ```
 

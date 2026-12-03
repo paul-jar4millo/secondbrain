@@ -23,29 +23,38 @@ Each layer has a distinct job, explicit assumptions, and a runtime verification 
 
 3. **Native agent sandboxes (`seccomp-bwrap.json` + optional `apparmor-bwrap`)**
    - Limits what commands executed by the agent can see and modify inside the container.
-   - `Dockerfile.agents` installs `bubblewrap` (`bwrap`), `socat`, and `@agentclientprotocol/claude-agent-acp` for Claude Code's native Linux sandbox (D4: Claude only in v0.1–v0.2; a second provider arrives in v0.3).
+   - The `base` stage of `Dockerfile.agents` installs `bubblewrap` (`bwrap`) and `socat`, which agent harnesses with a native Linux sandbox use. It installs no agent provider (see [Providers](#providers)).
    - [seccomp-bwrap.json](seccomp-bwrap.json) is derived from Moby's default seccomp profile and adds only the five syscalls strictly required by `bwrap 0.8.0` under `cap_drop: ALL` and `no-new-privileges:true`:
      - `clone` (with `CLONE_NEWTIME` still blocked, and `clone3` kept at `ENOSYS` so callers use arg-filtered `clone`)
      - `unshare` (bitmask-restricted exclusively to `CLONE_NEWNS|NEWCGROUP|NEWUTS|NEWIPC|NEWUSER|NEWPID|NEWNET`)
      - `mount`, `umount2`, `pivot_root` (rejected by the kernel outside an unprivileged child user namespace while `cap_drop: ALL` is active)
      - All other privileged syscalls (`sethostname`, `chroot`, `setns`, `bpf`, `ptrace`, `perf_event_open`, `mount_setattr`, `fsmount`, `fsopen`, `move_mount`, `open_tree`, etc.) remain denied.
-   - **Nested `/proc` constraint:** Docker masks sensitive `/proc/*` subpaths inside containers, so the Linux kernel intentionally rejects mounting a fresh `proc` filesystem (`bwrap --proc /proc`) from an unprivileged user namespace. Nested `bwrap` therefore reuses the already-masked `/proc` via `--ro-bind /proc /proc` (matching Claude Code's `enableWeakerNestedSandbox: true`) while still isolating mount, user, PID, network, IPC, and UTS namespaces and enforcing read-only filesystem views.
+   - **Nested `/proc` constraint:** Docker masks sensitive `/proc/*` subpaths inside containers, so the Linux kernel intentionally rejects mounting a fresh `proc` filesystem (`bwrap --proc /proc`) from an unprivileged user namespace. Nested `bwrap` therefore reuses the already-masked `/proc` via `--ro-bind /proc /proc` (for example Claude Code's `enableWeakerNestedSandbox: true`) while still isolating mount, user, PID, network, IPC, and UTS namespaces and enforcing read-only filesystem views.
    - **AppArmor-enforcing hosts (e.g. Ubuntu 24.04):** Stock `docker-default` denies `mount` and Ubuntu 24.04 restricts unprivileged `userns`. Load [apparmor-bwrap](apparmor-bwrap) (derived from `docker-default`, preserving all `/proc`, `/sys`, `ptrace`, and socket denials while adding `userns`, `mount`, `umount`, `pivot_root`, and `network unix`) and apply [compose.apparmor.yml](compose.apparmor.yml) instead of using `apparmor=unconfined` or lowering `kernel.apparmor_restrict_unprivileged_userns`.
    - **Proved by:** `tests/sandbox/check.sh` section 10 (live `bwrap --ro-bind / / --unshare-all true`, read-only filesystem enforcement inside `bwrap`, and negative tests confirming `unshare --time`, `bwrap --hostname`, and `chroot` remain blocked).
 
-## Provider credential separation
+## Providers
 
-The base `compose.agents.yml` mounts **no** provider login volume by default (fail-closed) and does not accept a blanket host-directory bind mount (`SB_AGENT_LOGIN_DIR`). `/home/agent/.agent-logins/claude` remains empty and read-only on the root filesystem, and `XDG_CONFIG_HOME` (`/home/agent/.config`) is mounted on ephemeral `tmpfs` so tasks cannot persist configuration across restarts.
+The sandbox has no default provider ([ADR-0010](../../docs/adr/0010-provider-neutral-agents.md)). `compose.agents.yml` builds the `base` stage of `Dockerfile.agents`, which holds the worker, `bwrap` and the tools every agent needs, an empty [providers.json](providers.json), no login mountpoint, and no provider hosts in the egress proxy ([no-provider-allowlist.txt](no-provider-allowlist.txt)).
 
-Provider login volume overlay (D4: Claude only in v0.1–v0.2):
+A provider is one folder under [providers/](providers/) and one image stage built `FROM base`. Its Compose overlay, `providers/<name>/compose.yml`, brings everything that provider needs:
 
-- [provider-claude.yml](provider-claude.yml) — mounts `agent-login-claude:/home/agent/.agent-logins/claude`
+| Piece | Where | Claude Code ([providers/claude](providers/claude/)) |
+| --- | --- | --- |
+| Adapter, pinned | Image stage in `Dockerfile.agents` | `claude` stage, `@agentclientprotocol/claude-agent-acp` |
+| Worker entry | `providers/<name>/providers.json`, copied into the stage | `claude` → `env CLAUDE_CONFIG_DIR=… claude-agent-acp` |
+| Login volume | Overlay `volumes` | `agent-login-claude` on `/home/agent/.agent-logins/claude` |
+| Egress hosts | `providers/<name>/allowlist.txt`, mounted as `/etc/squid/provider-allowlist.txt` | Anthropic API and login hosts |
 
-How the runner uses the volume:
+The launcher passes agents only a fixed set of environment variables, so a provider that needs its own (such as a config directory) sets it in its `providers.json` entry with `env`. One provider overlay runs per deployment; several providers in one sandbox waits until a second provider is needed.
 
-- Each role profile in `SB_RUNNER_PROFILES_FILE` declares a single `provider` (`claude` in v0.1–v0.2), which the worker maps to its executable through [providers.json](providers.json).
-- The stack starts with at most one provider overlay (`provider-claude.yml`), so its agents container only mounts the active provider's login volume.
-- **Proved by:** `tests/sandbox/check.sh` section 9 (at most one login volume is mounted and never written by the check; unmounted provider paths stay empty and read-only; synthetic Claude volume is isolated from unmounted containers). It runs unchanged against a stack with a provider overlay.
+To add a provider: add a stage to `Dockerfile.agents` that pins its ACP adapter, creates `/home/agent/.agent-logins/<name>` (owned by `10001:10001`, mode `0700`) and copies its `providers.json`; then add `providers/<name>/` with `compose.yml`, `providers.json` and `allowlist.txt`. CI runs [tests/sandbox/provider-check.sh](../../tests/sandbox/provider-check.sh) for every folder there.
+
+### Credential separation
+
+The base stack mounts **no** login volume (fail-closed) and does not accept a blanket host-directory bind mount (`SB_AGENT_LOGIN_DIR`). `/home/agent/.agent-logins` is read-only on the root filesystem, and `XDG_CONFIG_HOME` (`/home/agent/.config`) is on ephemeral `tmpfs` so tasks cannot persist configuration across restarts. Each role profile in `SB_RUNNER_PROFILES_FILE` names one `provider`, which the worker maps to its executable through `providers.json`.
+
+- **Proved by:** `tests/sandbox/check.sh` section 9 (at most one login volume is mounted and never written by the check; without a provider overlay the logins folder is read-only and no adapter is installed), and `tests/sandbox/provider-check.sh <name>` (the adapter runs as the agent user, a synthetic login volume is private and writable while an unmounted one stays empty and read-only, and Squid accepts the provider's allowlist).
 
 ## Worker and control socket
 
@@ -69,20 +78,16 @@ Agents reach MCP at `http://server:8787/mcp` on `agents-internal`. `server` is t
 
 ## Default allowlist rationale
 
-[allowlist.txt](allowlist.txt) permits only exact hostnames (no wildcards):
+[allowlist.txt](allowlist.txt) permits only exact hostnames (no wildcards). Provider hosts are not in it; each provider overlay adds its own list.
 
-| Host | Provider / purpose |
+| Host | Purpose |
 | --- | --- |
-| `api.anthropic.com` | Anthropic Messages API for `claude-agent-acp` / Claude Agent SDK |
-| `claude.ai` | Claude subscription OAuth login and token refresh |
-| `platform.claude.com` | Anthropic Console login and OAuth endpoint |
-| `console.anthropic.com` | Legacy Anthropic Console OAuth redirect host |
 | `registry.npmjs.org` | npm/pnpm package metadata and tarballs for `/workspace` tasks |
 | `github.com` | Git HTTPS clone, fetch, and push |
 | `api.github.com` | GitHub REST/GraphQL API for PR and issue workflows |
 | `codeload.github.com` | GitHub repository archive/tarball downloads |
 
-`raw.githubusercontent.com` and `objects.githubusercontent.com` are omitted from the default policy because they serve arbitrary user-controlled payloads and release blobs. Roles that do not need GitHub or npm can override `SB_AGENT_EGRESS_ALLOWLIST_FILE` with a narrower role-specific file.
+`raw.githubusercontent.com` and `objects.githubusercontent.com` are omitted from the default policy because they serve arbitrary user-controlled payloads and release blobs. Roles that do not need GitHub or npm can override `SB_AGENT_EGRESS_ALLOWLIST_FILE` with a narrower role-specific file, and `SB_AGENT_PROVIDER_ALLOWLIST_FILE` replaces a provider's list.
 
 ## Host requirements, running, and verifying
 
@@ -103,17 +108,18 @@ docker compose -f compose.agents.yml -f deploy/agents/compose.apparmor.yml up -d
 COMPOSE_FILE=compose.agents.yml:deploy/agents/compose.apparmor.yml bash tests/sandbox/check.sh
 ```
 
-To run with the Claude login volume:
+To run with a provider, for example Claude Code, add its overlay and check it:
 
 ```sh
-docker compose -f compose.agents.yml -f deploy/agents/provider-claude.yml up -d
+docker compose -f compose.agents.yml -f deploy/agents/providers/claude/compose.yml up -d --build
+bash tests/sandbox/provider-check.sh claude
 ```
 
 To run delegated tasks, merge the server, this sandbox and the server wiring (setup in [docs/deploy.md](../../docs/deploy.md#agents-sandbox)):
 
 ```sh
 docker compose -f compose.yml -f compose.agents.yml -f deploy/agents/compose.server.yml \
-  -f deploy/agents/provider-claude.yml up -d
+  -f deploy/agents/providers/claude/compose.yml up -d
 ```
 
 End-to-end check of that combined stack with synthetic data and a fake ACP agent (it also runs `check.sh`), on a disposable Docker host:
@@ -124,7 +130,7 @@ bash tests/sandbox/e2e.sh
 
 ## Updating allowlists and pinned digests
 
-- **Allowlist changes:** Edit [allowlist.txt](allowlist.txt) (or `SB_AGENT_EGRESS_ALLOWLIST_FILE`), reload Squid without restarting `agents`, and re-run `tests/sandbox/check.sh`:
+- **Allowlist changes:** Edit [allowlist.txt](allowlist.txt), a provider's `allowlist.txt`, or the files named by `SB_AGENT_EGRESS_ALLOWLIST_FILE` and `SB_AGENT_PROVIDER_ALLOWLIST_FILE`, reload Squid without restarting `agents`, and re-run `tests/sandbox/check.sh`:
   ```sh
   docker compose -f compose.agents.yml exec egress-proxy squid -k reconfigure -f /etc/squid/squid.conf
   ```
@@ -136,8 +142,8 @@ bash tests/sandbox/e2e.sh
 - **Globally routable private/LAN prefixes:** If a host's local LAN uses a globally routable IPv4 prefix (or IPv6 is re-enabled with a GUA prefix) outside the CIDRs in `squid.conf`, Squid's `blocked_dst` will not match it unless that prefix is added or blocked in host firewall rules for `agents-egress`.
 - **Squid DNS rebinding window:** Squid 6.14 checks all resolved A/AAAA addresses in `ipcache` at `http_access` evaluation time (`src/acl/DestinationIp.cc`). A compromised allowlisted domain returning `TTL=0` alternating records could still race between `http_access` and connect. Mitigation: keep the allowlist restricted to trusted exact hostnames; full connect-time IP enforcement would require proxy-scoped `nftables` egress rules or a custom Node `CONNECT` proxy.
 - **Opaque `CONNECT` tunnels:** Without `ssl_bump`, Squid governs destination `host:443` only, not TLS SNI/Host identity or HTTP request paths inside the tunnel. Allowed GitHub hosts can serve user-controlled repositories and accept writes if credentials are present inside a task.
-- **Build-time package drift:** Base and Squid images are pinned by digest and npm CLIs are pinned to exact top-level versions with `--ignore-scripts`, while Debian `apt` packages and npm transitive sub-dependencies still resolve from upstream repositories at image build time (no offline apt snapshot or separate CLI lockfile yet).
+- **Build-time package drift:** Base and Squid images are pinned by digest and provider adapters are pinned to exact top-level versions with `--ignore-scripts`, while Debian `apt` packages and npm transitive sub-dependencies still resolve from upstream repositories at image build time (no offline apt snapshot or separate CLI lockfile yet).
 - **Agents share one UID and the workspace:** every agent runs as `agent` (`10001`), so the processes of one run can signal each other, and all roles of a stack share `/workspace` and the active provider's login volume. One run at a time keeps this within a single task; a role that must not see another role's files or login needs its own stack.
 - **The launcher keeps three capabilities:** `CAP_SETUID`, `CAP_SETGID` and `CAP_KILL` stay with `worker.js launch` so it can start and stop agents under another UID. Agents cannot reach it, and it never runs agent code before dropping them; a flaw in the launcher itself could use them inside this container (the bounding set holds no others).
-- **Not yet run with real providers:** end-to-end Claude Code (`enableWeakerNestedSandbox: true`) task runs need a real login; see the owner smoke test in `docs/deploy.md`.
-- **Owner decision if nested `bwrap` is ever removed:** Keeping `seccomp-bwrap.json` preserves the two-layer sandbox. Dropping `bwrap` for Claude to rely on Docker alone requires owner approval.
+- **Not yet run with real providers:** end-to-end task runs need a real provider login; see the smoke test in `docs/deploy.md`.
+- **If nested `bwrap` is ever removed:** Keeping `seccomp-bwrap.json` preserves the two-layer sandbox. Relying on Docker alone removes the inner layer for every provider, so it needs its own decision record.

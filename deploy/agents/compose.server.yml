@@ -1,7 +1,7 @@
 # Connects the server (compose.yml) to the agents sandbox (compose.agents.yml)
 # so delegated runs start inside the agents container. Merge all three, plus
 # one provider overlay, as docs/deploy.md shows:
-#   COMPOSE_FILE=compose.yml:compose.agents.yml:deploy/agents/compose.server.yml:deploy/agents/provider-claude.yml
+#   COMPOSE_FILE=compose.yml:compose.agents.yml:deploy/agents/compose.server.yml:deploy/agents/providers/claude/compose.yml
 services:
   server:
     environment:
