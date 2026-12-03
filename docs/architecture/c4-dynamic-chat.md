@@ -11,7 +11,7 @@ sequenceDiagram
   participant S as Server
   participant DB as SQLite
   participant W as Agent worker
-  participant A as Agent (claude-agent-acp)
+  participant A as Agent (ACP adapter)
   participant N as Notes (Git)
 
   O->>S: POST /api/conversations/:id/messages

@@ -17,9 +17,9 @@ of each version, not in this file.
 1. **A model of you, not a log of sessions.** Decisions and their reasons,
    principles, goals and priorities, and what the owner knows. Session memory
    is left to tools built for it.
-2. **Inside the agents you already use.** Claude Code first, then Codex,
-   Gemini CLI and Copilot, over MCP. A session starts with a short brief about
-   the owner; a search tool gives more on demand.
+2. **Inside the agents you already use.** Any agent that speaks MCP, with no
+   provider first ([ADR-0010](adr/0010-provider-neutral-agents.md)). A session
+   starts with a short brief about the owner; a search tool gives more on demand.
 3. **Only you change it.** Agents propose memories; the owner approves them.
    Each agent sees only the domains its task needs.
 
@@ -39,8 +39,8 @@ of each version, not in this file.
 
 - **Success measure:** days per week with a memory search or an approved
   memory, plus a weekly 1–5 answer to "did my agents decide my way?"
-  (`sb checkin`). A served brief alone does not count, because the hook
-  serves one on every session.
+  (`sb checkin`). A served brief alone does not count, because a hook can
+  serve one on every session.
 - **Guardrails** (must not get worse):
   - zero memories written without the owner's approval;
   - zero lost or corrupted notes (Git sync conflicts stop sync and show on `/status`);
@@ -58,7 +58,7 @@ Released as **v0.0.1** and running on a home server since 2026-11-24:
 - `sb` CLI, `/status`, Compose deployment, GHCR
   images, CI with secret scanning.
 - Merged since: the sandboxed ACP agent runner (#2, #7, #10), `task run` and
-  `task log` (#8, #54), the Agent Skills skill and Claude Code plugin (#58),
+  `task log` (#8, #54), the Agent Skills skill and an optional plugin for one agent (#58),
   failure reporting on `/status` (#60, part of #53).
 
 ## 3. At a glance
@@ -100,7 +100,7 @@ Issues for "Later" versions are created when the version becomes "Next".
 
 ### v0.1 · My agents know how I decide · NOW
 
-**Outcome.** When the owner starts a coding session in Claude Code, the agent
+**Outcome.** When the owner starts a coding session in any MCP agent, the agent
 already knows the decisions and principles that apply. When the owner makes a
 new decision in a session, the agent proposes it, and the owner approves it on
 the spot or later with `sb inbox`.
@@ -111,8 +111,8 @@ the spot or later with `sb inbox`.
 - Decision and principle notes with a schema, including a status: active, superseded or revisited (#61).
 - Proposals, `memory_propose`, and approve or reject with a revision check (#62).
 - `sb inbox` and approval inside the session (#63).
-- `sb import decisions` from the owner's ADRs, `CLAUDE.md` files and memory files, as proposals (#64).
-- Session brief: `brief_get`, memory search, and a `SessionStart` hook in the Claude Code plugin (#66).
+- `sb import decisions` from the owner's ADRs and agent instruction and memory files (`AGENTS.md` and per-agent equivalents), as proposals (#64).
+- Session brief: `brief_get` and memory search over MCP; the server instructions and the skill tell any agent to call it at session start (#66).
 - Real usage metric, weekly `sb checkin` score, a one-command laptop run and a quickstart from a clean machine (#67).
 - Brief evals: 10 fixed tasks with and without the brief, to check that agents choose more like the owner (#71).
 
@@ -123,13 +123,13 @@ the spot or later with `sb inbox`.
 **Could**
 
 - A brief tuned per repository (repository path → relevant decisions).
+- Optional session-start hooks for agents that support them, each calling `brief_get`.
 
 **Operations and docs:** failure reporting and conflict paths on `/status`
 (#53), runbook and restore drill (#43), threat model for proposals and the
 brief (#44), and the owner's initial profile note (#30).
 
-**Won't (this version):** goals, the knowledge map, domain scoping, agents
-other than Claude Code, the web app, external plugins, new features for
+**Won't (this version):** goals, the knowledge map, domain scoping, the web app, external plugins, new features for
 finance, tasks and projects (they stay as structured memory agents can
 read).
 
@@ -162,7 +162,7 @@ domains their task needs, and every read and write is recorded.
 
 **Should**
 
-- Plugins for Codex, Gemini CLI and Copilot (MCP config, session brief, skill).
+- More optional per-agent adapters (hook, packaged MCP config) where an agent supports them.
 - Measurements table, read-only for agents (#31).
 - Dry-run: "what would this agent see?"
 

@@ -11,7 +11,7 @@ C4Context
 
   System(sb, "Second brain", "Private agent office: memory, sandboxed agents, policies")
 
-  System_Ext(desktop, "Desktop agents", "Claude Code and Codex on the owner's PC")
+  System_Ext(desktop, "Desktop agents", "Any MCP client on the owner's PC")
   System_Ext(provider, "Model providers", "Anthropic and, from v0.3, OpenAI")
   System_Ext(gitremote, "Git remote", "Private notes repository on any Git host")
 

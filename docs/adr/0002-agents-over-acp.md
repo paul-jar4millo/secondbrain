@@ -1,6 +1,6 @@
 # 0002. Run agents through ACP, Claude Code first
 
-- Status: Accepted
+- Status: Accepted; the "Claude Code first" part is superseded by [ADR-0010](0010-provider-neutral-agents.md)
 - Date: 2026-11-25
 - Edited: 2026-12-03 (product comparisons and the provider schedule removed; drivers restated as criteria; the decision is unchanged)
 
