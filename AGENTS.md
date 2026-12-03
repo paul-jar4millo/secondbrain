@@ -27,8 +27,8 @@ Format: `<type>(<optional-scope>)!: <description>`
 
 - Types: `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`,
   `build`, `ci`, `chore`, `revert`.
-- Scope: lowercase, optional, the area touched (`mcp`, `server`, `runner`,
-  `cli`, `bot`, `data`, `sandbox`).
+- Scope: lowercase, optional, the area touched (`mcp`, `server`, `cli`,
+  `data`, `notes`, `docs`).
 - `!` marks a breaking change; explain it in a `BREAKING CHANGE:` footer.
 - Description: imperative mood, lowercase start, no final period, subject at
   most 72 characters. A blank line separates subject and body.

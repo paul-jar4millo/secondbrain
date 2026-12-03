@@ -27,18 +27,14 @@ per trust boundary, plus the
 flowchart LR
   subgraph T0["Owner devices"]
     P["Browser (web app)"]
-    PC["CLI, desktop agents"]
+    PC["sb CLI"]
+    A["The owner's agents (MCP clients)"]
   end
   subgraph T1["Docker host: server network"]
     E["Deployer's edge (optional)"]
     S["Server"]
     DB[("SQLite")]
     N[("Notes")]
-  end
-  subgraph T2["Docker host: agents-internal network"]
-    W["Worker"]
-    A["Agent process"]
-    X["Egress proxy"]
   end
   subgraph T3["Internet"]
     M["Model provider"]
@@ -48,16 +44,16 @@ flowchart LR
   PC -- "MCP + bearer token" --> E
   S --> DB
   S --> N
-  S -- "Unix socket" --> W --> A
-  A -- "MCP + role token" --> S
-  A --> X -- "allowlisted HTTPS" --> M
+  A -- "MCP + role token" --> E
+  A -- "prompts with what it read" --> M
   N -- "Git over HTTPS" --> G
 ```
 
-The two boundaries that matter most: **B1**, between the agent process and
-the server (the agent is untrusted: it acts on model output that may be
-steered by injected content), and **B2**, the data that leaves for the model
-provider.
+The two boundaries that matter most: **B1**, between an agent and the server
+(the agent is untrusted: it acts on model output that may be steered by
+injected content), and **B2**, the data an agent reads and then sends to its
+model provider. The server starts no agents
+([ADR-0011](adr/0011-remove-server-run-agents.md)), so B1 is the only way in.
 
 ## STRIDE for the v0.1 surfaces
 
@@ -70,7 +66,6 @@ provider.
 | T5 | Sensitive data in logs or `/status` | Information disclosure | pino redaction extended to message bodies; logs carry ids, not content. | v0.1 |
 | T6 | A runaway session consumes quota or CPU | Denial of service | Idle timeout, one session per conversation, container CPU and memory limits, run budget. | v0.1 |
 | T7 | No record of who approved what | Repudiation | Proposals keep actor, approver, and timestamps; full audit log in v0.2. | v0.1 → v0.2 |
-| T8 | Agent escapes to the LAN or the host | Elevation of privilege | Sandbox container (non-root, read-only rootfs, no capabilities), internal network, proxy blocks private ranges (PR #2). | v0.1 |
 
 ## Agentic risks (OWASP ASI)
 
@@ -78,10 +73,9 @@ provider.
 | --- | --- | --- | --- |
 | ASI01 Agent goal hijack | A note, web page, or imported file contains instructions the agent follows. | Policies decide, not prompts ([ADR-0004](adr/0004-policy-engine.md)); proposals for every write; injection evals. | v0.1 partial, v0.2 |
 | ASI02 Tool misuse | The agent calls a legitimate tool with harmful arguments (for example, overwriting a note). | Per-action policy with resource conditions; revision checks; Git history for revert. | v0.2 |
-| ASI03 Identity and privilege abuse | One role's token used for another role's actions. | One token per role, scopes checked on every call, tokens mounted only into that role's process. | v0.1 |
-| ASI04 Agentic supply chain | A compromised agent adapter, MCP server, or npm package. | Pinned adapter versions, allowlisted executables in the worker, Dependabot, egress allowlist. | v0.1 |
+| ASI03 Identity and privilege abuse | One role's token used for another role's actions. | One token per role, scopes checked on every call, each token configured only in that role's agent. | v0.1 |
+| ASI04 Agentic supply chain | A compromised MCP server dependency, npm package, or optional agent plugin. | Lockfile installs, Dependabot, plugins shipped only from this repository. | v0.1 |
 | ASI06 Memory and context poisoning | A bad proposal approved once poisons every future session. | Proposals show a diff; profile is versioned in Git and revertible; owner approval required. | v0.1 |
-| ASI08 Cascading failures | Agents delegate to each other in a loop. | Maximum delegation depth, run budget, deduplication. | v0.4 |
 | ASI10 Rogue agents | An agent acts outside its role over time. | Deny by default, audit log review, kill switch per role. | v0.2 |
 
 The other ASI entries are reviewed in the full v0.2 analysis.

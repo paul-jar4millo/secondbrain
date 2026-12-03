@@ -10,33 +10,25 @@ C4Deployment
   title Deployment of the second brain (target v0.1)
 
   Deployment_Node(pc, "Owner's computer", "Laptop or desktop") {
-    Container(cli, "sb CLI and desktop agents", "Node 24, MCP clients", "Owner tools")
-    Container(browser, "Browser", "Web app", "Chat and approvals")
+    Container(cli, "sb CLI", "Node 24", "Owner commands")
+    Container(agents, "The owner's agents", "MCP clients", "Coding agents, chat apps")
   }
 
   Deployment_Node(host, "Docker host", "The same computer, or a Linux server") {
     Container(edge, "Deployer's edge (optional)", "SSH, reverse proxy, VPN or tunnel", "Reaches 127.0.0.1:8787 from other devices; terminates HTTPS")
     Deployment_Node(net1, "Default network", "Compose") {
-      Container(server, "server", "ghcr.io image", "Fastify, MCP, chat API, web assets; bound to 127.0.0.1")
-    }
-    Deployment_Node(net2, "agents-internal network", "Compose, internal") {
-      Container(agents, "agents", "Dockerfile.agents", "Worker and agent processes, read-only rootfs")
-      Container(proxy, "egress-proxy", "Squid", "Allowlist")
+      Container(server, "server", "ghcr.io image, pinned version", "Fastify, MCP; bound to 127.0.0.1")
     }
   }
 
   Deployment_Node(cloud, "Internet", "") {
-    Container(anthropic, "Anthropic API", "HTTPS", "Model")
     Container(gitremote, "Git remote", "HTTPS", "Notes repository on any Git host")
     Container(registry, "Container registry", "HTTPS", "Released images (GHCR)")
   }
 
-  Rel(cli, server, "MCP over HTTP", "localhost")
-  Rel(browser, server, "HTTP", "localhost")
+  Rel(cli, server, "MCP over HTTP", "localhost or edge")
+  Rel(agents, server, "MCP over HTTP", "localhost or edge")
   Rel(edge, server, "Forwards", "HTTP, localhost")
-  Rel(server, agents, "Unix socket", "shared volume")
-  Rel(agents, proxy, "HTTP CONNECT")
-  Rel(proxy, anthropic, "HTTPS")
   Rel(server, gitremote, "Git over HTTPS")
 
   UpdateLayoutConfig($c4ShapeInRow="2", $c4BoundaryInRow="2")
@@ -45,17 +37,15 @@ C4Deployment
 ## Notes
 
 - **Laptop install.** Clients on the same machine use
-  `http://127.0.0.1:8787`. `localhost` is a secure context, so the web app's
-  service worker runs without a certificate. Nothing is reachable from the
-  network.
+  `http://127.0.0.1:8787`. Nothing is reachable from the network.
 - **Server install.** The deployer adds the edge: an SSH tunnel or stdio
   bridge, a reverse proxy with HTTPS, a VPN, or a tunnel. The server does not
-  trust the network in front of it: MCP needs a role token, and the web app
-  needs a login session ([ADR-0009](../adr/0009-localhost-first-exposure.md)).
-  Outside localhost, the edge must serve HTTPS.
+  trust the network in front of it: every request needs a role token
+  ([ADR-0009](../adr/0009-localhost-first-exposure.md)). Outside localhost,
+  the edge must serve HTTPS.
 - **State** lives in two volumes, `sb-data` (SQLite) and `sb-notes` (Git
-  working copy), plus agent logins in their own volume. Backups cover the
-  first two; agent logins can be recreated.
+  working copy). Back them up together; how is the operator's choice (see
+  [`docs/deploy.md`](../deploy.md#backup-and-restore)).
 - **Releases** are images on GHCR tagged by version. Deploying is
   `docker compose pull && docker compose up -d`; rolling back is pinning the
   previous version tag. See [`docs/deploy.md`](../deploy.md).

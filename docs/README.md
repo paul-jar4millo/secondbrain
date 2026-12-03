@@ -8,17 +8,17 @@ facts you look up, and explanation for why the system is built this way.
 
 | Page | Use it to |
 | --- | --- |
-| [Development](development.md) | Build and test locally, and run an agent against a synthetic vault |
-| [Deploy](deploy.md) | Set up, upgrade, roll back, and back up the server and the agents sandbox |
+| [Development](development.md) | Build and test locally |
+| [Deploy](deploy.md) | Set up, upgrade, roll back, and back up the server |
 | [Connect an AI agent](agents.md) | Install the skill and MCP connection in any MCP agent |
 
 ## Reference
 
 | Page | Covers |
 | --- | --- |
-| [MCP server](mcp.md) | Credential roster, scopes, host and origin settings, finance and agent-run tools |
+| [MCP server](mcp.md) | Credential roster, scopes, host and origin settings, finance tools |
 | [sb CLI](cli.md) | Commands, flags, and exit codes |
-| [`.env.example`](../.env.example) | Every environment variable the server, worker, and Compose read |
+| [`.env.example`](../.env.example) | Every environment variable the server, CLI, and Compose read |
 
 ## Explanation
 

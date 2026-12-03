@@ -60,9 +60,9 @@ are planned for v0.1.
 | Area | Choice | Why |
 | --- | --- | --- |
 | Server | TypeScript, Node.js 24, Fastify, Zod | Typed end to end, with schemas validated at the edge |
-| Agent protocols | MCP and ACP SDKs | Reuse existing agent harnesses instead of writing one |
+| Agent protocol | MCP SDK | Any agent the owner already uses connects without an adapter ([ADR-0010](docs/adr/0010-provider-neutral-agents.md)) |
 | Storage | SQLite (Drizzle) and a Git repository | Structured data with transactions; notes with history ([ADR-0001](docs/adr/0001-hybrid-storage.md)) |
-| Runtime | Docker Compose, Squid egress proxy | Compose on a home server today, a laptop install is planned; server-run agents stay sandboxed |
+| Runtime | Docker Compose | Compose on a home server today, a laptop install is planned |
 | Network | Localhost by default; any SSH, proxy, VPN or tunnel in front | No vendor lock-in; authentication does not depend on the network ([ADR-0009](docs/adr/0009-localhost-first-exposure.md)) |
 | Delivery | GitHub Actions, GHCR, gitleaks | Every change is tested, scanned, and shipped as a pinned image |
 
@@ -92,7 +92,7 @@ MCP connection, which work in any agent that supports them. See
 
 | I want to… | Read |
 | --- | --- |
-| Run it locally or try an agent run | [Development](docs/development.md) |
+| Run it locally | [Development](docs/development.md) |
 | Deploy, upgrade, or back it up | [Deploy](docs/deploy.md) |
 | Configure MCP clients and scopes | [MCP reference](docs/mcp.md) |
 | Connect your AI agent | [Connect an AI agent](docs/agents.md) |

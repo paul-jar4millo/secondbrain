@@ -1,7 +1,6 @@
 # MCP server reference
 
-How clients connect to the MCP server, and what the finance and agent-run
-tools expect. Scopes are granted per role in the credential roster.
+How clients connect to the MCP server, and what the finance tools expect. Scopes are granted per role in the credential roster.
 
 ## Connect a client
 
@@ -54,24 +53,3 @@ and any explicitly tracked remaining amount together.
 Active records do not change posted balances. To post a pending movement,
 use `finance_settle_pending` with the ID and revision originally used for
 the request. Retrying those same values returns the existing result.
-
-## Agent runs
-
-- Call `delegate` with `taskId`, `role` and a caller-generated `startKey`.
-  Use the same key to retry that request. A second run returns `BUSY` while
-  the slot is occupied. The tool requires `delegate:run`.
-- Use `run_get` with a `runId` or `taskId`, or with no filter for the latest run.
-  Use `run_events` with `runId` and its returned cursor to follow events by
-  sequence. Both tools require `runs:read`, which grants access to run history
-  across roles. Message text is bounded and credential-redacted. Tool events
-  contain the ACP tool kind and state.
-- `/status` shows agent activity and the latest actionable run failure.
-  Startup has a 15-second limit and a prompt turn has a 30-minute limit.
-  Shutdown cancels an active turn and terminates the local process tree.
-  Boot reconciliation assumes a full restart of the server container, which
-  stops all of the previous container's local ACP processes. The new server
-  marks stale runs as `interrupted` before accepting delegation. For local
-  development outside Docker, stop any surviving agent and its descendants
-  before restarting after a forced server exit. Windows tree cleanup uses
-  `taskkill` and requires the agent process to still be alive to identify its
-  descendants.

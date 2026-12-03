@@ -41,7 +41,6 @@ describe("loadConfig", () => {
       SB_HOST: "  ",
       SB_PORT: "",
       SB_DATA_DIR: "",
-      SB_MCP_URL: "   ",
       SB_LOG_LEVEL: "",
     });
 
@@ -76,46 +75,6 @@ describe("loadConfig", () => {
     }
   });
 
-  it("requires an HTTP(S) MCP endpoint without credentials, query or fragment", () => {
-    expect(loadConfig({ SB_MCP_URL: "http://127.0.0.1:8787/mcp" }).mcpUrl).toBe(
-      "http://127.0.0.1:8787/mcp",
-    );
-    for (const value of [
-      "https://server.invalid/",
-      "https://server.invalid/mcp?key=fixture",
-      "https://server.invalid/mcp#fragment",
-      "https://agent:fixture@server.invalid/mcp",
-      "ftp://server.invalid/mcp",
-    ]) {
-      expect(() => loadConfig({ SB_MCP_URL: value })).toThrow(/SB_MCP_URL/);
-    }
-  });
-
-  it("accepts only an absolute agents worker socket path", () => {
-    expect(
-      loadConfig({ SB_RUNNER_SOCKET: "/run/sb-worker/worker.sock" })
-        .runnerSocket,
-    ).toBe("/run/sb-worker/worker.sock");
-    expect(loadConfig({ SB_RUNNER_SOCKET: "" }).runnerSocket).toBeUndefined();
-    expect(() => loadConfig({ SB_RUNNER_SOCKET: "worker.sock" })).toThrow(
-      /SB_RUNNER_SOCKET/,
-    );
-  });
-
-  it("rejects an MCP URL with embedded credentials without echoing them", () => {
-    let message = "";
-    try {
-      loadConfig({
-        SB_MCP_URL: "https://agent:synthetic-secret@server.invalid/mcp",
-      });
-    } catch (error) {
-      expect(error).toBeInstanceOf(ConfigError);
-      message = (error as Error).message;
-    }
-    expect(message).toContain("SB_MCP_URL");
-    expect(message).not.toContain("synthetic-secret");
-  });
-
   it("rejects unknown log levels", () => {
     expect(() => loadConfig({ SB_LOG_LEVEL: "verbose" })).toThrow(ConfigError);
     expect(() => loadConfig({ SB_LOG_LEVEL: "verbose" })).toThrow(
@@ -127,7 +86,6 @@ describe("loadConfig", () => {
     try {
       loadConfig({
         SB_PORT: "99999",
-        SB_MCP_URL: "bad",
         SB_LOG_LEVEL: "loud",
       });
       expect.unreachable("expected loadConfig to throw");
@@ -136,7 +94,6 @@ describe("loadConfig", () => {
       const message = (error as Error).message;
       expect(message).toContain("Invalid configuration:");
       expect(message).toContain("SB_PORT");
-      expect(message).toContain("SB_MCP_URL");
       expect(message).toContain("SB_LOG_LEVEL");
     }
   });

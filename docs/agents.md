@@ -96,5 +96,5 @@ token is not written to any file. Restart Claude Code after setting them.
 ## Check that it works
 
 Ask the agent to "check my SecondBrain status". It should call `status_get`
-and report sync and agent status. An authorization error means the token is
+and report notes sync and storage status. An authorization error means the token is
 wrong or lacks `status:read`.

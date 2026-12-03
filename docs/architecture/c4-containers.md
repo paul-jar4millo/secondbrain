@@ -7,34 +7,23 @@ runs or stores data, not only a Docker container.
 C4Container
   title Containers of the second brain (target v0.1)
 
-  Person(owner, "Owner", "Browser and desktop agents")
-  System_Ext(desktop, "Desktop agents", "Any MCP client")
-  System_Ext(provider, "Model providers", "Enabled per deployment")
+  Person(owner, "Owner", "CLI today; web app from v0.4")
+  System_Ext(agents, "The owner's agents", "Any MCP client: coding agents, chat apps")
   System_Ext(gitremote, "Git remote", "Private notes repository on any Git host")
 
   System_Boundary(sb, "Second brain") {
-    Container(web, "Web app", "React, Vite, assistant-ui, PWA", "Chat, proposals, later the inbox and board")
-    Container(server, "Server", "Node 24, Fastify", "Chat API (SSE), MCP endpoint, session manager, status")
-    ContainerDb(sqlite, "Structured store", "SQLite, Drizzle", "Tasks, projects, finance, conversations, measurements, proposals")
-    ContainerDb(notes, "Notes", "Git working copy", "Markdown notes and the profile note")
-    Container(worker, "Agent worker", "Node 24, Unix socket", "Starts and stops agent processes in the sandbox")
-    Container(agent, "Agent process", "Provider ACP adapter", "An agent harness speaking ACP over stdio, chosen per deployment")
-    Container(proxy, "Egress proxy", "Squid", "Allowlisted HTTPS egress only")
-    Container(cli, "sb CLI", "Node 24", "Owner commands from the PC")
+    Container(server, "Server", "Node 24, Fastify", "MCP endpoint, scoped tokens, status; v0.1 adds the brief and proposals")
+    ContainerDb(sqlite, "Structured store", "SQLite, Drizzle", "Tasks, projects, finance; v0.1 adds proposals")
+    ContainerDb(notes, "Notes", "Git working copy", "Markdown notes: profile, decisions, principles")
+    Container(cli, "sb CLI", "Node 24", "Owner commands; v0.1 adds the inbox")
   }
 
-  Rel(owner, web, "Uses", "HTTPS")
-  Rel(web, server, "Calls API, streams answers", "JSON, SSE")
-  Rel(cli, server, "Calls tools", "MCP over HTTP")
-  Rel(desktop, server, "Calls tools", "MCP over HTTP")
+  Rel(owner, cli, "Uses")
+  Rel(cli, server, "Calls tools", "MCP over HTTP, owner token")
+  Rel(agents, server, "Reads the model, proposes changes", "MCP over HTTP, role token")
   Rel(server, sqlite, "Reads and writes", "SQL")
   Rel(server, notes, "Reads and commits", "Files, git")
   Rel(notes, gitremote, "Fetches, rebases, pushes", "Git over HTTPS")
-  Rel(server, worker, "Launches and stops agents", "JSON lines, Unix socket")
-  Rel(worker, agent, "Spawns, pipes stdio", "ACP JSON-RPC")
-  Rel(agent, server, "Calls memory tools", "MCP over HTTP, role token")
-  Rel(agent, proxy, "Sends model requests")
-  Rel(proxy, provider, "Forwards", "HTTPS CONNECT")
 
   UpdateLayoutConfig($c4ShapeInRow="3", $c4BoundaryInRow="1")
 ```
@@ -43,21 +32,22 @@ C4Container
 
 | Container | Owns | Since |
 | --- | --- | --- |
-| Web app | The owner's interface. Holds no secrets; every action goes through the server. | v0.1 |
-| Server | Authentication, the chat API, the MCP endpoint, the session manager, proposals and status. The only writer of SQLite and notes. | v0.0 (chat API v0.1) |
+| Server | Authentication by scoped bearer token, the MCP endpoint, `/status`. From v0.1: `brief_get`, memory search and proposals. The only writer of SQLite and notes. | v0.0 |
 | Structured store | One SQLite file; migrations with Drizzle. | v0.0 |
-| Notes | Git working copy; the server commits each write. | v0.0 |
-| Agent worker | The only process allowed to start agents; checks provider and workspace. | v0.1 (PR #10) |
-| Agent process | The harness. It never touches SQLite or notes files: only MCP with its role's token. | v0.1 (PR #7) |
-| Egress proxy | The agents' only route out, by domain allowlist; blocks private ranges. | v0.1 (PR #2) |
-| `sb` CLI | Owner operations from the PC. | v0.0 |
+| Notes | Git working copy; the server commits each write with the acting role as author. | v0.0 |
+| `sb` CLI | Owner operations; from v0.1 the proposal inbox. | v0.0 |
+
+The owner's agents are outside the system: they run on the owner's machines
+in their own harnesses and reach the server only over MCP. The server starts
+no agents ([ADR-0011](../adr/0011-remove-server-run-agents.md)).
 
 ## Rules that keep this shape
 
 1. Only the server writes data. Agents reach memory through MCP with a
    scoped token, never through the filesystem.
-2. The agents' network can reach only the server and the egress proxy.
-3. The web app is a client like any other; it has no privileged path.
+2. Agents propose changes to the model; only the owner approves them, and
+   approval is not an MCP tool an agent can call.
+3. A future web app (v0.4, [ADR-0005](../adr/0005-web-stack.md)) is a client
+   like any other; it has no privileged path.
 
-Added later: the policy engine and audit log live inside the server (v0.2),
-the scheduler and run queue inside the server (v0.3).
+Added later: domain scoping and the audit log inside the server (v0.2).

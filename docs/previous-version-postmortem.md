@@ -26,8 +26,8 @@ The format is a blameless postmortem: it names mechanisms, not people.
 
 | Failure | Answer here |
 | --- | --- |
-| Hard-coded orchestration | No flow engine. Agent patterns are tools, and a role is configuration ([ADR-0002](adr/0002-agents-over-acp.md), [ADR-0004](adr/0004-policy-engine.md)). |
-| Per-provider adapters | ACP only: one client, one adapter process per provider ([ADR-0002](adr/0002-agents-over-acp.md)). |
+| Hard-coded orchestration | No orchestration at all: the server starts no agents, and the owner's own agents use it over MCP ([ADR-0011](adr/0011-remove-server-run-agents.md)). |
+| Per-provider adapters | None in the core: any MCP agent connects as it is; per-agent extras are optional ([ADR-0010](adr/0010-provider-neutral-agents.md)). |
 | Push-only sync | Native `git`: one commit per write with the agent as author, fetch and rebase, and a conflict pauses sync and shows on `/status` ([ADR-0001](adr/0001-hybrid-storage.md)). |
 | Phone access to notes | No synced vault on the phone. The phone reaches the server's web app through the deployer's edge, with a login session ([ADR-0009](adr/0009-localhost-first-exposure.md)). |
 | Host-specific deployment | One Compose file that runs on any Linux host, images from CI, and a manual pull to deploy ([deploy](deploy.md)). |

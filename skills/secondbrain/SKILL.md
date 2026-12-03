@@ -1,6 +1,6 @@
 ---
 name: secondbrain
-description: Read and update a SecondBrain server (notes, projects, tasks, finance ledger, agent runs) through its MCP tools. Use when the user asks about their notes, second brain, vault, projects, tasks, budget or finances, or wants an agent run delegated.
+description: Read and update a SecondBrain server (notes, projects, tasks, finance ledger) through its MCP tools. Use when the user asks about their notes, second brain, vault, projects, tasks, budget or finances.
 ---
 
 # SecondBrain
@@ -13,7 +13,7 @@ working around it.
 
 ## Before you start
 
-1. Call `status_get` if anything fails. It reports sync and agent status.
+1. Call `status_get` if anything fails. It reports notes sync and storage status.
 2. Read the vault's own rules first when they exist: `notes_read` on
    `AGENTS.md`, then `Home.md`. They override the defaults below.
 3. Never create a local copy of the vault. The server is the only writer.
@@ -47,12 +47,6 @@ working around it.
   `finance_active_records`. Settle a pending item with
   `finance_settle_pending`; it does not change balances until then.
 - Confirm amounts, accounts and dates with the user before any finance write.
-
-## Agent runs
-
-- `delegate` starts a run for a task and role. Pass a `startKey` you generate
-  and reuse it on retries. `BUSY` means another run holds the slot.
-- Follow progress with `run_get` and `run_events` (pass the returned cursor).
 
 ## Writing rules
 

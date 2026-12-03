@@ -1,6 +1,6 @@
 # 0007. Keep long-lived ACP chat sessions with session/resume and SQLite replay fallback
 
-- Status: Proposed
+- Status: Superseded by [ADR-0011](0011-remove-server-run-agents.md); the spike measurements below stay valid for any future ACP chat
 - Date: 2026-11-26
 - Edited: 2026-12-03 (default session cap, idle timeout and tuning values reworded as initial settings; the decision is unchanged)
 
