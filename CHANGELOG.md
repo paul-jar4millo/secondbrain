@@ -23,6 +23,13 @@ fixes (see [docs/engineering-practices.md](docs/engineering-practices.md#5-relea
   `0.1.0`), and a test keeps them in step. `engines.node` is `^24`, and
   `.nvmrc` pins Node 24 for local work and CI.
 
+### Security
+
+- Note path rules now fail closed at the tool boundary. MCP tools reach notes
+  only through a view bound to the caller's filter (`NotesStore.view`), so a
+  new tool cannot list, search, read or write a note without the
+  credential's `notesInclude` and `notesExclude` rules.
+
 ## [0.0.2] - 2026-12-03
 
 ### Added

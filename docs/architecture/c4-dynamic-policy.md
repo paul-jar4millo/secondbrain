@@ -21,9 +21,10 @@ flowchart TD
 
 ## Rules
 
-1. **One enforcement point.** The scope check runs before every tool; the
-   path filter is passed into the notes store, which applies it to list,
-   search, read and write.
+1. **One enforcement point.** The scope check runs before every tool. Tools
+   get the notes store only as a view bound to the caller's path filter
+   (`ScopedNotes`), so list, search, read and write always apply it, and a
+   tool that tried to reach a note without the filter would not type-check.
 2. **Hidden means missing.** A denied note answers like a note that does not
    exist, so an agent cannot probe for names it may not see.
 3. **The owner has no path rules** and always sees every note; give agents

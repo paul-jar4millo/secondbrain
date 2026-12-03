@@ -61,6 +61,25 @@ export interface WriteOptions {
   visible?: NoteFilter;
 }
 
+/** Store operations bound to one caller's note filter. */
+export interface NotesView {
+  list(prefix?: string): Promise<string[]>;
+  read(path: string): Promise<Note>;
+  search(query: string, limit: number): Promise<NoteMatch[]>;
+  writeWithCommit(
+    path: string,
+    content: string,
+    options: Omit<WriteOptions, "visible">,
+  ): Promise<Note & { commitOid: string | null }>;
+}
+
+/**
+ * The part of the store that MCP tools may use: filtered views and sync
+ * resume. It has no unfiltered note access on purpose, so the type checker
+ * rejects a tool that forgets the caller's filter.
+ */
+export type ScopedNotes = Pick<NotesStore, "view" | "resume">;
+
 export interface DeleteOptions {
   author: GitIdentity;
   expectedRevision: string;
@@ -217,6 +236,21 @@ export class NotesStore {
       }
       return this.#state;
     });
+  }
+
+  /**
+   * The store as one caller sees it (ADR-0012). MCP tools receive only views,
+   * so no tool can list, read, search or write a note without the caller's
+   * filter. The unfiltered methods below are for trusted code and tests.
+   */
+  view(visible: NoteFilter): NotesView {
+    return {
+      list: (prefix) => this.list(prefix, visible),
+      read: (path) => this.read(path, visible),
+      search: (query, limit) => this.search(query, limit, visible),
+      writeWithCommit: (path, content, options) =>
+        this.writeWithCommit(path, content, { ...options, visible }),
+    };
   }
 
   list(prefix = "", visible: NoteFilter = everyNote): Promise<string[]> {

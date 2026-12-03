@@ -13,11 +13,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  expectTypeOf,
+  it,
+  vi,
+} from "vitest";
 import { openDatabase } from "../data/db.js";
 import { getNotesSyncState } from "../data/sync.js";
 import { NotesGit, pendingWriteFile } from "./git.js";
-import type { NotesStoreConfig, SyncState } from "./index.js";
+import type { NotesStoreConfig, ScopedNotes, SyncState } from "./index.js";
 import {
   CheckoutError,
   InvalidNotePathError,
@@ -405,6 +413,52 @@ describe("NotesStore", () => {
     ]);
     expect(await store.search("[synthetic]", 10)).toHaveLength(2);
     expect(await store.search("[synthetic]", 0)).toEqual([]);
+  });
+
+  it("binds a view to one filter for list, read, search and write", async () => {
+    await store.write("public/a.md", "Shared [synthetic] text\n", { author });
+    const hidden = await store.write(
+      "private/b.md",
+      "Hidden [synthetic] text\n",
+      { author },
+    );
+    const view = store.view((path) => !path.startsWith("private/"));
+
+    expect(await view.list()).toEqual(["public/a.md", "shared.md"]);
+    expect(await view.search("[synthetic]", 10)).toEqual([
+      { path: "public/a.md", excerpt: expect.any(String) },
+    ]);
+    await expect(view.read(hidden.path)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    await expect(
+      view.writeWithCommit(hidden.path, "Overwrite\n", {
+        author,
+        expectedRevision: hidden.revision,
+      }),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+    // A caller cannot widen its own view through the write options.
+    await expect(
+      view.writeWithCommit(hidden.path, "Overwrite\n", {
+        author,
+        expectedRevision: hidden.revision,
+        ...{ visible: () => true },
+      }),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+    expect((await store.read(hidden.path)).content).toBe(
+      "Hidden [synthetic] text\n",
+    );
+  });
+
+  it("gives tools no unfiltered note access", () => {
+    // Checked by the type checker: tools get ScopedNotes (ADR-0012).
+    expectTypeOf<ScopedNotes>().toHaveProperty("view");
+    expectTypeOf<ScopedNotes>().not.toHaveProperty("read");
+    expectTypeOf<ScopedNotes>().not.toHaveProperty("list");
+    expectTypeOf<ScopedNotes>().not.toHaveProperty("search");
+    expectTypeOf<ScopedNotes>().not.toHaveProperty("write");
+    expectTypeOf<ScopedNotes>().not.toHaveProperty("writeWithCommit");
+    expectTypeOf<ScopedNotes>().not.toHaveProperty("delete");
   });
 
   it("rebases over a remote edit and pushes local commits", async () => {
