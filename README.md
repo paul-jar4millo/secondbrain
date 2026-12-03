@@ -25,7 +25,7 @@ nothing enters the model until you approve it
 | | |
 | --- | --- |
 | **Running** | `v0.0.1` in production since 2026-11-24: MCP server with scoped tokens, notes in Git, tasks and a double-entry finance ledger in SQLite, `sb` CLI, health alerts, and a Claude Code plugin. |
-| **Next (v0.1)** | *My agents know how I decide:* every coding session starts with a brief about your decisions and principles, and agents propose new ones for you to approve. |
+| **Now (v0.1)** | *My agents know how I decide:* every coding session starts with a brief about your decisions and principles, and agents propose new ones for you to approve. |
 
 Scope and exit criteria for every version are in the [roadmap](docs/roadmap.md);
 progress is tracked in [milestones](https://github.com/paul-jar4millo/secondbrain/milestones).
@@ -55,8 +55,8 @@ flowchart LR
 - **It runs where you are.** A laptop by default, a home server if you want one.
 
 Built today: the MCP server, notes, tasks, finance and the Claude Code
-plugin. The session brief, proposals, the derived graph, the laptop install
-and the agentmemory feed are planned for v0.1 and later.
+plugin. The session brief, proposals, the derived graph and the laptop install
+are planned for v0.1; an optional agentmemory feed is a v0.2 Could.
 
 ## Tech stack
 
