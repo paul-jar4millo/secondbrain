@@ -201,6 +201,30 @@ it("negotiates the protocol and enforces composable scopes on discovery and call
     "finance_movements",
     "finance_record_movement",
   ]);
+  // Clients decide what needs confirmation from these hints.
+  const hints = Object.fromEntries(
+    (await owner.listTools()).tools.map(({ name, annotations }) => [
+      name,
+      annotations,
+    ]),
+  );
+  for (const name of ["notes_read", "status_get", "finance_accounts"]) {
+    expect(hints[name]).toEqual({ readOnlyHint: true, openWorldHint: false });
+  }
+  expect(hints.notes_write).toMatchObject({
+    readOnlyHint: false,
+    destructiveHint: true,
+    idempotentHint: true,
+  });
+  expect(hints.tasks_create).toMatchObject({
+    destructiveHint: false,
+    idempotentHint: false,
+  });
+  expect(hints.finance_record_movement).toMatchObject({
+    destructiveHint: false,
+    idempotentHint: true,
+  });
+  expect(hints.finance_close_account).toMatchObject({ destructiveHint: true });
   expect((await reader.listTools()).tools.map(({ name }) => name)).toEqual([
     "notes_list",
     "notes_read",

@@ -11,6 +11,10 @@ fixes (see [docs/engineering-practices.md](docs/engineering-practices.md#5-relea
 
 ### Added
 
+- Every MCP tool carries annotations (`readOnlyHint`, `destructiveHint`,
+  `idempotentHint`, `openWorldHint`) and a description that says when to use
+  it, where its hash, revision or idempotency key comes from, and how to
+  handle a conflict.
 - Finance writes record which credential made them: migration `0010` adds
   `created_by_role` to accounts, movements and active records, plus
   `closed_by_role` on accounts and `updated_by_role` on active records. The

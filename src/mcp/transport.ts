@@ -155,8 +155,11 @@ export async function handleMcp(
     },
   );
   server.setRequestHandler(ListToolsRequestSchema, () => ({
-    tools: [...tools].flatMap(([name, { scope, description, inputSchema }]) =>
-      credential.scopes.has(scope) ? [{ name, description, inputSchema }] : [],
+    tools: [...tools].flatMap(
+      ([name, { scope, annotations, description, inputSchema }]) =>
+        credential.scopes.has(scope)
+          ? [{ name, description, inputSchema, annotations }]
+          : [],
     ),
   }));
   server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
