@@ -11,6 +11,10 @@ fixes (see [docs/engineering-practices.md](docs/engineering-practices.md#5-relea
 
 ### Added
 
+- `sb mcp --token-file <path>`: a stdio MCP server that forwards every
+  JSON-RPC message to the HTTP endpoint, so stdio agents receive the session
+  brief (ADR-0018). It requires the agent's own role token and never reads
+  `SB_MCP_TOKEN_FILE`.
 - Session brief (ADR-0014): the MCP `initialize` response carries usage
   instructions and about 400 tokens of the user's active principles and
   newest decisions, built through the caller's notes view. The new

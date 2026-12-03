@@ -73,6 +73,51 @@ If you prefer not to run an installer:
 }
 ```
 
+## Over stdio with `sb mcp`
+
+Many agents start local MCP servers over stdio and handle them better than a
+remote HTTP endpoint with headers. `sb mcp` is that local server: it forwards
+everything to SecondBrain, including the session brief
+([CLI reference](cli.md#connect-an-agent-over-stdio-sb-mcp)).
+
+1. Create a role for the agent in the server's roster and save its token in
+   a file only you can read (for example `~/.config/sb/coding.token`,
+   `chmod 600`). Never use the owner token here.
+2. Add a stdio MCP server to the agent's config:
+
+```json
+{
+  "mcpServers": {
+    "secondbrain": {
+      "command": "sb",
+      "args": ["mcp", "--token-file", "/home/you/.config/sb/coding.token"],
+      "env": { "SB_MCP_URL": "http://127.0.0.1:8787/mcp" }
+    }
+  }
+}
+```
+
+**Server on another host.** Run `sb mcp` on that host over SSH, so the
+server stays bound to `127.0.0.1` there and the token never leaves it:
+
+```json
+{
+  "mcpServers": {
+    "secondbrain": {
+      "command": "ssh",
+      "args": [
+        "my-server",
+        "env", "SB_MCP_URL=http://127.0.0.1:8787/mcp",
+        "sb", "mcp", "--token-file", "/home/you/.config/sb/coding.token"
+      ]
+    }
+  }
+}
+```
+
+Alternatively, keep `sb mcp` local and point `SB_MCP_URL` at an SSH tunnel
+or another edge you run ([deploy](deploy.md#reaching-a-server-install)).
+
 ## Optional: agent-specific packages
 
 Some agents have their own package format. These are conveniences; the

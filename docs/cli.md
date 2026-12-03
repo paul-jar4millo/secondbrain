@@ -49,6 +49,26 @@ decision or principle notes left out because their front matter is invalid.
 Use the owner token for `sb notes sync resume`, which prints the service
 status after the retry.
 
+## Connect an agent over stdio: `sb mcp`
+
+`sb mcp --token-file <path>` runs a stdio MCP server that forwards every
+message to the server's HTTP endpoint (`SB_MCP_URL`), so an agent that starts
+local MCP servers can use SecondBrain, and the brief in the `initialize`
+response reaches it ([ADR-0018](adr/0018-stdio-proxy.md)).
+
+- `--token-file` is required and names a file with **that agent's role
+  token**. `sb mcp` never reads `SB_MCP_TOKEN_FILE`, which usually holds the
+  owner's token: an agent running as the owner would bypass the rule that
+  only the owner changes the model.
+- Stdout carries the protocol; diagnostics go to stderr. It exits with `0`
+  when the agent closes stdin, `2` on bad arguments and `3` on a
+  configuration error.
+- If the server cannot be reached, each request gets a JSON-RPC error, so
+  the agent never waits forever.
+
+See [Connect an AI agent](agents.md#over-stdio-with-sb-mcp) for client
+configuration, including a server reached over SSH.
+
 ## Finance commands
 
 ```sh
