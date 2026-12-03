@@ -93,7 +93,7 @@ The other ASI entries are reviewed in the full v0.2 analysis.
 
 | Risk | Why accepted | Revisit when |
 | --- | --- | --- |
-| What an agent reads is processed by its model provider | The owner chooses each agent and its provider; the server limits what each token can read (T1, T8) but cannot see the prompt. | A local model is good enough for daily agents. |
+| What an agent reads is processed by its model provider | The user chooses each agent and its provider; the server limits what each token can read (T1, T8) but cannot see the prompt. | A local model is good enough for daily agents. |
 | Finance, tasks and projects are checked per scope, not per record | ADR-0012 keeps path effects to notes; finance writes are idempotent and reversible. | An agent needs finance access narrower than read or write. |
 | Single host, no high availability | Personal system; RTO of 2 hours is acceptable. | Downtime blocks daily use. |
 

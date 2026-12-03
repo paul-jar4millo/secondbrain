@@ -35,7 +35,7 @@ The format is a blameless postmortem: it names mechanisms, not people.
 | 3D interface | Not planned. |
 | Invisible failures | `/status` and `status_get` cover sync, data and agents, for monitors, agents and the CLI. An error the owner should see never lives only in a log. |
 | N+1 search | Search reads the local checkout in one process, with no request per note. |
-| Pace | One pull request per feature, reviewed before merge ([AGENTS.md](../AGENTS.md)). |
+| Pace | One pull request per feature, reviewed before merge ([AGENTS.md](../AGENTS.md)). Merge pace itself is not limited: many small pull requests in one day are an accepted risk, watched through the roadmap's WIP limit and the "Rework pattern" signal. |
 
 ## Do not reintroduce
 

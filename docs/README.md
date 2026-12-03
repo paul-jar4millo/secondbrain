@@ -1,5 +1,9 @@
 # Documentation
 
+**Owner** means the one person a SecondBrain instance belongs to: it is
+single-tenant, and anyone can run their own. The default vault layout and
+settings are examples you can change.
+
 Pages are grouped by what you are trying to do, following
 [Diátaxis](https://diataxis.fr): how-to guides for tasks, reference for
 facts you look up, and explanation for why the system is built this way.
