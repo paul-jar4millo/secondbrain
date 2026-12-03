@@ -39,6 +39,30 @@ the hostname or IP they send in the `Host` header to `SB_ALLOWED_HOSTS`.
 For browser clients, set `SB_MCP_ALLOWED_ORIGINS` to the exact allowed
 HTTP(S) origins. Both settings accept comma-separated lists.
 
+## Note path rules
+
+A credential can be limited to parts of the vault with two optional lists of
+path prefixes ([ADR-0012](adr/0012-path-effects.md)):
+
+```json
+{
+  "roleId": "coding",
+  "token": "<token>",
+  "scopes": ["notes:read", "status:read"],
+  "gitAuthor": { "name": "Coding Agent", "email": "agent@example.invalid" },
+  "notesInclude": ["02-domains/", "03-projects/"],
+  "notesExclude": ["02-domains/health", "02-domains/finance"]
+}
+```
+
+- A prefix matches whole path segments, ignoring case: `02-domains/health`
+  covers `02-domains/health/x.md`, not `02-domains/healthcare/x.md`.
+- With `notesInclude`, the credential sees only those prefixes. A path in
+  `notesExclude` is hidden even when it is also included.
+- A hidden note behaves like a missing one: `notes_read` and `notes_write`
+  return `NOT_FOUND`, and `notes_list` and `notes_search` leave it out.
+- The `owner` credential cannot have rules; it always sees every note.
+
 ## Finance ledger
 
 Grant `finance:read` to list accounts, balances, and movements. Grant

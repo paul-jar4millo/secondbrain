@@ -11,6 +11,10 @@ fixes (see [docs/engineering-practices.md](docs/engineering-practices.md#5-relea
 
 ### Added
 
+- Note path rules per credential: `notesInclude` and `notesExclude` path
+  prefixes in the roster limit which notes a token can list, search, read and
+  write (ADR-0012). Hidden notes answer like missing ones. The owner
+  credential cannot have rules.
 - While notes sync is paused on a conflict, `/status`, `sb status` and
   `status_get` show the local and upstream commit IDs and the number of
   conflicting paths in the `notes` component's `details`. Note paths are

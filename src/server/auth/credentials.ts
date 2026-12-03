@@ -2,7 +2,8 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { z } from "zod";
 import { ConfigError } from "../config.js";
-import type { GitIdentity } from "../notes/index.js";
+import type { GitIdentity, NoteFilter } from "../notes/index.js";
+import { isSafeSegment } from "../notes/paths.js";
 
 const coreScopes = [
   "notes:read",
@@ -41,6 +42,47 @@ export interface Credential {
   readonly roleId: string;
   readonly scopes: ReadonlySet<Scope>;
   readonly gitAuthor: Readonly<GitIdentity>;
+  /** Whether this credential may see a note path (ADR-0012). */
+  readonly notesVisible: NoteFilter;
+}
+
+/**
+ * A vault path prefix, matched by whole segments and case-insensitively:
+ * `02-domains/health` covers `02-domains/health/x.md` and
+ * `02-domains/HEALTH/x.md`, but not `02-domains/healthcare/x.md`.
+ */
+const notePrefix = z
+  .string()
+  .max(512)
+  .transform((value) => value.replaceAll("\\", "/").replace(/\/+$/, ""))
+  .refine(
+    (value) =>
+      value !== "" &&
+      !value.startsWith("/") &&
+      value
+        .split("/")
+        .every(
+          (segment) =>
+            isSafeSegment(segment) && segment !== "." && segment !== "",
+        ),
+    "must be a relative folder or note path inside the notes checkout",
+  )
+  .transform((value) => value.toLowerCase());
+
+function matchesPrefix(path: string, prefix: string): boolean {
+  const lower = path.toLowerCase();
+  return lower === prefix || lower.startsWith(`${prefix}/`);
+}
+
+function noteFilter(
+  include: readonly string[],
+  exclude: readonly string[],
+): NoteFilter {
+  if (include.length === 0 && exclude.length === 0) return () => true;
+  return (path) =>
+    (include.length === 0 ||
+      include.some((prefix) => matchesPrefix(path, prefix))) &&
+    !exclude.some((prefix) => matchesPrefix(path, prefix));
 }
 
 const bearerToken = /^[A-Za-z0-9._~+/-]+=*$/;
@@ -60,6 +102,8 @@ const roster = z
         roleId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/),
         scopes: z.array(z.enum([...scopes, ...retiredScopes])),
         gitAuthor: identity,
+        notesInclude: z.array(notePrefix).max(100).optional(),
+        notesExclude: z.array(notePrefix).max(100).optional(),
         token: z
           .string()
           .min(32, "must have at least 32 characters")
@@ -111,6 +155,8 @@ export function parseCredentials(input: unknown) {
     gitAuthor,
     token,
     tokenSha256,
+    notesInclude = [],
+    notesExclude = [],
   } of parsed.data) {
     const hash =
       token === undefined
@@ -141,6 +187,11 @@ export function parseCredentials(input: unknown) {
       );
     }
     if (roleId === "owner") {
+      if (notesInclude.length > 0 || notesExclude.length > 0) {
+        throw new ConfigError(
+          "Invalid SB_MCP_CREDENTIALS_FILE: the owner credential cannot have note path rules",
+        );
+      }
       if (coreScopes.some((scope) => !allowedScopes.has(scope))) {
         throw new ConfigError(
           "Invalid SB_MCP_CREDENTIALS_FILE: owner credential requires all core scopes",
@@ -151,7 +202,12 @@ export function parseCredentials(input: unknown) {
     digests.add(key);
     roleIds.add(roleId);
     entries.push({
-      credential: { roleId, scopes: allowedScopes, gitAuthor },
+      credential: {
+        roleId,
+        scopes: allowedScopes,
+        gitAuthor,
+        notesVisible: noteFilter(notesInclude, notesExclude),
+      },
       hash,
     });
   }

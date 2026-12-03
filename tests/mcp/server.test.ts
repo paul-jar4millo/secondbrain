@@ -509,6 +509,110 @@ it("grants the owner only a frozen set of implicit scopes", async () => {
   );
 });
 
+it("hides excluded note paths from a credential as if they did not exist", async () => {
+  await writeFile(
+    credentialsFile,
+    JSON.stringify([
+      { roleId: "owner", token: ownerToken, scopes, gitAuthor },
+      {
+        roleId: "reader",
+        token: readerToken,
+        scopes: ["notes:read", "notes:write"],
+        gitAuthor,
+        notesInclude: ["02-domains/"],
+        notesExclude: ["02-domains/Health"],
+      },
+    ]),
+  );
+  await start();
+  const owner = await connect();
+  for (const path of [
+    "02-domains/health/diagnosis.md",
+    "02-domains/healthcare-jobs/offer.md",
+    "02-domains/engineering/adr.md",
+    "01-core/profile.md",
+  ]) {
+    await call(owner, "notes_write", {
+      path,
+      markdown: "Needle in every note\n",
+      expectedHash: null,
+    });
+  }
+
+  const reader = await connect(readerToken);
+  const listed = await call(reader, "notes_list", { prefix: "", limit: 100 });
+  expect((listed.items as { path: string }[]).map(({ path }) => path)).toEqual([
+    "02-domains/engineering/adr.md",
+    "02-domains/healthcare-jobs/offer.md",
+  ]);
+  const found = await call(reader, "notes_search", {
+    query: "needle",
+    limit: 10,
+  });
+  expect(
+    (found.items as { path: string }[]).map(({ path }) => path).sort(),
+  ).toEqual([
+    "02-domains/engineering/adr.md",
+    "02-domains/healthcare-jobs/offer.md",
+  ]);
+
+  // Hidden and missing notes answer the same way, for reads and writes.
+  for (const path of [
+    "02-domains/health/diagnosis.md",
+    "02-domains/HEALTH/diagnosis.md",
+    "01-core/profile.md",
+    "02-domains/health/missing.md",
+  ]) {
+    await expectToolError(reader, "notes_read", { path }, "NOT_FOUND");
+  }
+  await expectToolError(
+    reader,
+    "notes_write",
+    {
+      path: "02-domains/health/new.md",
+      markdown: "x\n",
+      expectedHash: null,
+    },
+    "NOT_FOUND",
+  );
+});
+
+it("rejects note path rules on the owner and unsafe prefixes", async () => {
+  await writeFile(
+    credentialsFile,
+    JSON.stringify([
+      {
+        roleId: "owner",
+        token: ownerToken,
+        scopes,
+        gitAuthor,
+        notesExclude: ["02-domains/health"],
+      },
+    ]),
+  );
+  await expect(loadCredentials(credentialsFile)).rejects.toThrow(
+    /owner credential cannot have note path rules/,
+  );
+  for (const prefix of ["../secrets", "/abs", "", "a/../b"]) {
+    await writeFile(
+      credentialsFile,
+      JSON.stringify([
+        { roleId: "owner", token: ownerToken, scopes, gitAuthor },
+        {
+          roleId: "reader",
+          token: readerToken,
+          scopes: ["notes:read"],
+          gitAuthor,
+          notesExclude: [prefix],
+        },
+      ]),
+    );
+    await expect(loadCredentials(credentialsFile)).rejects.toThrow(
+      /notesExclude/,
+    );
+  }
+});
+
 it("reads, searches, paginates and writes notes with hash checks", async () => {
   await start();
   const client = await connect();

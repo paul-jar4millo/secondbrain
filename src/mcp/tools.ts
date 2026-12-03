@@ -91,9 +91,9 @@ export function createTools({ db, notes, getStatus }: ToolDependencies) {
         "notes:read",
         "List Markdown note paths",
         notesListSchema,
-        async ({ prefix, cursor, limit }) => {
+        async ({ prefix, cursor, limit }, { notesVisible }) => {
           const after = decodeNoteCursor(cursor, prefix);
-          const paths = (await notesStore().list(prefix)).filter(
+          const paths = (await notesStore().list(prefix, notesVisible)).filter(
             (path) => path > after,
           );
           const page = paths.slice(0, limit);
@@ -112,8 +112,8 @@ export function createTools({ db, notes, getStatus }: ToolDependencies) {
         "notes:read",
         "Read a note and its content hash",
         notesReadSchema,
-        async ({ path }) => {
-          const note = await notesStore().read(path);
+        async ({ path }, { notesVisible }) => {
+          const note = await notesStore().read(path, notesVisible);
           return {
             path: note.path,
             markdown: note.content,
@@ -125,8 +125,12 @@ export function createTools({ db, notes, getStatus }: ToolDependencies) {
         "notes:read",
         "Search note contents for a literal query",
         notesSearchSchema,
-        async ({ query, limit }) => {
-          const matches = await notesStore().search(query, limit + 1);
+        async ({ query, limit }, { notesVisible }) => {
+          const matches = await notesStore().search(
+            query,
+            limit + 1,
+            notesVisible,
+          );
           return {
             items: matches.slice(0, limit),
             truncated: matches.length > limit,
@@ -137,10 +141,14 @@ export function createTools({ db, notes, getStatus }: ToolDependencies) {
         "notes:write",
         "Write a note using its current hash, or null to create it",
         notesWriteSchema,
-        async ({ path, markdown, expectedHash }, { gitAuthor }) => {
+        async (
+          { path, markdown, expectedHash },
+          { gitAuthor, notesVisible },
+        ) => {
           const note = await notesStore().writeWithCommit(path, markdown, {
             author: gitAuthor,
             expectedRevision: expectedHash,
+            visible: notesVisible,
           });
           return {
             path: note.path,
