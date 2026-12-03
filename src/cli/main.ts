@@ -1,8 +1,6 @@
 #!/usr/bin/env node
-import { constants } from "node:fs";
-import { open, readFile } from "node:fs/promises";
-import type { Readable } from "node:stream";
-import { buffer, text } from "node:stream/consumers";
+import { readFile } from "node:fs/promises";
+import { text } from "node:stream/consumers";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import {
   type StreamableHTTPClientTransport,

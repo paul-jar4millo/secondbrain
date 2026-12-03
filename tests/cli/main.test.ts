@@ -461,6 +461,55 @@ it("relays the whole protocol over stdio with the given role token", async () =>
   expect(proxy.stderr()).toBe("");
 });
 
+it("delivers replies still in flight when the agent closes stdin", async () => {
+  const toProxy = new PassThrough();
+  const fromProxy = new PassThrough();
+  let stdout = "";
+  fromProxy.on("data", (chunk: Buffer) => {
+    stdout += chunk.toString("utf8");
+  });
+  let stderr = "";
+  const exit = main(["mcp", "--token-file", join(root, "reader.token")], {
+    env,
+    stdin: toProxy,
+    stdout: fromProxy,
+    stderr: { write: (chunk) => (stderr += chunk) },
+  });
+  toProxy.end(
+    `${JSON.stringify({
+      jsonrpc: "2.0",
+      id: 7,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "batch", version: "1" },
+      },
+    })}\nnot json\n`,
+  );
+  expect(await exit).toBe(0);
+  const replies = stdout
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+  // A result, not the error the proxy sends when a request is cut off.
+  expect(replies).toContainEqual(
+    expect.objectContaining({
+      id: 7,
+      result: expect.objectContaining({ serverInfo: expect.any(Object) }),
+    }),
+  );
+  expect(stderr).toContain("invalid message from the agent");
+  expect(stderr).not.toContain("Could not reach");
+});
+
+it("prints usage for sb mcp --help", async () => {
+  expect(await run(["mcp", "--help"])).toMatchObject({
+    code: 0,
+    stdout: expect.stringContaining("--token-file"),
+  });
+});
+
 it("refuses to start the proxy without an explicit token file", async () => {
   expect(await run(["mcp"])).toMatchObject({
     code: 2,
