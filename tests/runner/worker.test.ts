@@ -414,7 +414,7 @@ it("requires providers for a sandboxed runner and commands for a local one", asy
   const local = join(root, "local.json");
   await writeFile(
     sandboxed,
-    JSON.stringify({ reader: { ...common, provider: "claude" } }),
+    JSON.stringify({ reader: { ...common, provider: "acme" } }),
   );
   await writeFile(
     local,
@@ -430,7 +430,7 @@ it("requires providers for a sandboxed runner and commands for a local one", asy
         {
           cwd: root,
           agentRef: "fake-acp@1.0.0",
-          provider: "claude",
+          provider: "acme",
           permission: "reject",
           token,
         },

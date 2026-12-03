@@ -1,0 +1,18 @@
+# Claude Code provider overlay: the image stage with its ACP adapter, its
+# login volume and its egress hosts. Add it after compose.agents.yml:
+#   docker compose -f compose.agents.yml -f deploy/agents/providers/claude/compose.yml up -d
+# Paths are relative to the first Compose file (the repository root).
+services:
+  agents:
+    build:
+      target: claude
+    image: secondbrain-mcp-agents-claude:local
+    volumes:
+      - agent-login-claude:/home/agent/.agent-logins/claude
+
+  egress-proxy:
+    volumes:
+      - ${SB_AGENT_PROVIDER_ALLOWLIST_FILE:-./deploy/agents/providers/claude/allowlist.txt}:/etc/squid/provider-allowlist.txt:ro
+
+volumes:
+  agent-login-claude:

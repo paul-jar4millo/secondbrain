@@ -55,8 +55,6 @@ const inheritedEnvironment = new Set([
   "TMPDIR",
   "LANG",
   "LC_ALL",
-  "CODEX_HOME",
-  "CLAUDE_CONFIG_DIR",
   "XDG_CONFIG_HOME",
   "XDG_CACHE_HOME",
   // npm defaults to ~/.npm, which is read-only in the agents container.

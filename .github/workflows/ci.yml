@@ -63,7 +63,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      # D9: run sandbox e2e on pushes to main and on PRs touching runtime or sandbox files.
+      # Run sandbox e2e on pushes to main and on PRs touching runtime or sandbox files.
       - name: Check whether sandbox verification is needed
         id: filter
         env:
@@ -89,10 +89,10 @@ jobs:
         run: |
           set -eu
           docker compose -f compose.agents.yml config -q
-          docker compose -f compose.agents.yml -f deploy/agents/provider-claude.yml config -q
+          docker compose -f compose.agents.yml -f deploy/agents/providers/claude/compose.yml config -q
           docker compose -f compose.agents.yml -f deploy/agents/compose.apparmor.yml config -q
           touch .env
-          docker compose -f compose.yml -f compose.agents.yml -f deploy/agents/compose.server.yml -f deploy/agents/provider-claude.yml config -q
+          docker compose -f compose.yml -f compose.agents.yml -f deploy/agents/compose.server.yml -f deploy/agents/providers/claude/compose.yml config -q
           rm .env
 
       - name: Load narrow AppArmor profile when AppArmor is active
@@ -114,6 +114,16 @@ jobs:
         env:
           SB_E2E_EXTRA_COMPOSE: ${{ steps.apparmor.outputs.overlay }}
         run: bash tests/sandbox/e2e.sh
+
+      # Each provider overlay: its image stage, adapter, login isolation and
+      # egress allowlist. The e2e run above covers the base with no provider.
+      - name: Verify provider overlays
+        if: steps.filter.outputs.run == 'true'
+        run: |
+          set -eu
+          for dir in deploy/agents/providers/*/; do
+            bash tests/sandbox/provider-check.sh "$(basename "$dir")"
+          done
 
   secrets:
     name: Secret scanning

@@ -64,7 +64,7 @@ baseline mode; `content` must be an array of `ContentBlock`, e.g.,
 
 - **Disk storage:** Claude Code persists session transcripts under
   `$CLAUDE_CONFIG_DIR/projects/<encoded-cwd>/<sessionId>.jsonl`. In the
-  sandbox (`Dockerfile.agents` + `deploy/agents/provider-claude.yml`),
+  sandbox (`Dockerfile.agents` + `deploy/agents/providers/claude/compose.yml`),
   `CLAUDE_CONFIG_DIR` points to `/home/agent/.agent-logins/claude`, which is
   backed by the persistent named volume `agent-login-claude`. Transcripts
   therefore survive `server` and `agents` container restarts as long as that

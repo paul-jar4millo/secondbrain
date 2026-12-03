@@ -1,0 +1,10 @@
+# Egress hosts for the Claude Code provider, added to deploy/agents/allowlist.txt
+# when this overlay is enabled. Exact hosts only; see that file for the syntax.
+# - api.anthropic.com: Messages API inference endpoint
+# - claude.ai: subscription OAuth login and token refresh
+# - platform.claude.com: Console login and OAuth endpoint
+# - console.anthropic.com: legacy Console OAuth redirect host
+api.anthropic.com
+claude.ai
+platform.claude.com
+console.anthropic.com

@@ -1,0 +1,3 @@
+# Provider egress hosts when no provider overlay is enabled: none.
+# A provider overlay (deploy/agents/providers/<name>/compose.yml) mounts its
+# own list in place of this file.

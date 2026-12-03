@@ -1,9 +1,0 @@
-# Mount the dedicated Claude login volume for a Claude Code / claude-agent-acp role.
-# Usage: docker compose -f compose.agents.yml -f deploy/agents/provider-claude.yml up -d
-services:
-  agents:
-    volumes:
-      - agent-login-claude:/home/agent/.agent-logins/claude
-
-volumes:
-  agent-login-claude:

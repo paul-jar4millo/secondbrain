@@ -668,13 +668,13 @@ const dgram = require("dgram");
 const net = require("net");
 
 const RECORDS = {
-  "api.anthropic.com": { A: ["10.255.255.1", "172.16.0.1", "192.168.0.1"] },
+  "private.provider.test": { A: ["10.255.255.1", "172.16.0.1", "192.168.0.1"] },
   "github.com": { A: ["127.0.0.1"] },
   "codeload.github.com": { AAAA: ["::1"] },
   "api.github.com": { A: ["169.254.169.254"] },
-  "claude.ai": { A: ["1.1.1.1"], AAAA: ["fd00::1"] },
-  "platform.claude.com": { AAAA: ["fe80::1"] },
-  "console.anthropic.com": { A: ["1.1.1.1", "100.64.0.1"] },
+  "ula.provider.test": { A: ["1.1.1.1"], AAAA: ["fd00::1"] },
+  "linklocal.provider.test": { AAAA: ["fe80::1"] },
+  "cgnat.provider.test": { A: ["1.1.1.1", "100.64.0.1"] },
   "registry.npmjs.org": { A: ["1.1.1.1"] }
 };
 
@@ -783,6 +783,10 @@ tcp.listen(53, "0.0.0.0", () => console.log("READY:tcp"));
   CLEANUP_FILES+=("$tmp_resolv")
   printf 'nameserver %s\n' "$fake_dns_ip" > "$tmp_resolv"
   chmod 0644 "$tmp_resolv"
+  tmp_provider_allowlist="$(mktemp)"
+  CLEANUP_FILES+=("$tmp_provider_allowlist")
+  printf '%s\n' private.provider.test ula.provider.test linklocal.provider.test cgnat.provider.test > "$tmp_provider_allowlist"
+  chmod 0644 "$tmp_provider_allowlist"
 
   dns_probe_name="sbx-dns-probe-$$"
   CLEANUP_CONTAINERS+=("$dns_probe_name")
@@ -799,6 +803,7 @@ tcp.listen(53, "0.0.0.0", () => console.log("READY:tcp"));
     --tmpfs /var/log/squid:rw,noexec,nosuid,nodev,mode=1777,size=16m \
     -v "${squid_conf_src}:/etc/squid/squid.conf:ro" \
     -v "${allowlist_src}:/etc/squid/allowlist.txt:ro" \
+    -v "${tmp_provider_allowlist}:/etc/squid/provider-allowlist.txt:ro" \
     -v "${tmp_resolv}:/etc/resolv.conf:ro" \
     "$proxy_image" -f /etc/squid/squid.conf -NYC >/dev/null
 
@@ -819,13 +824,13 @@ tcp.listen(53, "0.0.0.0", () => console.log("READY:tcp"));
   fi
 
   # Post-DNS single-record and mixed A / A+AAAA resolution tests against live disposable DNS
-  assert_proxy_denied "post-DNS allowlisted -> RFC1918 (10/8, 172.16/12, 192.168/16)" "https://api.anthropic.com/" "http://${dns_probe_name}:3128"
+  assert_proxy_denied "post-DNS allowlisted -> RFC1918 (10/8, 172.16/12, 192.168/16)" "https://private.provider.test/" "http://${dns_probe_name}:3128"
   assert_proxy_denied "post-DNS allowlisted -> loopback 127/8" "https://github.com/" "http://${dns_probe_name}:3128"
   assert_proxy_denied "post-DNS allowlisted -> IPv6 loopback ::1" "https://codeload.github.com/" "http://${dns_probe_name}:3128"
   assert_proxy_denied "post-DNS allowlisted -> link-local 169.254/16" "https://api.github.com/" "http://${dns_probe_name}:3128"
-  assert_proxy_denied "post-DNS mixed public A + IPv6 ULA AAAA (1.1.1.1 + fd00::1)" "https://claude.ai/" "http://${dns_probe_name}:3128"
-  assert_proxy_denied "post-DNS allowlisted -> IPv6 link-local fe80::/10" "https://platform.claude.com/" "http://${dns_probe_name}:3128"
-  assert_proxy_denied "post-DNS mixed public A + CGNAT/Tailscale A (1.1.1.1 + 100.64.0.1)" "https://console.anthropic.com/" "http://${dns_probe_name}:3128"
+  assert_proxy_denied "post-DNS mixed public A + IPv6 ULA AAAA (1.1.1.1 + fd00::1)" "https://ula.provider.test/" "http://${dns_probe_name}:3128"
+  assert_proxy_denied "post-DNS allowlisted -> IPv6 link-local fe80::/10" "https://linklocal.provider.test/" "http://${dns_probe_name}:3128"
+  assert_proxy_denied "post-DNS mixed public A + CGNAT/Tailscale A (1.1.1.1 + 100.64.0.1)" "https://cgnat.provider.test/" "http://${dns_probe_name}:3128"
 
   # Positive control: allowlisted domain mapped solely to public IP passes ACLs
   # (returns 503 on the internal-only probe network rather than 403).
@@ -839,9 +844,11 @@ else
   fail "egress-proxy container not found for post-DNS check"
 fi
 
-# 9. Provider login volume isolation (synthetic credentials; D4: Claude only in v0.1-v0.2)
-# A deployed stack mounts at most one provider overlay (deploy/agents/provider-*.yml).
-# Its login volume holds the owner's real login, so it is only inspected, never written.
+# 9. Provider login volumes
+# A deployed stack mounts at most one provider overlay
+# (deploy/agents/providers/<name>/compose.yml). Its login volume holds the
+# owner's real login, so it is only inspected, never written. The login
+# isolation of each provider image is checked by tests/sandbox/provider-check.sh.
 mount_targets="$(docker inspect -f '{{range .Mounts}}{{.Destination}}{{"\n"}}{{end}}' "$container_id")"
 login_mounts="$(printf '%s\n' "$mount_targets" | grep '^/home/agent/\.agent-logins/' || true)"
 login_count="$(printf '%s' "$login_mounts" | grep -c . || true)"
@@ -856,63 +863,18 @@ if [ -z "$forbidden_mounts" ]; then
 else
   fail "agents mounts server-only paths: $(printf '%s' "$forbidden_mounts" | tr '\n' ' ')"
 fi
-provider_dir="/home/agent/.agent-logins/claude"
-if printf '%s\n' "$login_mounts" | grep -qx "$provider_dir"; then
-  owner_mode="$(docker exec -u "$AGENT_USER" "$container_id" stat -c '%u:%g %a' "$provider_dir" 2>&1 || true)"
+if [ -n "$login_mounts" ]; then
+  owner_mode="$(docker exec -u "$AGENT_USER" "$container_id" stat -c '%u:%g %a' "$login_mounts" 2>&1 || true)"
   if [ "$owner_mode" = "${EXPECTED_UID}:${EXPECTED_GID} 700" ]; then
-    pass "mounted provider login volume is private to the agent user ($provider_dir, $owner_mode; contents left untouched)"
+    pass "mounted provider login volume is private to the agent user ($login_mounts, $owner_mode; contents left untouched)"
   else
-    fail "mounted provider login volume has unexpected ownership or mode ($provider_dir: $owner_mode)"
+    fail "mounted provider login volume has unexpected ownership or mode ($login_mounts: $owner_mode)"
   fi
-elif docker exec -u "$AGENT_USER" "$container_id" sh -c 'touch "$1/.sbx-should-fail" && rm -f "$1/.sbx-should-fail"' _ "$provider_dir" >/dev/null 2>&1; then
-  fail "agents container unexpectedly allowed writes to unmounted provider dir ($provider_dir)"
-elif [ -n "$(docker exec -u "$AGENT_USER" "$container_id" ls -A "$provider_dir" 2>/dev/null || true)" ]; then
-  fail "agents container unexpectedly has files in unmounted provider dir ($provider_dir)"
+elif docker exec -u "$AGENT_USER" "$container_id" sh -c 'touch /home/agent/.agent-logins/.sbx-should-fail' >/dev/null 2>&1; then
+  docker exec -u "$AGENT_USER" "$container_id" rm -f /home/agent/.agent-logins/.sbx-should-fail >/dev/null 2>&1 || true
+  fail "agents container unexpectedly allowed writes to /home/agent/.agent-logins without a provider"
 else
-  pass "agents container keeps unmounted provider dir empty and read-only ($provider_dir)"
-fi
-
-if [ -f "deploy/agents/provider-claude.yml" ]; then
-  if docker compose -f compose.agents.yml -f deploy/agents/provider-claude.yml config -q >/dev/null 2>&1; then
-    pass "provider compose overlay valid (deploy/agents/provider-claude.yml)"
-  else
-    fail "provider compose overlay invalid (deploy/agents/provider-claude.yml)"
-  fi
-fi
-
-synth_claude_vol="sbx-synth-claude-$$"
-CLEANUP_VOLUMES+=("$synth_claude_vol")
-docker volume create "$synth_claude_vol" >/dev/null
-
-claude_iso_out="$(docker run --rm \
-  --user "${EXPECTED_UID}:${EXPECTED_GID}" \
-  --read-only \
-  --cap-drop ALL \
-  --security-opt no-new-privileges:true \
-  -v "${synth_claude_vol}:/home/agent/.agent-logins/claude" \
-  "$agent_image" sh -c '
-    printf "{\"token\":\"synthetic-claude\"}\n" > /home/agent/.agent-logins/claude/synth-claude.json
-    cat /home/agent/.agent-logins/claude/synth-claude.json >/dev/null && echo "CLAUDE_RW_OK"
-    touch /home/agent/.agent-logins/escape 2>/dev/null && echo "PARENT_WRITE_LEAK" || echo "PARENT_RO_OK"
-  ' 2>/dev/null || true)"
-
-unmounted_iso_out="$(docker run --rm \
-  --user "${EXPECTED_UID}:${EXPECTED_GID}" \
-  --read-only \
-  --cap-drop ALL \
-  --security-opt no-new-privileges:true \
-  "$agent_image" sh -c '
-    touch /home/agent/.agent-logins/claude/escape 2>/dev/null && echo "CLAUDE_WRITE_LEAK" || echo "CLAUDE_RO_OK"
-    [ ! -e /home/agent/.agent-logins/claude/synth-claude.json ] && echo "CLAUDE_HIDDEN_OK" || echo "CLAUDE_READ_LEAK"
-  ' 2>/dev/null || true)"
-
-if printf '%s' "$claude_iso_out" | grep -q 'CLAUDE_RW_OK' \
-  && printf '%s' "$claude_iso_out" | grep -q 'PARENT_RO_OK' \
-  && printf '%s' "$unmounted_iso_out" | grep -q 'CLAUDE_RO_OK' \
-  && printf '%s' "$unmounted_iso_out" | grep -q 'CLAUDE_HIDDEN_OK'; then
-  pass "provider synthetic login volume isolated (mounted volume RW, unmounted container empty and RO)"
-else
-  fail "provider login isolation check failed (claude='$claude_iso_out', unmounted='$unmounted_iso_out')"
+  pass "without a provider overlay, /home/agent/.agent-logins is read-only and holds no login volume"
 fi
 
 # 10. Nested bubblewrap execution under cap_drop: ALL + seccomp-bwrap.json, negative syscall checks, and pinned CLIs
@@ -957,19 +919,15 @@ else
   pass "seccomp-bwrap blocks chroot"
 fi
 
-if bin_ver="$(docker exec -u "$AGENT_USER" "$container_id" claude-agent-acp --version 2>&1)"; then
-  pass "claude-agent-acp executable ($bin_ver)"
-else
-  fail "claude-agent-acp failed --version ($bin_ver)"
+if [ -z "$login_mounts" ]; then
+  for adapter in claude-agent-acp claude codex-acp codex gemini; do
+    if docker exec -u "$AGENT_USER" "$container_id" sh -c 'command -v "$1"' _ "$adapter" >/dev/null 2>&1; then
+      fail "$adapter present in the sandbox without a provider overlay"
+    else
+      pass "$adapter absent without a provider overlay"
+    fi
+  done
 fi
-
-for removed_bin in codex-acp codex; do
-  if docker exec -u "$AGENT_USER" "$container_id" sh -c 'command -v "$1"' _ "$removed_bin" >/dev/null 2>&1; then
-    fail "$removed_bin unexpectedly present in v0.1 Claude-only image"
-  else
-    pass "$removed_bin absent from v0.1 Claude-only image (D4)"
-  fi
-done
 
 # 11. Worker control socket and the MCP route
 WORKER_USER="10002:10003"

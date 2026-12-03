@@ -10,12 +10,14 @@ COPY tsconfig.json tsconfig.build.json ./
 COPY src ./src
 RUN pnpm build
 
-# ---- runtime ----
-FROM node:24-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54
+# ---- base: the sandbox with no agent provider ----
+# Each provider is a later stage built FROM base and enabled by its Compose
+# overlay (deploy/agents/providers/<name>/compose.yml). Compose builds this
+# stage by default, so no provider is installed unless the deployer picks one.
+FROM node:24-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS base
 
 ARG AGENT_UID=10001
 ARG AGENT_GID=10001
-ARG CLAUDE_AGENT_ACP_VERSION=0.112.0
 
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
@@ -26,28 +28,19 @@ RUN apt-get update \
     socat \
   && rm -rf /var/lib/apt/lists/*
 
-# Install the pinned ACP-capable Claude Code adapter with lifecycle scripts disabled
-# (D4: Claude only in v0.1-v0.2; second provider arrives in v0.3).
-RUN npm install -g --ignore-scripts --no-audit --no-fund \
-    "@agentclientprotocol/claude-agent-acp@${CLAUDE_AGENT_ACP_VERSION}" \
-  && npm cache clean --force
-
 # Dedicated non-root user with fixed UID/GID (avoids colliding with the base image's node user).
-# Pre-create the provider login mountpoint (0700) on the read-only rootfs:
-# - When unmounted, the directory remains empty and read-only (EROFS) at runtime.
-# - Mounting the provider's named volume initializes it as 10001:10001 (0700).
-# - XDG_CONFIG_HOME lives on ephemeral tmpfs (/home/agent/.config) so tasks cannot persist
-#   arbitrary shell/CLI config inside a login volume.
+# /home/agent/.agent-logins holds one login mountpoint per provider stage; the
+# base image leaves it empty. XDG_CONFIG_HOME lives on ephemeral tmpfs
+# (/home/agent/.config) so tasks cannot persist arbitrary shell/CLI config
+# inside a login volume.
 RUN groupadd --gid "${AGENT_GID}" agent \
   && useradd --uid "${AGENT_UID}" --gid "${AGENT_GID}" --create-home --home-dir /home/agent --shell /bin/bash agent \
   && mkdir -p /workspace \
-    /home/agent/.agent-logins/claude \
+    /home/agent/.agent-logins \
     /home/agent/.config \
     /home/agent/.cache \
-  && ln -s /home/agent/.agent-logins/claude /home/agent/.claude \
   && chown -R "${AGENT_UID}:${AGENT_GID}" /workspace /home/agent \
   && chmod 0700 \
-    /home/agent/.agent-logins/claude \
     /home/agent/.config \
     /home/agent/.cache
 
@@ -75,7 +68,6 @@ RUN chmod 0755 /usr/local/bin/sb-agents-start \
   && chmod 0644 /etc/secondbrain/providers.json /opt/secondbrain/runner/*.js
 
 ENV HOME=/home/agent \
-    CLAUDE_CONFIG_DIR=/home/agent/.agent-logins/claude \
     XDG_CONFIG_HOME=/home/agent/.config \
     XDG_CACHE_HOME=/home/agent/.cache \
     npm_config_cache=/home/agent/.cache/npm
@@ -86,3 +78,28 @@ WORKDIR /workspace
 # into the two unprivileged identities above.
 USER agent
 CMD ["/usr/local/bin/sb-agents-start"]
+
+# ---- provider: Claude Code through its ACP adapter ----
+# Enabled by deploy/agents/providers/claude/compose.yml.
+FROM base AS claude
+ARG AGENT_UID=10001
+ARG AGENT_GID=10001
+ARG CLAUDE_AGENT_ACP_VERSION=0.112.0
+USER root
+# Pinned adapter, lifecycle scripts disabled.
+RUN npm_config_cache=/tmp/npm-cache npm install -g --ignore-scripts --no-audit --no-fund \
+    "@agentclientprotocol/claude-agent-acp@${CLAUDE_AGENT_ACP_VERSION}" \
+  && rm -rf /tmp/npm-cache
+# Login mountpoint (0700) on the read-only rootfs. Unmounted, it stays empty
+# and read-only; the overlay's named volume copies this ownership and mode.
+RUN mkdir -p /home/agent/.agent-logins/claude \
+  && ln -s /home/agent/.agent-logins/claude /home/agent/.claude \
+  && chown -h "${AGENT_UID}:${AGENT_GID}" /home/agent/.agent-logins/claude /home/agent/.claude \
+  && chmod 0700 /home/agent/.agent-logins/claude
+COPY deploy/agents/providers/claude/providers.json /etc/secondbrain/providers.json
+RUN chmod 0644 /etc/secondbrain/providers.json
+# For interactive logins (docker compose run). Agents started by the worker
+# get it from the providers.json entry, because the launcher passes only a
+# fixed set of variables.
+ENV CLAUDE_CONFIG_DIR=/home/agent/.agent-logins/claude
+USER agent
