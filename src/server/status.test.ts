@@ -62,6 +62,23 @@ describe("StatusRegistry", () => {
     vi.useRealTimers();
   });
 
+  it("degrades on unexpected failures and recovers when each key succeeds", async () => {
+    const registry = new StatusRegistry();
+    await registry.reportSuccess("mcp", "notes_read");
+    expect(registry.getComponent("mcp")).toBeUndefined();
+    await registry.reportFailure("mcp", "tool_failed", "notes_read");
+    await registry.reportFailure("mcp", "tool_failed", "tasks_list");
+    expect(registry.getComponent("mcp")).toMatchObject({
+      state: "degraded",
+      code: "tool_failed",
+    });
+    await registry.reportSuccess("mcp", "notes_read");
+    expect(registry.getComponent("mcp")?.state).toBe("degraded");
+    await registry.reportSuccess("mcp", "tasks_list");
+    expect(registry.getComponent("mcp")?.state).toBe("ok");
+    expect(registry.overall()).toBe("ok");
+  });
+
   it("starts healthy with no components", () => {
     const registry = new StatusRegistry();
 

@@ -17,6 +17,7 @@ import {
   SyncPausedError,
 } from "../server/notes/index.js";
 import { isMissing } from "../server/notes/paths.js";
+import type { StatusRegistry } from "../server/status.js";
 import type { createTools } from "./tools.js";
 
 function toolResult(
@@ -48,7 +49,23 @@ function toolError(code: ToolErrorCode, message: string) {
   return toolResult({ code, message }, true);
 }
 
-function mapError(error: unknown, logger: FastifyBaseLogger, tool: string) {
+export const MCP_COMPONENT = "mcp";
+export const SQLITE_COMPONENT = "sqlite";
+
+function errorCode(error: unknown): string | undefined {
+  return error instanceof Error &&
+    "code" in error &&
+    typeof error.code === "string"
+    ? error.code
+    : undefined;
+}
+
+function mapError(
+  error: unknown,
+  logger: FastifyBaseLogger,
+  tool: string,
+  registry?: StatusRegistry,
+) {
   if (error instanceof DataError) {
     return toolError(
       error.code,
@@ -77,12 +94,12 @@ function mapError(error: unknown, logger: FastifyBaseLogger, tool: string) {
   if (isMissing(error)) {
     return toolError("NOT_FOUND", "Note was not found");
   }
-  if (
-    error instanceof Error &&
-    "code" in error &&
-    (error.code === "SQLITE_BUSY" || error.code === "SQLITE_LOCKED")
-  ) {
+  const code = errorCode(error);
+  if (code === "SQLITE_BUSY" || code === "SQLITE_LOCKED") {
     return toolError("BUSY", "Database is busy. Try again later.");
+  }
+  if (code === "ENAMETOOLONG") {
+    return toolError("VALIDATION_ERROR", "Path is too long");
   }
   // Error objects can contain Git output, paths, tool inputs or credentials.
   const errorType =
@@ -94,6 +111,15 @@ function mapError(error: unknown, logger: FastifyBaseLogger, tool: string) {
           ? "TypeError"
           : "UnexpectedError";
   logger.error({ tool, errorType }, "Tool execution failed");
+  if (code?.startsWith("SQLITE_")) {
+    void registry?.reportFailure(
+      SQLITE_COMPONENT,
+      code.toLowerCase().slice(0, 64),
+      tool,
+    );
+  } else {
+    void registry?.reportFailure(MCP_COMPONENT, "tool_failed", tool);
+  }
   return toolError(
     "UNAVAILABLE",
     "The operation failed. Check service status or try again.",
@@ -110,6 +136,7 @@ export async function handleMcp(
   credential: Credential,
   tools: ReturnType<typeof createTools>,
   version: string,
+  registry?: StatusRegistry,
 ) {
   if (Array.isArray(request.body)) {
     return Response.json(
@@ -138,9 +165,14 @@ export async function handleMcp(
       return toolError("FORBIDDEN", "The credential lacks the required scope");
     }
     try {
-      return toolResult(await tool.execute(params.arguments ?? {}, credential));
+      const result = toolResult(
+        await tool.execute(params.arguments ?? {}, credential),
+      );
+      void registry?.reportSuccess(MCP_COMPONENT, params.name);
+      void registry?.reportSuccess(SQLITE_COMPONENT, params.name);
+      return result;
     } catch (error) {
-      return mapError(error, request.log, params.name);
+      return mapError(error, request.log, params.name, registry);
     }
   });
 
