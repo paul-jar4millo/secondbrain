@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { z } from "zod";
 import type { GitIdentity, GitRemote } from "./notes/index.js";
+import { canonicalTimeZone } from "./usage.js";
 
 export const LOG_LEVELS = [
   "fatal",
@@ -37,6 +38,8 @@ export interface ServerConfig {
   dataDir: string;
   notes?: NotesConfig;
   logLevel: LogLevel;
+  /** IANA time zone that defines a "day" for the usage metric. */
+  timeZone: string;
 }
 
 export class ConfigError extends Error {
@@ -157,6 +160,25 @@ const allowedHostsSchema = z.preprocess(
     .optional(),
 );
 
+const timeZoneSchema = z.preprocess(
+  emptyToUndefined,
+  z
+    .string()
+    .trim()
+    .transform((value, context) => {
+      try {
+        return canonicalTimeZone(value);
+      } catch {
+        context.addIssue({
+          code: "custom",
+          message: "must be an IANA time zone, such as America/Mexico_City",
+        });
+        return z.NEVER;
+      }
+    })
+    .optional(),
+);
+
 const envSchema = z.object({
   SB_HOST: optionalTrimmedString,
   SB_MCP_CREDENTIALS_FILE: optionalTrimmedString,
@@ -169,6 +191,7 @@ const envSchema = z.object({
   SB_NOTES_BRANCH: optionalTrimmedString,
   SB_NOTES_SYNC_INTERVAL_MS: syncIntervalSchema,
   SB_LOG_LEVEL: logLevelSchema,
+  SB_TIMEZONE: timeZoneSchema,
 });
 
 function resolveEnvOrFile(
@@ -267,6 +290,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     SB_NOTES_BRANCH: env.SB_NOTES_BRANCH,
     SB_NOTES_SYNC_INTERVAL_MS: env.SB_NOTES_SYNC_INTERVAL_MS,
     SB_LOG_LEVEL: env.SB_LOG_LEVEL,
+    SB_TIMEZONE: env.SB_TIMEZONE,
   });
 
   const allErrors = [...preErrors];
@@ -288,6 +312,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     port: parsed.SB_PORT ?? 8787,
     dataDir: parsed.SB_DATA_DIR ?? "./data",
     logLevel: parsed.SB_LOG_LEVEL ?? "info",
+    timeZone: parsed.SB_TIMEZONE ?? "UTC",
     ...(parsed.SB_MCP_CREDENTIALS_FILE && {
       credentialsFile: parsed.SB_MCP_CREDENTIALS_FILE,
     }),

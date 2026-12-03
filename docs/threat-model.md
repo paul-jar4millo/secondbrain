@@ -78,6 +78,7 @@ is planned there.
 | T12 | The brief in `initialize` instructions carries notes the token may not read | Information disclosure | The brief is built only through the credential's notes view; tools and the brief share one filter, and the type checker rejects unfiltered access from tools (#109, [ADR-0014](adr/0014-brief-in-mcp-instructions.md)). A token without `notes:read` gets no brief (tested). | built (#66) |
 | T14 | An agent with `notes:write` writes an active decision or principle, which every later session receives in its `initialize` instructions (persistent prompt injection) | Tampering | Only the owner can create, change or retire an active model note; agents may write `draft` or `pending` ones (tested, #66). From v0.1.1, agent changes to the model are proposals (#62). | built (#66) |
 | T13 | The stdio proxy is configured with the owner token, giving an agent approval rights | Elevation of privilege | `sb mcp` requires `--token-file` and never reads the CLI's `SB_MCP_TOKEN_FILE`, which holds the owner token (tested); approval is not an MCP tool, so even a misconfigured proxy cannot approve ([ADR-0018](adr/0018-stdio-proxy.md)). | built (#113) |
+| T15 | An agent records the weekly check-in score and grades its own work, so the success measure lies | Tampering | `checkin_record` needs `checkin:write`, which only the owner credential may hold and must list on purpose; agents never see the tool (tested, #67). Usage events store kind, role and time only, never queries or paths. | built (#67) |
 
 ## Agentic risks (OWASP ASI)
 

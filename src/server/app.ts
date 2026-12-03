@@ -19,6 +19,7 @@ import type { Credential, Credentials, Scope } from "./auth/credentials.js";
 import { hostName, type ServerConfig } from "./config.js";
 import { createLogger } from "./logger.js";
 import type { StatusRegistry } from "./status.js";
+import { type UsageSummary, usageRecorder, usageSummary } from "./usage.js";
 
 export const DEFAULT_BODY_LIMIT = 1_048_576;
 export const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
@@ -37,9 +38,22 @@ export const componentStatusSchema = z.object({
   since: z.string(),
 });
 
+const windowSchema = z.object({
+  last7: z.number().int(),
+  last14: z.number().int(),
+});
+
+export const usageSummarySchema = z.object({
+  timeZone: z.string(),
+  usedDays: windowSchema,
+  briefDays: windowSchema,
+  checkin: z.object({ score: z.number().int(), at: z.string() }).nullable(),
+});
+
 export const statusResponseSchema = z.object({
   overall: z.enum(["ok", "degraded", "paused", "down"]),
   components: z.record(z.string(), componentStatusSchema),
+  usage: usageSummarySchema.optional(),
   version: z.string(),
   uptime: z.number().nonnegative(),
 });
@@ -121,9 +135,35 @@ export function buildApp(options: BuildAppOptions) {
     };
   }
 
+  const db = options.mcp?.db;
+  const usage =
+    db &&
+    usageRecorder(db, (error) =>
+      app.log.warn(
+        { errorType: (error as Error)?.name },
+        "Could not record a usage event",
+      ),
+    );
+
+  /** The usage metric is a report: when it fails, health still answers. */
+  function usageNow(): UsageSummary | undefined {
+    if (!db) return undefined;
+    try {
+      return usageSummary(db, { timeZone: config.timeZone });
+    } catch (error) {
+      app.log.warn(
+        { errorType: (error as Error)?.name },
+        "Could not summarize usage",
+      );
+      return undefined;
+    }
+  }
+
   function getStatus() {
+    const summary = usageNow();
     return {
       ...registry.snapshot(),
+      ...(summary && { usage: summary }),
       version,
       uptime: Math.max(0, (Date.now() - startedAt) / 1000),
     };
@@ -156,7 +196,7 @@ export function buildApp(options: BuildAppOptions) {
 
   if (options.mcp) {
     const tools = new Map([
-      ...createTools({ ...options.mcp, getStatus, registry }),
+      ...createTools({ ...options.mcp, getStatus, registry, usage }),
       ...createFinanceTools(options.mcp.db),
     ]);
     const onRequest = authorize();
@@ -203,8 +243,19 @@ export function buildApp(options: BuildAppOptions) {
           tools,
           version,
           registry,
-          (caller) =>
-            instructionsFor(caller, options.mcp?.notes, request.log, registry),
+          async (caller) => {
+            const instructions = await instructionsFor(
+              caller,
+              options.mcp?.notes,
+              request.log,
+              registry,
+            );
+            // Logged to compare sessions with used days; never counted.
+            if (instructions !== undefined) {
+              usage?.record("session_brief", caller);
+            }
+            return instructions;
+          },
         );
         if (!response || reply.raw.destroyed) return reply.hijack();
         reply.code(response.status);

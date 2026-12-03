@@ -191,6 +191,7 @@ it("negotiates the protocol and enforces composable scopes on discovery and call
     "tasks_create",
     "tasks_update",
     "status_get",
+    "checkin_record",
     "notes_sync_resume",
     "finance_active_records",
     "finance_save_active_record",
@@ -478,6 +479,97 @@ it("closes the MCP transport when a client disconnects during a tool call", asyn
     request.destroy();
     release.resolve();
   }
+});
+
+it("counts days with an agent lookup on /status, not served briefs or the owner", async () => {
+  await writeFile(
+    credentialsFile,
+    JSON.stringify([
+      { roleId: "owner", token: ownerToken, scopes, gitAuthor },
+      {
+        roleId: "reader",
+        token: readerToken,
+        scopes: ["notes:read"],
+        gitAuthor,
+      },
+    ]),
+  );
+  const server = await start({ SB_TIMEZONE: "America/Mexico_City" });
+  const usage = async () =>
+    (
+      await server.inject({ url: "/status", headers: bearer(ownerToken) })
+    ).json().usage;
+
+  // A session that only receives the brief is logged, but is not a used day.
+  const reader = await connect(readerToken);
+  expect(reader.getInstructions()).toBeDefined();
+  // The owner's own lookups never count.
+  const owner = await connect();
+  await call(owner, "notes_search", { query: "fixture" });
+  await call(owner, "brief_get");
+  expect(await usage()).toEqual({
+    timeZone: "America/Mexico_City",
+    usedDays: { last7: 0, last14: 0 },
+    briefDays: { last7: 1, last14: 1 },
+    checkin: null,
+  });
+
+  await call(reader, "notes_search", { query: "fixture" });
+  await call(reader, "notes_read", { path: "shared.md" });
+  expect((await usage()).usedDays).toEqual({ last7: 1, last14: 1 });
+});
+
+it("records the weekly check-in through an owner-only tool", async () => {
+  await writeFile(
+    credentialsFile,
+    JSON.stringify([
+      { roleId: "owner", token: ownerToken, scopes, gitAuthor },
+      {
+        roleId: "reader",
+        token: readerToken,
+        scopes: ["notes:read", "status:read"],
+        gitAuthor,
+      },
+    ]),
+  );
+  await start();
+  const reader = await connect(readerToken);
+  // Agents never see it, so they cannot grade themselves.
+  expect(
+    (await reader.listTools()).tools.map(({ name }) => name),
+  ).not.toContain("checkin_record");
+  await expectToolError(reader, "checkin_record", { score: 5 }, "FORBIDDEN");
+
+  const owner = await connect();
+  await expectToolError(
+    owner,
+    "checkin_record",
+    { score: 6 },
+    "VALIDATION_ERROR",
+  );
+  const saved = await call(owner, "checkin_record", { score: 4 });
+  expect(saved).toEqual({ score: 4, at: expect.any(String) });
+  expect(await call(reader, "status_get")).toMatchObject({
+    usage: { checkin: saved },
+  });
+});
+
+it("refuses to start when a non-owner credential holds checkin:write", async () => {
+  await writeFile(
+    credentialsFile,
+    JSON.stringify([
+      { roleId: "owner", token: ownerToken, scopes, gitAuthor },
+      {
+        roleId: "agent",
+        token: readerToken,
+        scopes: ["notes:read", "checkin:write"],
+        gitAuthor,
+      },
+    ]),
+  );
+  await expect(start()).rejects.toThrow(
+    /checkin:write is reserved for the owner credential/,
+  );
 });
 
 it("refuses to start when a non-owner credential holds notes:sync", async () => {

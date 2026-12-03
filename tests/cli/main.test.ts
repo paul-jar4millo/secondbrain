@@ -154,6 +154,33 @@ it("prints status and owner sync results from the live server", async () => {
   );
 });
 
+it("records the weekly check-in by asking, or from --score, and shows it in status", async () => {
+  const asked = await run(["checkin"], { input: " 4\n" });
+  expect(asked).toMatchObject({ code: 0 });
+  expect(asked.stderr).toContain("Did my agents decide my way this week?");
+  expect(asked.stdout).toMatch(/score\s+4/);
+  expect(asked.stdout).not.toContain("Did my agents");
+
+  expect(await run(["checkin"], { input: "great\n" })).toMatchObject({
+    code: 2,
+    stderr: expect.stringContaining("from 1 to 5"),
+  });
+  expect(await run(["checkin"])).toMatchObject({ code: 2 });
+  expect(await run(["checkin", "--score", "9"])).toMatchObject({
+    code: 2,
+    stderr: expect.stringContaining("--score"),
+  });
+
+  expect(await json(["checkin", "--score", "5"])).toMatchObject({ score: 5 });
+  const status = (await run(["status"])).stdout;
+  expect(status).toContain("Usage (days in UTC):");
+  expect(status).toMatch(/Agents used the memory: \d+ of the last 7 days/);
+  expect(status).toMatch(/Weekly check-in: +5\/5 on \d{4}-\d{2}-\d{2}$/m);
+  expect(await json(["status"])).toMatchObject({
+    usage: { checkin: { score: 5 } },
+  });
+});
+
 it("lists, reads, searches and writes notes using content hashes", async () => {
   const path = "cli note.md";
   const markdown = "First line\r\nSecond line\n";

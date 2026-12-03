@@ -11,6 +11,16 @@ fixes (see [docs/engineering-practices.md](docs/engineering-practices.md#5-relea
 
 ### Added
 
+- Usage metric ([docs/usage-metric.md](docs/usage-metric.md)): `/status`,
+  `status_get` and `sb status` show the days in the last 7 and 14 on which an
+  agent searched or read the memory or called `brief_get`, the days with a
+  session brief (logged, never counted), and the latest weekly check-in. The
+  owner's own calls never count. `SB_TIMEZONE` sets the day boundary
+  (default `UTC`). Migration `0011` adds `usage_events` and `checkins`.
+- `sb checkin` and the owner-only `checkin_record` tool record the weekly
+  1 to 5 answer to "Did my agents decide my way this week?". It needs the new
+  `checkin:write` scope, which only the owner may hold and must list in the
+  roster.
 - `sb mcp --token-file <path>`: a stdio MCP server that forwards every
   JSON-RPC message to the HTTP endpoint, so stdio agents receive the session
   brief (ADR-0018). It requires the agent's own role token and never reads
