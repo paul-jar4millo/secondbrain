@@ -27,7 +27,8 @@ C4Deployment
 
   Deployment_Node(cloud, "Internet", "") {
     Container(anthropic, "Anthropic API", "HTTPS", "Model")
-    Container(gh, "GitHub", "HTTPS", "Notes repository, GHCR")
+    Container(gitremote, "Git remote", "HTTPS", "Notes repository on any Git host")
+    Container(registry, "Container registry", "HTTPS", "Released images (GHCR)")
   }
 
   Rel(cli, server, "MCP over HTTP", "localhost")
@@ -36,7 +37,7 @@ C4Deployment
   Rel(server, agents, "Unix socket", "shared volume")
   Rel(agents, proxy, "HTTP CONNECT")
   Rel(proxy, anthropic, "HTTPS")
-  Rel(server, gh, "Git over HTTPS")
+  Rel(server, gitremote, "Git over HTTPS")
 
   UpdateLayoutConfig($c4ShapeInRow="2", $c4BoundaryInRow="2")
 ```
