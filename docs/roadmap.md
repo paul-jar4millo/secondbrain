@@ -169,6 +169,7 @@ domains their task needs, and every read and write is recorded.
 **Could**
 
 - Import from a session-memory tool's export: propose decisions found in past sessions, if such a tool is in use by then.
+  Constraints: read-only pull over the tool's versioned export API, never its storage files; validate only the fields used with own schemas and skip on drift; dedupe by source ID so re-runs are idempotent; keep source and session IDs as provenance; output proposals, never notes; tests use a fake HTTP server with synthetic exports.
 - Contradiction warnings ("this conflicts with a decision from March").
 
 **Exit criteria:** no read outside an agent's domains and no unapproved write

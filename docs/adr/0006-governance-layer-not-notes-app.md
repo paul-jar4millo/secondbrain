@@ -26,7 +26,7 @@ unbuilt.
 - Agent safety must not depend on the prompt (ADR-0004).
 - Notes stay plain files the owner can edit without the application (ADR-0001).
 - A desktop Markdown editor on the phone needs a local vault copy and
-  multi-device sync, the second-largest pain of the previous project.
+  multi-device sync, the second-largest pain of the [previous project](../previous-version-postmortem.md).
 
 ## Considered options
 

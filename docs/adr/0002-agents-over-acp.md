@@ -9,7 +9,7 @@
 The system runs AI agents on the homelab. Mature agent harnesses already
 provide tool use, context management and permissions; rebuilding them would
 cost more than the rest of the project. Tying the system to one provider
-would make it depend on that provider's terms and quotas. The previous project broke on per-provider adapters and on a
+would make it depend on that provider's terms and quotas. The [previous project](../previous-version-postmortem.md) broke on per-provider adapters and on a
 hand-written agent loop. An existing coding-agent orchestrator was tried and
 did not fit: it targets code only, and has neither roles nor memory.
 
