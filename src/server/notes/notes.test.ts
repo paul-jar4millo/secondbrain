@@ -551,21 +551,49 @@ describe("NotesStore", () => {
     );
   });
 
+  it("serves reads while a fetch from the remote is stalled", async () => {
+    await store.write("fast.md", "Local\n", { author });
+    let release!: () => void;
+    const stalled = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const fetch = NotesGit.prototype.fetch;
+    vi.spyOn(NotesGit.prototype, "fetch").mockImplementation(async function (
+      this: NotesGit,
+      remote,
+    ) {
+      await stalled;
+      return fetch.call(this, remote);
+    });
+    const sync = store.syncOnce();
+    const started = Date.now();
+    expect((await store.read("fast.md")).content).toBe("Local\n");
+    expect(await store.list()).toContain("fast.md");
+    await store.write("during.md", "Written during the fetch\n", { author });
+    expect(Date.now() - started).toBeLessThan(500);
+    release();
+    expect((await sync).status).toBe("ok");
+    expect(await git(other, "ls-remote", "origin", "main")).toContain(
+      await git(local, "rev-parse", "HEAD"),
+    );
+  });
+
   it("keeps the conflict pause and blocks writes until a resume succeeds", async () => {
     const original = await store.read("shared.md");
     const { revision } = await store.write("shared.md", "Local change\n", {
       author,
       expectedRevision: original.revision,
     });
-    const localHead = await git(local, "rev-parse", "HEAD");
     await pushFromOther(other, "shared.md", "Remote change\n");
-    // Queued behind the sync, so it runs once the conflict is known.
+    // The fetch runs outside the lock, so a write made meanwhile commits
+    // before the conflict is known; writes after the pause are refused.
     const sync = store.syncOnce();
-    const queued = expect(
+    await store.write("during-fetch.md", "Before the pause\n", { author });
+    expect((await sync).status).toBe("conflict");
+    const localHead = await git(local, "rev-parse", "HEAD");
+    await expect(
       store.write("queued.md", "Must stay paused\n", { author }),
     ).rejects.toBeInstanceOf(SyncPausedError);
-    expect((await sync).status).toBe("conflict");
-    await queued;
     await expect(
       store.delete("shared.md", { author, expectedRevision: revision }),
     ).rejects.toBeInstanceOf(SyncPausedError);

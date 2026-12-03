@@ -89,6 +89,11 @@ export type SyncOutcome =
       upstreamOid?: string;
     };
 
+/** The result of fetching the notes branch, taken before the store lock. */
+export type FetchResult =
+  | { ok: true; upstreamOid: string }
+  | { ok: false; cause: unknown };
+
 export class NotesGit {
   #gitDir: string | undefined;
 
@@ -244,25 +249,55 @@ export class NotesGit {
     }
   }
 
+  /**
+   * Fetches the notes branch and returns its commit ID. It only adds objects
+   * and updates FETCH_HEAD, never HEAD, the index or the working tree, so it
+   * can run outside the store lock while notes are read and written. Auto
+   * maintenance is left to commits, which run under the lock.
+   */
+  async fetch(remote: GitRemote): Promise<FetchResult> {
+    try {
+      const branch = `refs/heads/${remote.branch}`;
+      await this.run(["check-ref-format", branch]);
+      await this.run([
+        "fetch",
+        "--no-tags",
+        "--no-auto-maintenance",
+        "--",
+        remote.name,
+        branch,
+      ]);
+      const upstreamOid = (
+        await this.run(["rev-parse", "--verify", "FETCH_HEAD^{commit}"])
+      ).trimEnd();
+      return { ok: true, upstreamOid };
+    } catch (cause) {
+      return { ok: false, cause };
+    }
+  }
+
   async sync(
     remote: GitRemote,
     observer: {
       fetched(oids: { preRebaseOid: string; upstreamOid: string }): void;
       conflict(outcome: Extract<SyncOutcome, { kind: "conflict" }>): void;
     },
+    prefetched?: FetchResult,
   ): Promise<SyncOutcome> {
     const branch = `refs/heads/${remote.branch}`;
     await this.run(["check-ref-format", branch]);
     const preRebaseOid = await this.head();
-    let upstreamOid: string;
-    try {
-      await this.run(["fetch", "--no-tags", "--", remote.name, branch]);
-      upstreamOid = (
-        await this.run(["rev-parse", "--verify", "FETCH_HEAD"])
-      ).trimEnd();
-    } catch (cause) {
-      return { kind: "error", step: "fetch", cause, preRebaseOid };
+    const fetched = prefetched ?? (await this.fetch(remote));
+    if (!fetched.ok) {
+      return {
+        kind: "error",
+        step: "fetch",
+        cause: fetched.cause,
+        preRebaseOid,
+      };
     }
+    // Rebase onto the captured ID: a later fetch may move FETCH_HEAD.
+    const { upstreamOid } = fetched;
     observer.fetched({ preRebaseOid, upstreamOid });
     try {
       // Replaying every local commit, even when upstream already has the same
@@ -274,7 +309,7 @@ export class NotesGit {
         "--no-gpg-sign",
         "--reapply-cherry-picks",
         "--empty=keep",
-        "FETCH_HEAD",
+        upstreamOid,
       ]);
     } catch (cause) {
       let paths: string[];
