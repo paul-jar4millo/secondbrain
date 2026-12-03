@@ -154,8 +154,8 @@ release is a Git tag `vX.Y.Z` with a GitHub Release and an entry in
 | `main` | Yes, every merge | Trying unreleased changes. |
 | `sha-<short>` | No | Pinning an exact build. |
 
-To cut a release: bump the version in `package.json` and `src/index.ts`
-(a test checks they match), move the `Unreleased` changelog entries under
+To cut a release: bump the version in `package.json`, `src/index.ts` and
+`.claude-plugin/plugin.json` (a test checks they match), move the `Unreleased` changelog entries under
 the new version, merge, then tag the merge commit and publish the release:
 
 ```sh

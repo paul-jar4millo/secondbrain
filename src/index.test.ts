@@ -9,4 +9,14 @@ describe("secondbrain-mcp", () => {
     ) as { version: string };
     expect(VERSION).toBe(pkg.version);
   });
+
+  it("ships the plugin with the package version", () => {
+    const read = (path: string) =>
+      JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8")) as {
+        version: string;
+      };
+    expect(read("../.claude-plugin/plugin.json").version).toBe(
+      read("../package.json").version,
+    );
+  });
 });

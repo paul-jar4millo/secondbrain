@@ -17,6 +17,12 @@ fixes (see [docs/engineering-practices.md](docs/engineering-practices.md#5-relea
   columns are for audit and are not returned by the tools. Rows written
   before this version have no actor.
 
+### Changed
+
+- The Claude Code plugin's version now follows the package version (it said
+  `0.1.0`), and a test keeps them in step. `engines.node` is `^24`, and
+  `.nvmrc` pins Node 24 for local work and CI.
+
 ## [0.0.2] - 2026-12-03
 
 ### Added
