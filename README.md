@@ -52,8 +52,7 @@ flowchart LR
   decisions and principles that apply to it, not your finances.
 - **It runs where you are.** A laptop by default, a home server if you want one.
 
-Built today: the MCP server, notes, tasks, finance and the Claude Code
-plugin. The session brief, proposals, the derived graph and the laptop install
+Built today: the MCP server, notes, tasks, finance and the agent skill. The session brief, proposals, the derived graph and the laptop install
 are planned for v0.1.
 
 ## Tech stack
@@ -86,13 +85,7 @@ and the [MCP reference](docs/mcp.md).
 ## Use it from your AI agent
 
 The repository ships an [Agent Skills](https://agentskills.io) skill and the
-MCP connection for any agent. In Claude Code, one command installs both:
-
-```text
-/plugin install secondbrain --marketplace paul-jar4millo/secondbrain
-```
-
-For Codex, Gemini CLI, Cursor, Copilot and others, see
+MCP connection, which work in any agent that supports them. See
 [Connect an AI agent](docs/agents.md).
 
 ## Documentation
@@ -102,7 +95,7 @@ For Codex, Gemini CLI, Cursor, Copilot and others, see
 | Run it locally or try an agent run | [Development](docs/development.md) |
 | Deploy, upgrade, or back it up | [Deploy](docs/deploy.md) |
 | Configure MCP clients and scopes | [MCP reference](docs/mcp.md) |
-| Connect Claude Code, Codex, Cursor or another agent | [Connect an AI agent](docs/agents.md) |
+| Connect your AI agent | [Connect an AI agent](docs/agents.md) |
 | Use the command line | [sb CLI reference](docs/cli.md) |
 | Understand the design | [Architecture](docs/architecture/README.md), [decisions](docs/adr/README.md), [threat model](docs/threat-model.md) |
 

@@ -8,8 +8,8 @@ C4Container
   title Containers of the second brain (target v0.1)
 
   Person(owner, "Owner", "Browser and desktop agents")
-  System_Ext(desktop, "Desktop agents", "Claude Code, Codex")
-  System_Ext(provider, "Model providers", "Anthropic API")
+  System_Ext(desktop, "Desktop agents", "Any MCP client")
+  System_Ext(provider, "Model providers", "Enabled per deployment")
   System_Ext(gitremote, "Git remote", "Private notes repository on any Git host")
 
   System_Boundary(sb, "Second brain") {
@@ -18,7 +18,7 @@ C4Container
     ContainerDb(sqlite, "Structured store", "SQLite, Drizzle", "Tasks, projects, finance, conversations, measurements, proposals")
     ContainerDb(notes, "Notes", "Git working copy", "Markdown notes and the profile note")
     Container(worker, "Agent worker", "Node 24, Unix socket", "Starts and stops agent processes in the sandbox")
-    Container(agent, "Agent process", "claude-agent-acp", "Claude Code harness speaking ACP over stdio")
+    Container(agent, "Agent process", "Provider ACP adapter", "An agent harness speaking ACP over stdio, chosen per deployment")
     Container(proxy, "Egress proxy", "Squid", "Allowlisted HTTPS egress only")
     Container(cli, "sb CLI", "Node 24", "Owner commands from the PC")
   }
@@ -60,5 +60,4 @@ C4Container
 3. The web app is a client like any other; it has no privileged path.
 
 Added later: the policy engine and audit log live inside the server (v0.2),
-the scheduler and run queue inside the server (v0.3), a second provider
-agent next to Claude Code (v0.3).
+the scheduler and run queue inside the server (v0.3).

@@ -1,7 +1,6 @@
 # Connect an AI agent
 
-How to give a coding agent (Claude Code, Codex, Gemini CLI, Cursor, Copilot,
-OpenCode and others) the SecondBrain skill and MCP connection.
+How to give any coding agent the SecondBrain skill and MCP connection.
 
 The two parts use open standards, so they work across agents:
 
@@ -28,26 +27,7 @@ export SB_MCP_TOKEN="<the role's bearer token>"
 
 The host must be listed in the server's `SB_ALLOWED_HOSTS`.
 
-## Claude Code
-
-The repository is also a Claude Code plugin marketplace. One command installs
-the skill and the MCP connection together (Claude Code 2.1.275 or later):
-
-```text
-/plugin install secondbrain --marketplace paul-jar4millo/secondbrain
-```
-
-On older versions, add the marketplace first:
-
-```text
-/plugin marketplace add paul-jar4millo/secondbrain
-/plugin install secondbrain@secondbrain
-```
-
-The plugin reads `SB_MCP_URL` and `SB_MCP_TOKEN` from the environment, so the
-token is not written to any file. Restart Claude Code after setting them.
-
-## Any other agent
+## Install with the shared installers
 
 Install the skill with the [`skills`](https://github.com/vercel-labs/skills)
 CLI, which detects the agents on your machine and copies the skill into each
@@ -88,6 +68,30 @@ If you prefer not to run an installer:
   }
 }
 ```
+
+## Optional: agent-specific packages
+
+Some agents have their own package format. These are conveniences; the
+steps above give the same result.
+
+### Claude Code plugin
+
+The repository is also a Claude Code plugin marketplace. One command installs
+the skill and the MCP connection together (Claude Code 2.1.275 or later):
+
+```text
+/plugin install secondbrain --marketplace paul-jar4millo/secondbrain
+```
+
+On older versions, add the marketplace first:
+
+```text
+/plugin marketplace add paul-jar4millo/secondbrain
+/plugin install secondbrain@secondbrain
+```
+
+The plugin reads `SB_MCP_URL` and `SB_MCP_TOKEN` from the environment, so the
+token is not written to any file. Restart Claude Code after setting them.
 
 ## Check that it works
 

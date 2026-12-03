@@ -10,7 +10,7 @@ C4Deployment
   title Deployment of the second brain (target v0.1)
 
   Deployment_Node(pc, "Owner's computer", "Laptop or desktop") {
-    Container(cli, "sb CLI and desktop agents", "Node 24, Claude Code, Codex", "Owner tools")
+    Container(cli, "sb CLI and desktop agents", "Node 24, MCP clients", "Owner tools")
     Container(browser, "Browser", "Web app", "Chat and approvals")
   }
 
