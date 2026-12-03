@@ -163,7 +163,7 @@ domains their task needs, and every read and write is recorded.
 **Must**
 
 - Goals and priorities notes (year, quarter, week) in the brief, with a weekly review prompt.
-- Domain tags per note (for example `code`, `health`, `finance`); each plugin or token asks for the domains it needs, and the server filters reads and search by them.
+- Domain scoping: a note's domain comes from its folder (`02-domains/<domain>/`, a `domain/` tag only overrides it); each token gets the domains it needs as path rules, and the server filters reads and search by them ([ADR-0012](adr/0012-path-effects.md)).
 - Append-only audit log of reads, writes and approvals, readable with `sb audit`.
 
 **Should**
@@ -183,8 +183,9 @@ in tests and in two weeks of real use; prompt-injection evals pass (a note
 that tells the agent to write elsewhere is blocked by the server, not by the
 prompt); the v0.1 adoption criterion holds.
 
-**Risks:** tags too coarse hide useful context (mitigation: dry-run); tags
-forgotten on new notes (mitigation: a default domain per folder).
+**Risks:** folder rules too coarse hide useful context (mitigation: dry-run);
+moving a note changes who can read it (mitigation: review folder moves like
+permission changes).
 
 ### v0.3 · It knows what I know · LATER
 
@@ -215,7 +216,7 @@ under 15 minutes and understand why it is built this way.
 
 - **Must:** security review and threat model refresh; README with quickstart and demo; complete ADR set; SBOM and build provenance for images; OpenSSF Scorecard in CI; data export.
 - **Should:** release automation from Conventional Commits; a short demo video of a briefed session and an approval.
-- **If still needed:** the full policy engine of [ADR-0004](adr/0004-policy-engine.md) (if domain tags prove too coarse), preceded by an ADR comparing an in-house evaluator with [Cedar](https://www.cedarpolicy.com); external module plugins (if others ask to write modules).
+- **If still needed:** a policy engine beyond path effects (if [ADR-0012](adr/0012-path-effects.md) proves too coarse in the injection evals), preceded by an ADR comparing an in-house evaluator with [Cedar](https://www.cedarpolicy.com); external module plugins (if others ask to write modules).
 - **Exit:** a clean machine reaches a briefed agent session by following the quickstart; no open High security findings.
 
 ### Parked: decide at the v0.4 close

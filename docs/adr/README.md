@@ -9,6 +9,8 @@ options considered, and the consequences. Format: [MADR](https://adr.github.io/m
 - One decision per file, numbered `NNNN-title.md`, never renumbered.
 - Status: `Proposed` → `Accepted` → `Superseded by ADR-NNNN` or `Deprecated`.
 - An accepted ADR is not edited to change the decision; a new ADR supersedes it.
+  Allowed edits to an accepted ADR: typos, links and the status line. Anything
+  else goes in a new ADR, so readers see the reasoning as it was when decided.
 
 ## Index
 
@@ -17,7 +19,7 @@ options considered, and the consequences. Format: [MADR](https://adr.github.io/m
 | [0001](0001-hybrid-storage.md) | Notes in Git, structured data in SQLite | Accepted |
 | [0002](0002-agents-over-acp.md) | Run agents through ACP, Claude Code first | Superseded by ADR-0011 |
 | [0003](0003-private-pwa-over-tailnet.md) | Own PWA on the tailnet instead of remote MCP connectors | Superseded by ADR-0009 |
-| [0004](0004-policy-engine.md) | Govern agent actions with per-role policies: auto, propose, deny | Accepted |
+| [0004](0004-policy-engine.md) | Govern agent actions with per-role policies: auto, propose, deny | Superseded by ADR-0012 |
 | [0005](0005-web-stack.md) | Web stack: React, Vite, PWA plugin, assistant-ui; server stays on Node 24 | Accepted |
 | [0006](0006-governance-layer-not-notes-app.md) | Build the agent governance layer, not a notes app | Superseded by ADR-0008 |
 | [0007](0007-chat-session-lifecycle.md) | Keep long-lived ACP chat sessions with session/resume and SQLite replay fallback | Superseded by ADR-0011 |
@@ -25,6 +27,7 @@ options considered, and the consequences. Format: [MADR](https://adr.github.io/m
 | [0009](0009-localhost-first-exposure.md) | Bind to localhost and leave network exposure to the deployer | Accepted |
 | [0010](0010-provider-neutral-agents.md) | Keep the core provider-neutral, with optional per-agent adapters | Accepted; sandbox part superseded by ADR-0011 |
 | [0011](0011-remove-server-run-agents.md) | Remove server-run agents | Accepted |
+| [0012](0012-path-effects.md) | Enforce memory access with path effects at one point | Accepted |
 
 ## Template
 

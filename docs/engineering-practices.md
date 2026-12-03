@@ -108,7 +108,7 @@ flowchart TB
 
 | Practice | Here |
 | --- | --- |
-| Least privilege | Scoped tokens per role today; per-action policies from v0.2 ([ADR-0004](adr/0004-policy-engine.md)). |
+| Least privilege | Scoped tokens per role, plus path effects per credential (deny, read, propose, write) at one enforcement point ([ADR-0012](adr/0012-path-effects.md)). |
 | Network isolation | Server bound to localhost, exposure left to the deployer ([ADR-0009](adr/0009-localhost-first-exposure.md)); the server starts no agents ([ADR-0011](adr/0011-remove-server-run-agents.md)). |
 | Secrets | Outside the repository, mounted as files, redacted in logs. Secret scanning with gitleaks runs in CI on every pull request and push to `main`. |
 | Supply chain | Actions pinned by commit SHA, Dependabot, lockfile installs; SBOM and provenance attestations for images by v1.0 (the SLSA build-provenance idea). |

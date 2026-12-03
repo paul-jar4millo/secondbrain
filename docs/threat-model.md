@@ -71,7 +71,7 @@ model provider. The server starts no agents
 
 | OWASP | How it shows up here | Control | Milestone |
 | --- | --- | --- | --- |
-| ASI01 Agent goal hijack | A note, web page, or imported file contains instructions the agent follows. | Policies decide, not prompts ([ADR-0004](adr/0004-policy-engine.md)); proposals for every write; injection evals. | v0.1 partial, v0.2 |
+| ASI01 Agent goal hijack | A note, web page, or imported file contains instructions the agent follows. | The server decides, not prompts: path effects per token ([ADR-0012](adr/0012-path-effects.md)); proposals for every write; injection evals. | v0.1 partial, v0.2 |
 | ASI02 Tool misuse | The agent calls a legitimate tool with harmful arguments (for example, overwriting a note). | Per-action policy with resource conditions; revision checks; Git history for revert. | v0.2 |
 | ASI03 Identity and privilege abuse | One role's token used for another role's actions. | One token per role, scopes checked on every call, each token configured only in that role's agent. | v0.1 |
 | ASI04 Agentic supply chain | A compromised MCP server dependency, npm package, or optional agent plugin. | Lockfile installs, Dependabot, plugins shipped only from this repository. | v0.1 |
