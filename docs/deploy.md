@@ -192,9 +192,124 @@ Because migrations only move forward, a release that adds a migration must
 keep working with the previous release's code for one version, or the
 rollback must restore the backup taken before the upgrade.
 
+## Runbooks
+
+One entry per failure `/status` can report. Commands run from the directory
+with `compose.yml` and assume your `.env` (add `--env-file` if it lives
+elsewhere). `docker compose exec server …` runs as the image's `node` user,
+the owner of `/notes`. Read the server log first in every case:
+`docker compose logs --since 1h server`.
+
+### Server down or unhealthy
+
+`/healthz` fails or `docker compose ps` does not show `healthy`.
+
+1. `docker compose logs server | tail -50`. A configuration error names the
+   variable and exits at boot; fix `.env` or the secret file and run
+   `docker compose up -d`.
+2. A failed migration after an upgrade: roll back to the previous `SB_IMAGE`
+   and restore the backup taken before the upgrade ([Rollback](#rollback)).
+3. The disk is full or the volume is read-only: free space, then restart.
+
+### `notes` paused: `conflict`
+
+The server could not rebase its notes onto the remote, for example because
+the same note changed in both places. Sync stays paused, even across
+restarts, until you resolve it and resume; notes reads and writes keep
+working locally. `details` on `/status` give `localOid` and `upstreamOid`.
+
+1. See what conflicts:
+
+   ```sh
+   docker compose exec server git -C /notes fetch
+   docker compose exec server git -C /notes diff --stat <localOid> <upstreamOid>
+   ```
+
+2. Rebase by hand. Notes writes are refused with `operation_in_progress`
+   while the rebase is open, so nothing races with you. The container has no
+   Git identity of its own (the server passes one per command), so give
+   yours:
+
+   ```sh
+   ID='-c user.name=Your-Name -c user.email=you@example.com'
+   docker compose exec server git -C /notes $ID rebase <upstreamOid>
+   docker compose exec server git -C /notes diff --name-only --diff-filter=U
+   ```
+
+3. For each conflicting note, keep one side or copy in a merged file. During
+   a rebase `--ours` is the **remote** version and `--theirs` is the
+   **local** one:
+
+   ```sh
+   docker compose exec server git -C /notes checkout --theirs -- <path>
+   # or: docker compose cp ./merged.md server:/notes/<path>
+   docker compose exec server git -C /notes add -- <path>
+   docker compose exec server git -C /notes $ID -c core.editor=true rebase --continue
+   ```
+
+   To give up and return to the paused state, run `git -C /notes rebase --abort`.
+4. `sb notes sync resume` with the owner token. It pushes the result and
+   `/status` returns to `ok`. If it pauses again, the remote moved meanwhile;
+   repeat from step 1.
+
+### `notes` paused: a working-copy problem
+
+Codes `dirty`, `operation_in_progress`, `detached_head`, `wrong_branch`,
+`not_repository`, `no_commits` or `recovery_failed`. Someone or something
+changed `/notes` outside the server, or a Git command was interrupted.
+
+```sh
+docker compose exec server git -C /notes status
+```
+
+- `dirty`: commit the changes if they are wanted, or discard them with
+  `git -C /notes restore --staged --worktree .` and `git -C /notes clean -n`
+  (review the list, then `-f`).
+- `operation_in_progress`: finish it, or `git -C /notes rebase --abort`
+  (or `merge --abort`).
+- `detached_head` or `wrong_branch`: `git -C /notes switch <SB_NOTES_BRANCH>`.
+- `not_repository` or `no_commits`: the volume is not the notes checkout;
+  see [First-time setup](#first-time-setup) or restore it.
+- `recovery_failed`: the server could not undo a failed operation; use
+  `git status` and fix it by hand as above.
+
+The state clears on the next sync or write once the working copy is clean.
+
+### `notes` degraded: `fetch_failed`, `push_failed`, `rebase_failed`, `timeout`
+
+Sync retries on its own every interval; act if it does not clear.
+
+- `fetch_failed` or `push_failed`: check that the host can reach the Git
+  remote, that the token in `git-credentials` is still valid and can write,
+  and that the branch is not protected against the server's pushes.
+- `timeout`: the remote is slow or unreachable; same checks.
+- `rebase_failed`: a rebase failed for a reason other than a conflict; the
+  log has the Git step. Check the working copy as in the previous runbook.
+
+### `notes` degraded: `sync_state_unavailable`
+
+The server could not save the sync state to SQLite: usually a full disk or a
+read-only `sb-data` volume. Fix the volume, then restart the server.
+
 ## Backup and restore
 
-Back up both volumes together; stop the server first so SQLite is consistent.
+Backups are the operator's job: use whatever already backs up this host.
+The server only needs these properties from it:
+
+- **What:** the `sb-data` (SQLite) and `sb-notes` (Git working copy) volumes,
+  **together**, so finance and tasks match the notes. `sb-data` has no other
+  copy; `sb-notes` is also in its Git remote, except commits the server has
+  not pushed yet. Keep `.env`, `credentials.json` and `git-credentials` in
+  your secret store, not next to the backups.
+- **How, consistently:** either stop the server and copy the volumes (below),
+  or take a snapshot of the whole volume filesystem at one instant (a VM,
+  container or ZFS/LVM snapshot). SQLite runs in WAL mode, which recovers
+  from such a crash-consistent snapshot; copying the files of a running
+  server one by one does not.
+- **Proof:** a backup counts only after a restore drill. Restore into a
+  copy, check it as below, and record how long it took (the RTO).
+
+A stop-and-copy backup with plain Docker:
 
 ```sh
 docker compose stop server
@@ -219,6 +334,20 @@ done
 docker compose up -d
 ```
 
-The notes are also in their Git remote, so `sb-notes` is the lower-risk
-volume; `sb-data` has no other copy. Keep the backups, `.env`,
-`credentials.json` and `git-credentials` off this host.
+### Checking a restored copy
+
+Boot a drill copy **without network access to the Git remote** (no network
+at all, or `SB_NOTES_REMOTE` unset). A restored copy is older than the
+remote, and if it syncs it can push stale notes or pause on a conflict.
+
+```sh
+# SQLite: prints "ok"
+docker run --rm --network none -v secondbrain_sb-data:/data \
+  --entrypoint node "$SB_IMAGE" -e \
+  "const D=require('better-sqlite3');console.log(new D('/data/secondbrain.sqlite').pragma('integrity_check',{simple:true}))"
+# Notes: a clean working copy and the expected last commit
+docker run --rm --network none -v secondbrain_sb-notes:/notes \
+  --entrypoint git "$SB_IMAGE" -C /notes status --short --branch
+docker run --rm --network none -v secondbrain_sb-notes:/notes \
+  --entrypoint git "$SB_IMAGE" -C /notes log -1 --format='%h %ci %s'
+```
