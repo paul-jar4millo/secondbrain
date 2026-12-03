@@ -11,6 +11,10 @@ fixes (see [docs/engineering-practices.md](docs/engineering-practices.md#5-relea
 
 ### Added
 
+- Decision and principle notes: a note with `type: decision` or
+  `type: principle` in its front matter is part of the model of the owner.
+  `notes_write` rejects one that breaks the schema with `VALIDATION_ERROR`
+  naming the field ([docs/model-of-you.md](docs/model-of-you.md)).
 - Every MCP tool carries annotations (`readOnlyHint`, `destructiveHint`,
   `idempotentHint`, `openWorldHint`) and a description that says when to use
   it, where its hash, revision or idempotency key comes from, and how to

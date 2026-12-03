@@ -751,6 +751,37 @@ it("reads, searches, paginates and writes notes with hash checks", async () => {
   );
 });
 
+it("rejects an invalid decision note on write and names the field", async () => {
+  await start();
+  const client = await connect();
+  const decision = (statement: string) =>
+    `---\ntype: decision\nstatus: active\ntags: []\nupdated: 2026-12-03\n${statement}---\n\n## Why\n`;
+  const before = git(notes, "rev-parse", "HEAD");
+  const result = await client.callTool({
+    name: "notes_write",
+    arguments: {
+      path: "02-domains/engineering/Use-SQLite.md",
+      markdown: decision(""),
+      expectedHash: null,
+    },
+  });
+  expect(result).toMatchObject({
+    isError: true,
+    structuredContent: {
+      code: "VALIDATION_ERROR",
+      message: expect.stringContaining("decision"),
+    },
+  });
+  expect(git(notes, "rev-parse", "HEAD")).toBe(before);
+  expect(git(notes, "status", "--porcelain")).toBe("");
+  await call(client, "notes_write", {
+    path: "02-domains/engineering/Use-SQLite.md",
+    markdown: decision("decision: Use SQLite for one-user apps\n"),
+    expectedHash: null,
+  });
+  expect(git(notes, "rev-parse", "HEAD")).not.toBe(before);
+});
+
 it("creates, reads, lists and updates projects and tasks", async () => {
   await start();
   const client = await connect();
