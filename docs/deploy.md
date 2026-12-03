@@ -58,6 +58,9 @@ Two volumes hold all state:
    chmod 600 .env
    ```
 
+   - Set `SB_IMAGE` to a released version, for example
+     `ghcr.io/paul-jar4millo/secondbrain-mcp:X.Y.Z`. It has no default, so
+     Compose refuses to start until it is set.
    - The port binds to `127.0.0.1`. Leave `SB_BIND_ADDR` empty unless your
      reverse proxy runs on another host; then bind only the interface that
      proxy uses, never a public one.
@@ -101,8 +104,9 @@ Two volumes hold all state:
    `SB_ALLOWED_HOSTS`:
    `curl -H "Authorization: Bearer <token>" http://127.0.0.1:8787/status`.
 
-If the host cannot pull the image, `docker compose up -d --build` builds it
-from a checkout of this repository instead.
+If the host cannot pull the image, set `SB_IMAGE` to a local tag (for
+example `secondbrain-mcp:X.Y.Z`) and run `docker compose up -d --build` from
+a checkout of this repository instead.
 
 ## Reaching a server install
 
