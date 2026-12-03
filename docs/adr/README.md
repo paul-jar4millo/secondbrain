@@ -30,7 +30,13 @@ options considered, and the consequences. Format: [MADR](https://adr.github.io/m
 | [0009](0009-localhost-first-exposure.md) | Bind to localhost and leave network exposure to the deployer | Accepted |
 | [0010](0010-provider-neutral-agents.md) | Keep the core provider-neutral, with optional per-agent adapters | Accepted; sandbox part superseded by ADR-0011 |
 | [0011](0011-remove-server-run-agents.md) | Remove server-run agents | Accepted |
-| [0012](0012-path-effects.md) | Enforce memory access with path effects at one point | Accepted |
+| [0012](0012-path-effects.md) | Enforce memory access with path effects at one point | Accepted; "domain from folder" superseded by ADR-0015 |
+| [0013](0013-single-tenant-product.md) | Ship SecondBrain as a single-tenant, self-hosted product | Accepted |
+| [0014](0014-brief-in-mcp-instructions.md) | Deliver the brief in MCP instructions, with brief_get for detail | Accepted |
+| [0015](0015-classify-notes-by-label.md) | Classify notes by label, with a configurable folder map as default | Accepted |
+| [0016](0016-in-process-modules.md) | Add domains as in-process modules enabled in configuration | Accepted |
+| [0017](0017-harden-credential-roster.md) | Harden the credential roster instead of adopting OAuth | Accepted |
+| [0018](0018-stdio-proxy.md) | Reach the server over stdio through a versioned sb mcp proxy | Accepted |
 
 ## Template
 

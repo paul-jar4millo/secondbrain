@@ -38,8 +38,8 @@ C4Deployment
 
 - **Laptop install.** Clients on the same machine use
   `http://127.0.0.1:8787`. Nothing is reachable from the network.
-- **Server install.** The deployer adds the edge: an SSH tunnel or stdio
-  bridge, a reverse proxy with HTTPS, a VPN, or a tunnel. The server does not
+- **Server install.** The deployer adds the edge: an SSH tunnel, `sb mcp`
+  run over SSH ([ADR-0018](../adr/0018-stdio-proxy.md)), a reverse proxy with HTTPS, a VPN, or a tunnel. The server does not
   trust the network in front of it: every request needs a role token
   ([ADR-0009](../adr/0009-localhost-first-exposure.md)). Outside localhost,
   the edge must serve HTTPS.
