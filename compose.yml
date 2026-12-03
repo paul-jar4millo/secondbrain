@@ -5,8 +5,11 @@ name: secondbrain
 
 services:
   server:
-    image: ${SB_IMAGE:-ghcr.io/paul-jar4millo/secondbrain-mcp:main}
-    # Fallback for a host that cannot pull: `docker compose up -d --build`.
+    # A released version, for example ghcr.io/paul-jar4millo/secondbrain-mcp:X.Y.Z.
+    # There is no default: production never runs the rolling `main` tag.
+    image: ${SB_IMAGE:?set SB_IMAGE to a version tag, see docs/deploy.md}
+    # Fallback for a host that cannot pull: set SB_IMAGE to a local tag and
+    # run `docker compose up -d --build`.
     build: .
     # Settings and secrets come from the host. `.env` is also what Compose
     # reads to fill ${SB_BIND_ADDR} and the host secret paths below. Set

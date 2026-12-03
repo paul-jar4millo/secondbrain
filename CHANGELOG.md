@@ -17,6 +17,9 @@ fixes (see [docs/engineering-practices.md](docs/engineering-practices.md#5-relea
 
 ### Changed
 
+- `SB_IMAGE` is required. `compose.yml` no longer falls back to the rolling
+  `main` image; set `SB_IMAGE` in `.env` to a released version before
+  `docker compose up`.
 - The server binds to `127.0.0.1` by default; exposure beyond the host is the
   deployer's choice (ADR-0009, supersedes ADR-0003). `SB_PUBLISH_HOST` is
   replaced by `SB_BIND_ADDR`; remove `SB_PUBLISH_HOST` from `.env` (an install
