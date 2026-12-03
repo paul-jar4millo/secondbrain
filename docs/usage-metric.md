@@ -2,7 +2,8 @@
 
 SecondBrain measures whether agents really use the owner's memory, which is
 the success measure in the [roadmap](roadmap.md#how-we-know-it-works). Two
-numbers answer it, both on `/status`, `status_get` and `sb status`:
+numbers answer it, both on `/status`, `status_get` and `sb status`, for the
+owner's token only (agents may check health but not the metric or the score):
 
 - **Used days:** the days in the last 7 and the last 14 on which an agent
   looked something up in the memory.
@@ -16,7 +17,7 @@ chance.
 ## What counts as a used day
 
 A day is used when a credential other than the owner's successfully calls
-`notes_search`, `notes_read` or `brief_get`. From v0.1.1, an approved
+`notes_search`, `notes_read`, or `brief_get` with tags or a query. From v0.1.1, an approved
 proposal will count too.
 
 What does not count:
@@ -25,6 +26,8 @@ What does not count:
   every session, so it says nothing about use. Those days are shown apart as
   "Sessions with a brief", which is useful next to used days: many sessions
   and few used days means agents get the brief but never look further.
+  A `brief_get` without tags or a query counts the same way: it returns what
+  a session-start hook fetches, so it is no sign of a deliberate lookup.
 - **The owner's own calls**, through `sb` or any client with the owner token.
   The metric asks whether agents use the memory; counting the owner would
   make it look better than it is.

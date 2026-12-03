@@ -56,7 +56,9 @@ import {
 export interface ToolDependencies {
   db: Database;
   notes: ScopedNotes | undefined;
-  getStatus: () => StatusSnapshot & { version: string; uptime: number };
+  getStatus: (
+    caller: Credential,
+  ) => StatusSnapshot & { version: string; uptime: number };
   registry?: StatusRegistry;
   /** Logs agent lookups for the usage metric (#67). */
   usage?: UsageRecorder;
@@ -249,7 +251,12 @@ export function createTools({
             ...(tags && { tags }),
             ...(query && { query }),
           });
-          usage?.record("brief_get", credential);
+          // Unfiltered, it is what a session-start hook fetches on every
+          // session, so it counts like the brief in the instructions.
+          usage?.record(
+            tags || query ? "brief_get" : "session_brief",
+            credential,
+          );
           return {
             brief: brief.markdown,
             included: brief.included,
@@ -319,7 +326,7 @@ export function createTools({
         read,
         "Get service health: notes sync, storage and version. Call it when another tool fails with UNAVAILABLE or SYNC_PAUSED.",
         noArguments,
-        () => ({ ...getStatus() }),
+        (_input, credential) => ({ ...getStatus(credential) }),
       ),
       checkin_record: tool(
         "checkin:write",
@@ -333,9 +340,9 @@ export function createTools({
         write({ destructive: false, idempotent: true }),
         "Retry notes sync after the owner resolved a Git conflict, and return service status. Owner only.",
         noArguments,
-        async () => {
+        async (_input, credential) => {
           await configuredNotes().resume();
-          return { ...getStatus() };
+          return { ...getStatus(credential) };
         },
       ),
     }),

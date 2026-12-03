@@ -70,7 +70,7 @@ They are hints for clients; the server enforces scopes and path rules.
 | `tasks_get` | `tasks:read` | Get a task |
 | `tasks_create` | `tasks:write` | Create a task |
 | `tasks_update` | `tasks:write` | Update a task with its revision |
-| `status_get` | `status:read` | Service status and the usage metric, the same as `/status` |
+| `status_get` | `status:read` | Service status, the same as `/status`; the usage metric for the owner only |
 | `checkin_record` | `checkin:write` | Record the weekly 1–5 score; owner only, agents never see it |
 | `finance_accounts` | `finance:read` | Accounts and balances |
 | `finance_movements` | `finance:read` | Movements of an account |

@@ -12,10 +12,11 @@ fixes (see [docs/engineering-practices.md](docs/engineering-practices.md#5-relea
 ### Added
 
 - Usage metric ([docs/usage-metric.md](docs/usage-metric.md)): `/status`,
-  `status_get` and `sb status` show the days in the last 7 and 14 on which an
-  agent searched or read the memory or called `brief_get`, the days with a
-  session brief (logged, never counted), and the latest weekly check-in. The
-  owner's own calls never count. `SB_TIMEZONE` sets the day boundary
+  `status_get` and `sb status` show the owner the days in the last 7 and 14
+  on which an agent searched or read the memory or called `brief_get` with
+  tags or a query, the days with a session brief (logged, never counted), and
+  the latest weekly check-in. The owner's own calls never count, and other
+  tokens get status without the metric. `SB_TIMEZONE` sets the day boundary
   (default `UTC`). Migration `0011` adds `usage_events` and `checkins`.
 - `sb checkin` and the owner-only `checkin_record` tool record the weekly
   1 to 5 answer to "Did my agents decide my way this week?". It needs the new

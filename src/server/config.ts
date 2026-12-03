@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { z } from "zod";
 import type { GitIdentity, GitRemote } from "./notes/index.js";
-import { canonicalTimeZone } from "./usage.js";
+import { canonicalTimeZone } from "./timezone.js";
 
 export const LOG_LEVELS = [
   "fatal",

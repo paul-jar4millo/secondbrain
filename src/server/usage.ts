@@ -56,12 +56,6 @@ export function recordCheckin(db: Database, score: number, at = Date.now()) {
   return { score: row.score, at: new Date(row.at).toISOString() };
 }
 
-/** Throws a RangeError for a name that is not an IANA time zone. */
-export function canonicalTimeZone(timeZone: string): string {
-  return new Intl.DateTimeFormat("en-US", { timeZone }).resolvedOptions()
-    .timeZone;
-}
-
 function dayFormatter(timeZone: string) {
   // en-CA formats a date as YYYY-MM-DD.
   const format = new Intl.DateTimeFormat("en-CA", {

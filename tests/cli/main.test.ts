@@ -171,6 +171,14 @@ it("records the weekly check-in by asking, or from --score, and shows it in stat
     stderr: expect.stringContaining("--score"),
   });
 
+  // A configuration error comes before the question, so no answer is lost.
+  const unconfigured = await run(["checkin"], {
+    input: "4\n",
+    config: { ...env, SB_MCP_TOKEN_FILE: "" },
+  });
+  expect(unconfigured).toMatchObject({ code: 3 });
+  expect(unconfigured.stderr).not.toContain("Did my agents");
+
   expect(await json(["checkin", "--score", "5"])).toMatchObject({ score: 5 });
   const status = (await run(["status"])).stdout;
   expect(status).toContain("Usage (days in UTC):");

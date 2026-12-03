@@ -112,6 +112,14 @@ export async function main(
       );
     }
   }
+  let transport: StreamableHTTPClientTransport;
+  try {
+    transport = await createTransport(io);
+  } catch (error) {
+    return fail(3, (error as Error).message);
+  }
+  // Asked after the configuration checks, so a setup error never costs
+  // the owner an answer they already typed.
   if (tool === "checkin_record" && args.score === undefined) {
     // The prompt goes to stderr, so stdout stays the result alone.
     const prompt = createInterface({ input: io.stdin, terminal: false });
@@ -125,12 +133,6 @@ export async function main(
       return fail(2, "Answer with a whole number from 1 to 5.");
     }
     args.score = Number(answer);
-  }
-  let transport: StreamableHTTPClientTransport;
-  try {
-    transport = await createTransport(io);
-  } catch (error) {
-    return fail(3, (error as Error).message);
   }
   const client = new Client({ name: "sb", version: VERSION });
   let connected = false;

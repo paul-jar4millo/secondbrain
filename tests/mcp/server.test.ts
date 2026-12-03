@@ -514,6 +514,13 @@ it("counts days with an agent lookup on /status, not served briefs or the owner"
     checkin: null,
   });
 
+  // An unfiltered brief_get is what a session-start hook fetches: logged
+  // as a session brief, never a used day.
+  await call(reader, "brief_get");
+  expect((await usage()).usedDays).toEqual({ last7: 0, last14: 0 });
+
+  await call(reader, "brief_get", { query: "database" });
+  expect((await usage()).usedDays).toEqual({ last7: 1, last14: 1 });
   await call(reader, "notes_search", { query: "fixture" });
   await call(reader, "notes_read", { path: "shared.md" });
   expect((await usage()).usedDays).toEqual({ last7: 1, last14: 1 });
@@ -549,9 +556,11 @@ it("records the weekly check-in through an owner-only tool", async () => {
   );
   const saved = await call(owner, "checkin_record", { score: 4 });
   expect(saved).toEqual({ score: 4, at: expect.any(String) });
-  expect(await call(reader, "status_get")).toMatchObject({
+  expect(await call(owner, "status_get")).toMatchObject({
     usage: { checkin: saved },
   });
+  // Agents may check health, but the metric and the score are the owner's.
+  expect(await call(reader, "status_get")).not.toHaveProperty("usage");
 });
 
 it("refuses to start when a non-owner credential holds checkin:write", async () => {
@@ -1081,6 +1090,8 @@ it("never blocks a session when the brief cannot be built", async () => {
   const client = await connect();
   expect(client.getInstructions()).toContain("brief_get");
   expect(client.getInstructions()).not.toContain("Principles:");
+  // An agent session without a brief is not logged as one.
+  await connect(readerToken);
   const http = await server.inject({
     url: "/status",
     headers: bearer(ownerToken),
@@ -1089,6 +1100,7 @@ it("never blocks a session when the brief cannot be built", async () => {
     state: "degraded",
     code: "brief_failed",
   });
+  expect(http.json().usage.briefDays).toEqual({ last7: 0, last14: 0 });
 });
 
 it("creates, reads, lists and updates projects and tasks", async () => {

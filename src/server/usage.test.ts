@@ -5,12 +5,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Credential } from "./auth/credentials.js";
 import { type Database, openDatabase } from "./data/db.js";
 import type { UsageKind } from "./data/schema/usage.js";
-import {
-  canonicalTimeZone,
-  recordCheckin,
-  usageRecorder,
-  usageSummary,
-} from "./usage.js";
+import { canonicalTimeZone } from "./timezone.js";
+import { recordCheckin, usageRecorder, usageSummary } from "./usage.js";
 
 let directory: string;
 let db: Database;

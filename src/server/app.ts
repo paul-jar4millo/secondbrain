@@ -15,7 +15,12 @@ import { instructionsFor } from "../mcp/brief.js";
 import { createFinanceTools } from "../mcp/finance.js";
 import { createTools, type ToolDependencies } from "../mcp/tools.js";
 import { handleMcp, jsonRpcError } from "../mcp/transport.js";
-import type { Credential, Credentials, Scope } from "./auth/credentials.js";
+import {
+  type Credential,
+  type Credentials,
+  isOwner,
+  type Scope,
+} from "./auth/credentials.js";
 import { hostName, type ServerConfig } from "./config.js";
 import { createLogger } from "./logger.js";
 import type { StatusRegistry } from "./status.js";
@@ -159,8 +164,12 @@ export function buildApp(options: BuildAppOptions) {
     }
   }
 
-  function getStatus() {
-    const summary = usageNow();
+  /**
+   * Health for any `status:read` caller; the usage metric and the weekly
+   * score only for the owner, whose agents are the ones being measured.
+   */
+  function getStatus(caller: Credential) {
+    const summary = isOwner(caller) ? usageNow() : undefined;
     return {
       ...registry.snapshot(),
       ...(summary && { usage: summary }),
@@ -191,7 +200,7 @@ export function buildApp(options: BuildAppOptions) {
         },
       },
     },
-    getStatus,
+    (request) => getStatus(request.getDecorator<Credential>("credential")),
   );
 
   if (options.mcp) {
@@ -249,11 +258,9 @@ export function buildApp(options: BuildAppOptions) {
               options.mcp?.notes,
               request.log,
               registry,
+              // Logged to compare sessions with used days; never counted.
+              () => usage?.record("session_brief", caller),
             );
-            // Logged to compare sessions with used days; never counted.
-            if (instructions !== undefined) {
-              usage?.record("session_brief", caller);
-            }
             return instructions;
           },
         );
