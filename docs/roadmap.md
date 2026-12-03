@@ -110,7 +110,6 @@ the spot or later with `sb inbox`.
 
 **Must**
 
-- Built-in modules enabled in config: notes, finance, tasks and projects move behind one `Module` interface (#68).
 - Decision and principle notes with a schema, including a status: active, superseded or revisited (#61).
 - Proposals, `memory_propose`, and approve or reject with a revision check (#62).
 - `sb inbox` and approval inside the session (#63).
@@ -121,6 +120,10 @@ the spot or later with `sb inbox`.
 
 **Should**
 
+- Built-in modules enabled in config: notes, finance, tasks and projects move
+  behind one `Module` interface (#68). Extract it inside #62, when proposals
+  become the second consumer, rather than designing it ahead with one; it
+  serves no v0.1 exit criterion on its own.
 - Derived decision graph, rebuilt from notes (#65).
 
 **Could**
