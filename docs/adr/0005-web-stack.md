@@ -29,8 +29,9 @@ production on Node 24 with `better-sqlite3`, which does not run on Bun.
 
 ## Decision
 
-React with Vite and `vite-plugin-pwa`, served as static files by Fastify; chat UI with assistant-ui connected to the server's SSE API through
-a custom runtime adapter. The server stays on Node 24.
+React with Vite and `vite-plugin-pwa`, served as static files by Fastify;
+chat UI with assistant-ui connected to the server's SSE API through a custom
+runtime adapter. The server stays on Node 24.
 
 ## Consequences
 

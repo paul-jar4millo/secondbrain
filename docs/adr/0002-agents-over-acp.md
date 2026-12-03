@@ -30,7 +30,7 @@ did not fit: it targets code only, and has neither roles nor memory.
 
 Option 1. The server speaks ACP over stdio to agent processes started by the
 sandbox worker. Claude Code through `claude-agent-acp` is the first provider;
-when further providers arrive is set in the roadmap.
+others are added later through their own ACP adapters.
 
 ## Consequences
 

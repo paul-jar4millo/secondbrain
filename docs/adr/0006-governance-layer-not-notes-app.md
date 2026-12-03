@@ -8,9 +8,9 @@
 
 Vault connectors for agents now give any agent access to a local Markdown
 vault. That covers the promise this project's README opens with: agents share
-one memory, kept in open files the owner controls. Most of what runs in production today (note
-tools over MCP, Git-backed notes) is now available for free, with mature
-editors on top.
+one memory, kept in open files the owner controls. Most of what runs in
+production today (note tools over MCP, Git-backed notes) is now available for
+free, with mature editors on top.
 
 What those connectors do not provide is control over what an agent does with
 that memory. An agent with write access edits the files directly: no policy

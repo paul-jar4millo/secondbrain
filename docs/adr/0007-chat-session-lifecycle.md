@@ -133,7 +133,7 @@ Option 1 (proposed for E2 `#28`).
 - **Bounded memory and idle eviction:** enforce a configurable cap on
   concurrently open sessions, sized to stay well inside the `2 GiB` limit, and
   close idle sessions with `session/close` after a configurable idle timeout
-  (initial values are set and tuned in #28), evicting the
+  (initial values are chosen when the session manager, #28, is built), evicting the
   least-recently-used idle session if the cap is reached. Once no sessions
   remain open, stop the adapter process so idle RAM returns to `0`.
 - **Restart and post-eviction recovery:** persist `provider_session_id` on the
