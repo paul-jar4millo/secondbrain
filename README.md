@@ -34,13 +34,13 @@ progress is tracked in [milestones](https://github.com/paul-jar4millo/secondbrai
 
 ```mermaid
 flowchart LR
-  A["Your agents<br/>Claude Code · Codex · Gemini…"] -- "session-start brief<br/>MCP search" --> S
   subgraph S["SecondBrain: model of you"]
     N[("Notes in Git<br/>decisions · principles · goals")]
     G["Derived graph"]
     D[("SQLite<br/>tasks · finance")]
     N --> G
   end
+  A["Your agents<br/>Claude Code · Codex · Gemini…"] -- "session-start brief<br/>MCP search" --> S
   A -- "memory_propose" --> P["You approve<br/>in session · sb inbox"]
   P --> S
   M["agentmemory sessions<br/>(optional)"] -. "proposed decisions" .-> P
@@ -55,8 +55,8 @@ flowchart LR
 - **It runs where you are.** A laptop by default, a home server if you want one.
 
 Built today: the MCP server, notes, tasks, finance and the Claude Code
-plugin. The session brief, proposals, the derived graph and the agentmemory
-feed are planned for v0.1 and later.
+plugin. The session brief, proposals, the derived graph, the laptop install
+and the agentmemory feed are planned for v0.1 and later.
 
 ## Tech stack
 
