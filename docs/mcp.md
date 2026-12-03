@@ -45,6 +45,12 @@ Each tool needs one scope; a token sees only the tools its scopes allow.
 `notes:sync` is reserved for the `owner` credential. A test keeps this table
 in step with the code.
 
+Each tool also carries MCP tool annotations, which clients use to decide what
+needs the user's confirmation: reads have `readOnlyHint`; writes state
+`destructiveHint` (it can replace or end existing data) and `idempotentHint`
+(a retry with the same revision or idempotency key has no further effect).
+They are hints for clients; the server enforces scopes and path rules.
+
 <!-- tools:start -->
 | Tool | Scope | What it does |
 | --- | --- | --- |

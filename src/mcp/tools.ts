@@ -1,4 +1,7 @@
-import { ToolSchema } from "@modelcontextprotocol/sdk/types.js";
+import {
+  type ToolAnnotations,
+  ToolSchema,
+} from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import type { Credential, Scope } from "../server/auth/credentials.js";
 import type { Database } from "../server/data/db.js";
@@ -43,8 +46,32 @@ export interface ToolDependencies {
   getStatus: () => StatusSnapshot & { version: string; uptime: number };
 }
 
+/** Hints for clients (MCP tool annotations): reads change nothing. */
+export const read: ToolAnnotations = Object.freeze({
+  readOnlyHint: true,
+  openWorldHint: false,
+});
+
+/**
+ * Hints for a write. `destructive`: it can replace or end existing data.
+ * `idempotent`: repeating the same call has no further effect (a revision
+ * check or an idempotency key makes the retry a no-op or a conflict).
+ */
+export function write(hints: {
+  destructive: boolean;
+  idempotent: boolean;
+}): ToolAnnotations {
+  return Object.freeze({
+    readOnlyHint: false,
+    destructiveHint: hints.destructive,
+    idempotentHint: hints.idempotent,
+    openWorldHint: false,
+  });
+}
+
 export function tool<Input>(
   scope: Scope,
+  annotations: ToolAnnotations,
   description: string,
   schema: z.ZodType<Input>,
   execute: (
@@ -57,6 +84,7 @@ export function tool<Input>(
   );
   return {
     scope,
+    annotations,
     description,
     inputSchema,
     execute: (input: unknown, credential: Credential) =>
@@ -81,7 +109,8 @@ export function createTools({ db, notes, getStatus }: ToolDependencies) {
     Object.entries({
       notes_list: tool(
         "notes:read",
-        "List Markdown note paths",
+        read,
+        "List note paths under a folder prefix, in path order, one page at a time. Pass nextCursor back to get the next page. Notes your token may not see are left out.",
         notesListSchema,
         async ({ prefix, cursor, limit }, credential) => {
           // An empty cursor means the first page, as before the shared codec.
@@ -103,7 +132,8 @@ export function createTools({ db, notes, getStatus }: ToolDependencies) {
       ),
       notes_read: tool(
         "notes:read",
-        "Read a note and its content hash",
+        read,
+        "Read one Markdown note by path. Returns its content and hash; pass the hash to notes_write as expectedHash to edit it. A note your token may not see returns NOT_FOUND.",
         notesReadSchema,
         async ({ path }, credential) => {
           const note = await notesFor(credential).read(path);
@@ -116,7 +146,8 @@ export function createTools({ db, notes, getStatus }: ToolDependencies) {
       ),
       notes_search: tool(
         "notes:read",
-        "Search note contents for a literal query",
+        read,
+        "Find notes whose content contains a literal, case-insensitive text. Returns paths and short excerpts; read a note with notes_read for its full content.",
         notesSearchSchema,
         async ({ query, limit }, credential) => {
           const matches = await notesFor(credential).search(query, limit + 1);
@@ -128,7 +159,8 @@ export function createTools({ db, notes, getStatus }: ToolDependencies) {
       ),
       notes_write: tool(
         "notes:write",
-        "Write a note using its current hash, or null to create it",
+        write({ destructive: true, idempotent: true }),
+        "Create or replace a note and commit it with your role as author. Pass the hash from notes_read as expectedHash, or null to create a new note. On CONFLICT, read the note again, merge your change, and retry.",
         notesWriteSchema,
         async ({ path, markdown, expectedHash }, credential) => {
           const note = await notesFor(credential).writeWithCommit(
@@ -145,58 +177,71 @@ export function createTools({ db, notes, getStatus }: ToolDependencies) {
       ),
       projects_list: tool(
         "projects:read",
-        "List projects",
+        read,
+        "List projects, optionally filtered by status, one page at a time. Pass nextCursor back to get the next page.",
         listProjectsSchema,
         (input) => listProjects(db, input),
       ),
       projects_get: tool(
         "projects:read",
-        "Get a project by ID",
+        read,
+        "Get one project by ID, including its current revision for projects_update.",
         getProjectSchema,
         (input) => getProject(db, input),
       ),
       projects_create: tool(
         "projects:write",
-        "Create a project",
+        write({ destructive: false, idempotent: false }),
+        "Create a project. Each call creates a new one, so do not retry a call that may have succeeded; list projects first.",
         createProjectSchema,
         (input) => createProject(db, input),
       ),
       projects_update: tool(
         "projects:write",
-        "Update a project using its current revision",
+        write({ destructive: true, idempotent: true }),
+        "Update a project. Pass its current revision from projects_get or projects_list; on CONFLICT, get it again and retry.",
         updateProjectSchema,
         (input) => updateProject(db, input),
       ),
-      tasks_list: tool("tasks:read", "List tasks", listTasksSchema, (input) =>
-        listTasks(db, input),
+      tasks_list: tool(
+        "tasks:read",
+        read,
+        "List tasks, optionally filtered, one page at a time. Pass nextCursor back to get the next page.",
+        listTasksSchema,
+        (input) => listTasks(db, input),
       ),
       tasks_get: tool(
         "tasks:read",
-        "Get a task by ID",
+        read,
+        "Get one task by ID, including its current revision for tasks_update.",
         getTaskSchema,
         (input) => getTask(db, input),
       ),
       tasks_create: tool(
         "tasks:write",
-        "Create a task",
+        write({ destructive: false, idempotent: false }),
+        "Create a task. Each call creates a new one, so do not retry a call that may have succeeded; list tasks first.",
         createTaskSchema,
         (input) => createTask(db, input),
       ),
       tasks_update: tool(
         "tasks:write",
-        "Update a task using its current revision",
+        write({ destructive: true, idempotent: true }),
+        "Update a task, for example to complete it. Pass its current revision from tasks_get or tasks_list; on CONFLICT, get it again and retry.",
         updateTaskSchema,
         (input) => updateTask(db, input),
       ),
       status_get: tool(
         "status:read",
-        "Get the service status",
+        read,
+        "Get service health: notes sync, storage and version. Call it when another tool fails with UNAVAILABLE or SYNC_PAUSED.",
         noArguments,
         () => ({ ...getStatus() }),
       ),
       notes_sync_resume: tool(
         "notes:sync",
-        "Retry notes sync after a conflict and return service status",
+        write({ destructive: false, idempotent: true }),
+        "Retry notes sync after the owner resolved a Git conflict, and return service status. Owner only.",
         noArguments,
         async () => {
           await configuredNotes().resume();
