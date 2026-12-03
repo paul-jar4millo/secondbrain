@@ -122,8 +122,9 @@ The four DORA metrics (deployment frequency, lead time for changes, change
 failure rate, time to restore) are how the industry measures delivery. For
 one person, read them lightly at each version close: how often you
 deployed, how long a typical pull request lived, how many deploys needed a
-fix. The product metric that matters more is the north star: **active days
-per week**.
+fix. The product metric that matters more is the success measure in the
+[roadmap](roadmap.md#how-we-know-it-works): **days per week with a memory
+search or an approved memory**, plus a weekly 1–5 score.
 
 ## 9. What not to copy from large teams
 
