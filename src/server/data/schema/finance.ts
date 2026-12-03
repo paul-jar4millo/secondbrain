@@ -57,6 +57,9 @@ export const financeAccounts = sqliteTable(
     currency: text().notNull(),
     createdAt: integer("created_at").notNull(),
     closedAt: integer("closed_at"),
+    /** Role ID of the credential that created or closed it; null before 0.0.3. */
+    createdByRole: text("created_by_role"),
+    closedByRole: text("closed_by_role"),
   },
   (table) => [
     check("finance_accounts_id", positiveSafeIntegerCheck(table.id)),
@@ -94,6 +97,8 @@ export const financeMovements = sqliteTable(
         onDelete: "restrict",
       }),
     createdAt: integer("created_at").notNull(),
+    /** Role ID of the credential that recorded it; null before 0.0.3. */
+    createdByRole: text("created_by_role"),
   },
   (table) => [
     check("finance_movements_id", positiveSafeIntegerCheck(table.id)),

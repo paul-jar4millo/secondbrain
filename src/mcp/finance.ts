@@ -35,19 +35,19 @@ export function createFinanceTools(db: Database) {
         "finance:write",
         "Create or update an installment plan, recurring charge or pending movement",
         saveActiveFinanceSchema,
-        (input) => saveActiveFinance(db, input),
+        (input, { roleId }) => saveActiveFinance(db, input, roleId),
       ),
       finance_archive_active_record: tool(
         "finance:write",
         "Archive an active finance record using its current revision",
         activeFinanceRevisionSchema,
-        (input) => archiveActiveFinance(db, input),
+        (input, { roleId }) => archiveActiveFinance(db, input, roleId),
       ),
       finance_settle_pending: tool(
         "finance:write",
         "Post a pending movement exactly once using its current revision",
         activeFinanceRevisionSchema,
-        (input) => settlePendingFinance(db, input),
+        (input, { roleId }) => settlePendingFinance(db, input, roleId),
       ),
       finance_accounts: tool(
         "finance:read",
@@ -59,13 +59,13 @@ export function createFinanceTools(db: Database) {
         "finance:write",
         "Create a finance account. Retry with the same key to get the same result.",
         createAccountSchema,
-        (input) => createAccount(db, input),
+        (input, { roleId }) => createAccount(db, input, roleId),
       ),
       finance_close_account: tool(
         "finance:write",
         "Close an empty finance account to new movements; move its balance out first. Retry with the same key to get the same result.",
         closeAccountSchema,
-        (input) => closeAccount(db, input),
+        (input, { roleId }) => closeAccount(db, input, roleId),
       ),
       finance_movements: tool(
         "finance:read",
@@ -77,7 +77,7 @@ export function createFinanceTools(db: Database) {
         "finance:write",
         "Record a balanced movement in minor units, or a reversal of an earlier movement. Retry with the same key to get the same result.",
         recordMovementSchema,
-        (input) => recordMovement(db, input),
+        (input, { roleId }) => recordMovement(db, input, roleId),
       ),
     }),
   );
