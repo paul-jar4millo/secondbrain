@@ -39,6 +39,40 @@ the hostname or IP they send in the `Host` header to `SB_ALLOWED_HOSTS`.
 For browser clients, set `SB_MCP_ALLOWED_ORIGINS` to the exact allowed
 HTTP(S) origins. Both settings accept comma-separated lists.
 
+## Tools and scopes
+
+Each tool needs one scope; a token sees only the tools its scopes allow.
+`notes:sync` is reserved for the `owner` credential. A test keeps this table
+in step with the code.
+
+<!-- tools:start -->
+| Tool | Scope | What it does |
+| --- | --- | --- |
+| `notes_list` | `notes:read` | List note paths under a prefix; note path rules apply |
+| `notes_read` | `notes:read` | Read a note and its hash; note path rules apply |
+| `notes_search` | `notes:read` | Literal search over note contents; note path rules apply |
+| `notes_write` | `notes:write` | Write a note with its current hash; note path rules apply |
+| `notes_sync_resume` | `notes:sync` | Retry notes sync after a conflict; owner only |
+| `projects_list` | `projects:read` | List projects |
+| `projects_get` | `projects:read` | Get a project |
+| `projects_create` | `projects:write` | Create a project |
+| `projects_update` | `projects:write` | Update a project with its revision |
+| `tasks_list` | `tasks:read` | List tasks |
+| `tasks_get` | `tasks:read` | Get a task |
+| `tasks_create` | `tasks:write` | Create a task |
+| `tasks_update` | `tasks:write` | Update a task with its revision |
+| `status_get` | `status:read` | Service status, the same as `/status` |
+| `finance_accounts` | `finance:read` | Accounts and balances |
+| `finance_movements` | `finance:read` | Movements of an account |
+| `finance_active_records` | `finance:read` | Installments, recurring charges, pending items |
+| `finance_create_account` | `finance:write` | Create an account |
+| `finance_close_account` | `finance:write` | Close an account with a zero balance |
+| `finance_record_movement` | `finance:write` | Record a movement (idempotent) |
+| `finance_save_active_record` | `finance:write` | Create or replace an active record |
+| `finance_archive_active_record` | `finance:write` | Archive an active record |
+| `finance_settle_pending` | `finance:write` | Post a pending movement |
+<!-- tools:end -->
+
 ## Note path rules
 
 A credential can be limited to parts of the vault with two optional lists of

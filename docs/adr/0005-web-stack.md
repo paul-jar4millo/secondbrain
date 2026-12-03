@@ -1,6 +1,6 @@
 # 0005. Build the web app with React, Vite, and assistant-ui; keep the server on Node 24
 
-- Status: Accepted
+- Status: Deferred to v0.4: re-decide when the web app is planned ([ADR-0008](0008-model-of-you.md) moved it from v0.1 to v0.4, and chat to a Could)
 - Date: 2026-11-25
 - Edited: 2026-12-03 (build output path removed; drivers restated as criteria; the decision is unchanged)
 
