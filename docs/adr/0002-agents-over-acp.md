@@ -2,13 +2,14 @@
 
 - Status: Accepted
 - Date: 2026-11-25
-- Edited: 2026-12-03 (product comparisons and the provider schedule removed; the decision is unchanged)
+- Edited: 2026-12-03 (product comparisons and the provider schedule removed; drivers restated as criteria; the decision is unchanged)
 
 ## Context and problem
 
-The system runs AI agents on the homelab. The owner finds no harness
-comparable to Claude Code, but does not want the system tied to one
-provider. The previous project broke on per-provider adapters and on a
+The system runs AI agents on the homelab. Mature agent harnesses already
+provide tool use, context management and permissions; rebuilding them would
+cost more than the rest of the project. Tying the system to one provider
+would make it depend on that provider's terms and quotas. The [previous project](../previous-version-postmortem.md) broke on per-provider adapters and on a
 hand-written agent loop. An existing coding-agent orchestrator was tried and
 did not fit: it targets code only, and has neither roles nor memory.
 
@@ -16,8 +17,7 @@ did not fit: it targets code only, and has neither roles nor memory.
 
 - Keep the quality of existing harnesses (tools, context management, permissions).
 - Add a provider without writing a new adapter.
-- Use the owner's subscriptions rather than paying per token where allowed.
-- Something the owner can explain in an interview.
+- Run on flat-rate subscriptions rather than per-token billing where the provider allows it.
 
 ## Considered options
 

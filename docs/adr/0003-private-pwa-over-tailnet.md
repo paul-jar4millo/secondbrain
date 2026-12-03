@@ -2,23 +2,21 @@
 
 - Status: Accepted. Supersedes the "OAuth 2.1 for remote MCP connectors" step of the previous plan.
 - Date: 2026-11-25
-- Edited: 2026-12-03 (the chat bot's platform and release removed from the decision; the decision is unchanged)
+- Edited: 2026-12-03 (the chat bot's platform and release removed from the decision; context and drivers restated as criteria; the decision is unchanged)
 
 ## Context and problem
 
-On 2026-11-25 the owner wanted to talk, from the phone, with an AI that
-knows them, and could not: the memory is only reachable from desktop agents.
-Chat apps such as Claude on mobile can use remote MCP servers only through a
-public HTTPS endpoint with OAuth. Earlier the owner used claude.ai skills for
-this; they worked, but were tied to one provider and had to be updated by
-hand.
+The memory is only reachable from desktop agents, so it cannot be used from
+a phone. Mobile chat apps can use remote MCP servers only through a public
+HTTPS endpoint with OAuth. Provider-hosted skills were used for this before;
+they worked, but were tied to one provider and had to be updated by hand.
 
 ## Decision drivers
 
 - Reach the system from the phone at any hour.
 - Keep personal, health, and finance data off the public internet.
 - Not depend on one provider's chat app.
-- Smallest attack surface the owner can maintain alone.
+- Smallest attack surface that one maintainer can keep patched.
 
 ## Considered options
 
@@ -30,17 +28,17 @@ hand.
 ## Decision
 
 Option 1. Remote MCP with OAuth moves to "after 1.0, only if needed".
-Remote Control was rejected by the owner after use. A chat bot may serve as a
+Remote Control was rejected: it works with one provider only, which fails the
+provider-independence driver. A chat bot may serve as a
 notification and quick-approval channel, not as the main interface; none is
 planned now.
 
 ## Consequences
 
 - Good: no public endpoint and no authorization server; identity comes from
-  the tailnet; the interface works with any ACP provider; the owner builds
-  and shows a full product (CV).
-- Bad: the owner maintains a frontend; the experience must be good enough on
+  the tailnet; the interface works with any ACP provider.
+- Bad: a frontend to maintain; the experience must be good enough on
   a phone to compete with official apps; Tailscale must be running on the
   phone.
-- Revisit if: the owner needs the memory from a client that cannot join the
+- Revisit if: the memory is needed from a client that cannot join the
   tailnet.

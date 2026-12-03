@@ -2,7 +2,7 @@
 
 - Status: Superseded by ADR-0008
 - Date: 2026-11-25
-- Edited: 2026-12-03 (product comparisons removed; Obsidian kept only as a compatibility fact; the decision is unchanged)
+- Edited: 2026-12-03 (product comparisons removed; Obsidian kept only as a compatibility fact; drivers restated as criteria; the decision is unchanged)
 
 ## Context and problem
 
@@ -22,17 +22,17 @@ unbuilt.
 
 ## Decision drivers
 
-- Spend the owner's ~8 hours a week only where no free tool already does the job.
+- Maintenance budget of about 8 hours a week: spend it only where no free tool already does the job.
 - Agent safety must not depend on the prompt (ADR-0004).
 - Notes stay plain files the owner can edit without the application (ADR-0001).
 - A desktop Markdown editor on the phone needs a local vault copy and
-  multi-device sync, the second-largest pain of the previous project (spec §2).
+  multi-device sync, the second-largest pain of the [previous project](../previous-version-postmortem.md).
 
 ## Considered options
 
 1. Keep the current scope: memory, note tools and agents as one product.
 2. Governance layer: notes stay compatible with Obsidian and other Markdown
-   editors, which the owner may use as the editor; the project builds
+   editors, any of which can serve as the editor; the project builds
    policies, approvals, audit, the sandboxed agent runtime and structured
    domains (finance, tasks, measurements).
 3. Personal and learning project only, with no public release.

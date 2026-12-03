@@ -1,7 +1,6 @@
 # Repository rules
 
-These rules apply to every contributor, human or agent. If the checkout has a
-`.local/` directory, read the notes in it before planning a change.
+These rules apply to every contributor, human or agent.
 
 ## Direction
 

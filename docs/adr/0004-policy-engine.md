@@ -2,15 +2,15 @@
 
 - Status: Accepted (v0.1 ships the `propose` path for memory; the engine ships in v0.2)
 - Date: 2026-11-25
+- Edited: 2026-12-03 (context restated as criteria; the decision is unchanged)
 
 ## Context and problem
 
-Agents will act without the owner watching: on schedules, on events, and on
+Agents will act without a human watching: on schedules, on events, and on
 work handed over by other agents. They read content the owner did not write
 (web pages, imported notes), which can carry instructions (indirect prompt
-injection, OWASP ASI01). The owner wants autonomy where it is safe and
-approval where it matters, and the design should be defensible to an
-interviewer.
+injection, OWASP ASI01). The system needs autonomy where it is safe and
+approval where it matters.
 
 ## Decision drivers
 
@@ -37,7 +37,7 @@ same tables.
 
 ## Consequences
 
-- Good: security does not depend on the prompt; the owner tunes autonomy
+- Good: security does not depend on the prompt; autonomy is tuned
   per role; the audit log answers "who changed this and why".
 - Bad: approval fatigue if policies are too strict; another component to
   test. Mitigated by a policy dry-run and by moving safe actions to `auto`

@@ -90,7 +90,7 @@ The other ASI entries are reviewed in the full v0.2 analysis.
 
 | Risk | Why accepted | Revisit when |
 | --- | --- | --- |
-| Prompts with profile and health data are processed by the model provider | No local model matches the harness quality; the owner accepts the provider's data terms. | A local model is good enough for the general agent. |
+| Prompts with profile and health data are processed by the model provider | No local model matches the harness quality; the provider's data terms are accepted. | A local model is good enough for the general agent. |
 | Single host, no high availability | Personal system; RTO of 2 hours is acceptable. | Downtime blocks daily use. |
 
 ## Changes under ADR-0008 (planned, not built)

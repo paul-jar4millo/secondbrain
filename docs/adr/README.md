@@ -9,7 +9,6 @@ options considered, and the consequences. Format: [MADR](https://adr.github.io/m
 - One decision per file, numbered `NNNN-title.md`, never renumbered.
 - Status: `Proposed` → `Accepted` → `Superseded by ADR-NNNN` or `Deprecated`.
 - An accepted ADR is not edited to change the decision; a new ADR supersedes it.
-- The owner can explain every accepted ADR in their own words. If not, it is not accepted.
 
 ## Index
 

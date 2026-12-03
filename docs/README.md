@@ -28,5 +28,6 @@ facts you look up, and explanation for why the system is built this way.
 | [Architecture](architecture/README.md) | What the parts are and how they talk (C4 diagrams) |
 | [Decision records](adr/README.md) | Why each expensive-to-reverse choice was made |
 | [Threat model](threat-model.md) | What is protected, from whom, and which risks are accepted |
+| [Postmortem of the previous version](previous-version-postmortem.md) | What failed before, with evidence, and which decision answers each failure |
 | [Roadmap](roadmap.md) | What each version delivers and how it is judged done |
 | [Engineering practices](engineering-practices.md) | How the project is run, and what is skipped for a one-person team |
