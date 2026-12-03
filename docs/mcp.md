@@ -24,6 +24,12 @@ the client configuration or its secret store. To edit notes, add
 `notes:write` to the applicable credential. Point `SB_NOTES_DIR` at the root
 of a clean Git working copy with an initial commit.
 
+The `owner` credential must list every core scope (`notes:*`, `tasks:*`,
+`projects:*`, `status:read`, `notes:sync`) and also gets `finance:read` and
+`finance:write` without listing them. Any scope added later is granted only
+when the owner's roster lists it. Keep the owner token for the `sb` CLI;
+give each agent its own credential with the scopes its work needs.
+
 Start the built server with `pnpm start`. Configure an HTTP MCP client with
 `http://127.0.0.1:8787/mcp` and the bearer token. `GET /status` also
 requires `status:read`. `GET /healthz` is available without a token.

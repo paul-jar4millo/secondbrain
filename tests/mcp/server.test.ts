@@ -16,7 +16,11 @@ import {
   it,
   vi,
 } from "vitest";
-import { loadCredentials, scopes } from "../../src/server/auth/credentials.js";
+import {
+  loadCredentials,
+  ownerImplicitScopes,
+  scopes,
+} from "../../src/server/auth/credentials.js";
 import { loadConfig } from "../../src/server/config.js";
 import { NotesStore } from "../../src/server/notes/index.js";
 import {
@@ -484,6 +488,25 @@ it("loads a roster that still lists retired agent-run scopes and grants nothing 
   const names = (await client.listTools()).tools.map(({ name }) => name);
   expect(names).not.toContain("delegate");
   expect(names).not.toContain("run_get");
+});
+
+it("grants the owner only a frozen set of implicit scopes", async () => {
+  // Tripwire: a new scope (such as memory:approve) must be listed in the
+  // owner's roster on purpose, never granted implicitly (audit F3).
+  expect(ownerImplicitScopes).toEqual(["finance:read", "finance:write"]);
+  const core = scopes.filter((scope) => !scope.startsWith("finance:"));
+  await writeFile(
+    credentialsFile,
+    JSON.stringify([
+      { roleId: "owner", token: ownerToken, scopes: core, gitAuthor },
+    ]),
+  );
+  const owner = (await loadCredentials(credentialsFile)).authenticate(
+    `Bearer ${ownerToken}`,
+  );
+  expect([...(owner?.scopes ?? [])].sort()).toEqual(
+    [...core, ...ownerImplicitScopes].sort(),
+  );
 });
 
 it("reads, searches, paginates and writes notes with hash checks", async () => {
