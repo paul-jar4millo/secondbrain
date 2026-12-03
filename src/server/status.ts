@@ -114,6 +114,7 @@ export class StatusRegistry {
   private readonly retryBaseMs: number;
   private readonly retryMaxMs: number;
   private sendSeq = 0;
+  private readonly failing = new Map<string, Set<string>>();
 
   constructor(options: StatusRegistryOptions = {}) {
     this.alerters = [...(options.alerters ?? [])];
@@ -174,6 +175,33 @@ export class StatusRegistry {
       timestamp: nowIso,
     };
     return this.schedule(name, incident);
+  }
+
+  /**
+   * Marks `component` degraded because `key` (for example a tool name)
+   * failed unexpectedly. It recovers once every failing key has succeeded.
+   */
+  reportFailure(component: string, code: string, key: string): Promise<void> {
+    let keys = this.failing.get(component);
+    if (!keys) {
+      keys = new Set();
+      this.failing.set(component, keys);
+    }
+    keys.add(key);
+    return this.report(component, {
+      state: "degraded",
+      code,
+      message: "Unexpected failure; see logs",
+    });
+  }
+
+  /** Clears a failure recorded by `reportFailure` for `key`. */
+  reportSuccess(component: string, key: string): Promise<void> {
+    const keys = this.failing.get(component);
+    if (!keys?.delete(key)) return Promise.resolve();
+    if (keys.size > 0) return Promise.resolve();
+    this.failing.delete(component);
+    return this.report(component, { state: "ok" });
   }
 
   getComponent(name: string): ComponentStatus | undefined {

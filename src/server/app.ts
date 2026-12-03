@@ -201,6 +201,7 @@ export function buildApp(options: BuildAppOptions) {
           credential,
           tools,
           version,
+          registry,
         );
         if (!response || reply.raw.destroyed) return reply.hijack();
         reply.code(response.status);
