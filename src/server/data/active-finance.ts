@@ -104,7 +104,9 @@ export type ActiveFinanceRecord = z.infer<typeof activeFinanceRecordSchema>;
 
 type Row = typeof activeFinanceRecords.$inferSelect;
 function view(row: Row) {
-  return { ...row, record: activeFinanceRecordSchema.parse(row.record) };
+  // Attribution columns are for audit, not part of the tool output.
+  const { createdByRole: _created, updatedByRole: _updated, ...rest } = row;
+  return { ...rest, record: activeFinanceRecordSchema.parse(row.record) };
 }
 
 function getRecord(db: Database, id: number) {
@@ -117,7 +119,10 @@ function getRecord(db: Database, id: number) {
   return view(row);
 }
 
-function assertEditable(row: Row, expectedRevision: number) {
+function assertEditable(
+  row: Pick<Row, "revision" | "archived" | "movementId">,
+  expectedRevision: number,
+) {
   if (
     row.revision !== expectedRevision ||
     row.archived ||
@@ -159,7 +164,11 @@ export function listActiveFinance(db: Database, raw: unknown) {
   return makePage(rows.map(view), input.limit, scope);
 }
 
-export function saveActiveFinance(db: Database, raw: unknown) {
+export function saveActiveFinance(
+  db: Database,
+  raw: unknown,
+  actor: string | null = null,
+) {
   const { id, expectedRevision, record } = parseInput(
     saveActiveFinanceSchema,
     raw,
@@ -179,7 +188,11 @@ export function saveActiveFinance(db: Database, raw: unknown) {
       }
       if (id === undefined) {
         return view(
-          db.insert(activeFinanceRecords).values({ record }).returning().get(),
+          db
+            .insert(activeFinanceRecords)
+            .values({ record, createdByRole: actor, updatedByRole: actor })
+            .returning()
+            .get(),
         );
       }
       const row = getRecord(db, id);
@@ -192,7 +205,7 @@ export function saveActiveFinance(db: Database, raw: unknown) {
       return view(
         db
           .update(activeFinanceRecords)
-          .set({ record, revision: row.revision + 1 })
+          .set({ record, revision: row.revision + 1, updatedByRole: actor })
           .where(eq(activeFinanceRecords.id, id))
           .returning()
           .get(),
@@ -201,7 +214,11 @@ export function saveActiveFinance(db: Database, raw: unknown) {
     .immediate();
 }
 
-export function archiveActiveFinance(db: Database, raw: unknown) {
+export function archiveActiveFinance(
+  db: Database,
+  raw: unknown,
+  actor: string | null = null,
+) {
   const { id, expectedRevision } = parseInput(activeFinanceRevisionSchema, raw);
   return db.$client
     .transaction(() => {
@@ -211,7 +228,11 @@ export function archiveActiveFinance(db: Database, raw: unknown) {
       return view(
         db
           .update(activeFinanceRecords)
-          .set({ archived: true, revision: row.revision + 1 })
+          .set({
+            archived: true,
+            revision: row.revision + 1,
+            updatedByRole: actor,
+          })
           .where(eq(activeFinanceRecords.id, id))
           .returning()
           .get(),
@@ -220,7 +241,11 @@ export function archiveActiveFinance(db: Database, raw: unknown) {
     .immediate();
 }
 
-export function settlePendingFinance(db: Database, raw: unknown) {
+export function settlePendingFinance(
+  db: Database,
+  raw: unknown,
+  actor: string | null = null,
+) {
   const { id, expectedRevision } = parseInput(activeFinanceRevisionSchema, raw);
   return db.$client
     .transaction(() => {
@@ -239,14 +264,19 @@ export function settlePendingFinance(db: Database, raw: unknown) {
           "Set the funding account on this pending payment before settling it",
         );
       }
-      const movement = recordMovement(db, {
-        ...row.record.movement,
-        key: `pending-finance:${id}`,
-      });
+      const movement = recordMovement(
+        db,
+        { ...row.record.movement, key: `pending-finance:${id}` },
+        actor,
+      );
       return view(
         db
           .update(activeFinanceRecords)
-          .set({ movementId: movement.id, revision: row.revision + 1 })
+          .set({
+            movementId: movement.id,
+            revision: row.revision + 1,
+            updatedByRole: actor,
+          })
           .where(eq(activeFinanceRecords.id, id))
           .returning()
           .get(),

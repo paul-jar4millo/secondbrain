@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import Database from "better-sqlite3";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { loadConfig } from "../../src/server/config.js";
 import { createServerRuntime } from "../../src/server/runtime.js";
@@ -13,6 +14,7 @@ const gitAuthor = { name: "Synthetic Agent", email: "agent@example.invalid" };
 const ownerToken = randomBytes(32).toString("base64url");
 const readerToken = randomBytes(32).toString("base64url");
 const notesToken = randomBytes(32).toString("base64url");
+const bookkeeperToken = randomBytes(32).toString("base64url");
 const financeTools = [
   "finance_active_records",
   "finance_save_active_record",
@@ -57,6 +59,12 @@ beforeEach(async () => {
         roleId: "finance-reader",
         token: readerToken,
         scopes: ["finance:read"],
+        gitAuthor,
+      },
+      {
+        roleId: "bookkeeper",
+        token: bookkeeperToken,
+        scopes: ["finance:read", "finance:write"],
         gitAuthor,
       },
       {
@@ -314,4 +322,94 @@ it("edits and archives an installment plan through MCP", async () => {
     expectedRevision: updated.revision,
   });
   expect((await call(owner, "finance_active_records")).items).toEqual([]);
+});
+
+it("records which credential made each finance write", async () => {
+  const owner = await connect(ownerToken);
+  const bookkeeper = await connect(bookkeeperToken);
+  const account = (key: string, name: string, kind: string) => ({
+    key,
+    name,
+    kind,
+    currency: "EUR",
+  });
+  const cash = await call(
+    bookkeeper,
+    "finance_create_account",
+    account("cash", "Cash", "asset"),
+  );
+  const food = await call(
+    owner,
+    "finance_create_account",
+    account("food", "Food", "expense"),
+  );
+  expect(cash).not.toHaveProperty("createdByRole");
+  await call(bookkeeper, "finance_record_movement", {
+    key: "lunch",
+    kind: "expense",
+    debitAccountId: food.id,
+    creditAccountId: cash.id,
+    currency: "EUR",
+    amountMinor: "1200",
+    effectiveOn: "2026-01-02",
+  });
+  const pending = await call(owner, "finance_save_active_record", {
+    record: {
+      kind: "pending",
+      label: "Dinner",
+      movement: {
+        kind: "expense",
+        debitAccountId: food.id,
+        creditAccountId: cash.id,
+        currency: "EUR",
+        amountMinor: "800",
+        effectiveOn: "2026-01-03",
+      },
+    },
+  });
+  expect(pending).not.toHaveProperty("createdByRole");
+  const settled = await call(bookkeeper, "finance_settle_pending", {
+    id: pending.id,
+    expectedRevision: pending.revision,
+  });
+  expect(settled).not.toHaveProperty("updatedByRole");
+  await call(owner, "finance_create_account", account("old", "Old", "asset"));
+  await call(bookkeeper, "finance_close_account", {
+    key: "close-old",
+    accountId: 3,
+  });
+
+  const db = new Database(join(root, "data", "secondbrain.sqlite"), {
+    readonly: true,
+  });
+  try {
+    expect(
+      db
+        .prepare(
+          "SELECT name, created_by_role, closed_by_role FROM finance_accounts ORDER BY id",
+        )
+        .all(),
+    ).toEqual([
+      { name: "Cash", created_by_role: "bookkeeper", closed_by_role: null },
+      { name: "Food", created_by_role: "owner", closed_by_role: null },
+      { name: "Old", created_by_role: "owner", closed_by_role: "bookkeeper" },
+    ]);
+    expect(
+      db
+        .prepare(
+          "SELECT memo, created_by_role FROM finance_movements ORDER BY id",
+        )
+        .all()
+        .map((row) => (row as { created_by_role: string }).created_by_role),
+    ).toEqual(["bookkeeper", "bookkeeper"]);
+    expect(
+      db
+        .prepare(
+          "SELECT created_by_role, updated_by_role FROM active_finance_records",
+        )
+        .get(),
+    ).toEqual({ created_by_role: "owner", updated_by_role: "bookkeeper" });
+  } finally {
+    db.close();
+  }
 });

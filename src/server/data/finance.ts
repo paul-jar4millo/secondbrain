@@ -278,7 +278,15 @@ function findMovement(db: Database, id: number): Movement {
   return toMovement(row);
 }
 
-export function createAccount(db: Database, input: unknown): Account {
+/**
+ * `actor` is the role ID of the credential making the change; the MCP layer
+ * always passes it. It is stored for attribution and not returned.
+ */
+export function createAccount(
+  db: Database,
+  input: unknown,
+  actor: string | null = null,
+): Account {
   const request = parseInput(createAccountSchema, input);
   return idempotent(db, "create_account", request, () => {
     const { name, kind, currency } = request;
@@ -293,10 +301,10 @@ export function createAccount(db: Database, input: unknown): Account {
     }
     const row = db.$client
       .prepare(
-        `INSERT INTO finance_accounts (name, kind, currency, created_at)
-          VALUES (?, ?, ?, ?) RETURNING ${accountColumns}`,
+        `INSERT INTO finance_accounts (name, kind, currency, created_at, created_by_role)
+          VALUES (?, ?, ?, ?, ?) RETURNING ${accountColumns}`,
       )
-      .get(name, kind, currency, Date.now()) as AccountRow;
+      .get(name, kind, currency, Date.now(), actor) as AccountRow;
     return toAccount(row);
   });
 }
@@ -318,7 +326,11 @@ function lifetimeBalance(db: Database, account: Account): bigint {
   return sign(account.kind, total("debit"), total("credit"));
 }
 
-export function closeAccount(db: Database, input: unknown): Account {
+export function closeAccount(
+  db: Database,
+  input: unknown,
+  actor: string | null = null,
+): Account {
   const request = parseInput(closeAccountSchema, input);
   return idempotent(db, "close_account", request, () => {
     const account = findAccount(db, request.accountId);
@@ -333,10 +345,10 @@ export function closeAccount(db: Database, input: unknown): Account {
     }
     const row = db.$client
       .prepare(
-        `UPDATE finance_accounts SET closed_at = ?
+        `UPDATE finance_accounts SET closed_at = ?, closed_by_role = ?
           WHERE id = ? AND closed_at IS NULL RETURNING ${accountColumns}`,
       )
-      .get(Date.now(), account.id) as AccountRow;
+      .get(Date.now(), actor, account.id) as AccountRow;
     return toAccount(row);
   });
 }
@@ -420,7 +432,11 @@ function reversalLeg(
   };
 }
 
-export function recordMovement(db: Database, input: unknown): Movement {
+export function recordMovement(
+  db: Database,
+  input: unknown,
+  actor: string | null = null,
+): Movement {
   const request = parseInput(recordMovementSchema, input);
   return idempotent(db, "record_movement", request, () => {
     const memo = request.memo ?? null;
@@ -471,8 +487,9 @@ export function recordMovement(db: Database, input: unknown): Movement {
     const row = db.$client
       .prepare(
         `INSERT INTO finance_movements (kind, debit_account_id, credit_account_id,
-          currency, amount_minor, effective_on, memo, reverses_id, created_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${movementColumns}`,
+          currency, amount_minor, effective_on, memo, reverses_id, created_at,
+          created_by_role)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${movementColumns}`,
       )
       .safeIntegers(true)
       .get(
@@ -485,6 +502,7 @@ export function recordMovement(db: Database, input: unknown): Movement {
         leg.memo,
         leg.reversesId,
         Date.now(),
+        actor,
       ) as MovementRow;
     return toMovement(row);
   });

@@ -9,6 +9,14 @@ fixes (see [docs/engineering-practices.md](docs/engineering-practices.md#5-relea
 
 ## [Unreleased]
 
+### Added
+
+- Finance writes record which credential made them: migration `0010` adds
+  `created_by_role` to accounts, movements and active records, plus
+  `closed_by_role` on accounts and `updated_by_role` on active records. The
+  columns are for audit and are not returned by the tools. Rows written
+  before this version have no actor.
+
 ## [0.0.2] - 2026-12-03
 
 ### Added
