@@ -1,7 +1,9 @@
 # Threat model
 
-Status: **initial, design-level** (2026-11-25). It covers the surfaces that
-v0.1 adds: the web chat, agent sessions, and memory proposals. A full
+Status: **design-level, refreshed 2026-12-03** for v0.1 under
+[ADR-0008](adr/0008-model-of-you.md): the session brief, memory proposals and
+the decisions import, on top of what is built today (MCP with scoped tokens,
+notes, tasks, projects, finance, `/status`). The web app is v0.4. A full
 repository-level analysis with the `threat-model-analyst` skill (STRIDE-A,
 data-flow diagrams, CVSS-rated findings) is a v0.2 exit criterion and is
 refreshed before v1.0.
@@ -18,15 +20,15 @@ per trust boundary, plus the
 | Profile, health measurements, conversations | High (personal, health) | Notes, SQLite |
 | Finance ledger | High | SQLite |
 | Notes | Medium to high | Git working copy, private Git remote |
-| Role tokens, Git credentials, agent logins | Critical (they grant the above) | Secret files, agent login volume |
-| Integrity of the owner's truth | High | Everything agents can write |
+| Role tokens and Git credentials | Critical (they grant the above) | Secret files on the host; each agent's MCP config |
+| Integrity of the model (profile, decisions, principles) | High: every agent acts on it | `01-core/` and the decision notes; only owner approval changes them |
 
 ## Trust boundaries
 
 ```mermaid
 flowchart LR
   subgraph T0["Owner devices"]
-    P["Browser (web app)"]
+    P["Browser (web app, v0.4)"]
     PC["sb CLI"]
     A["The owner's agents (MCP clients)"]
   end
@@ -57,26 +59,33 @@ model provider. The server starts no agents
 
 ## STRIDE for the v0.1 surfaces
 
+Milestone `built` means the control exists and has tests; a version means it
+is planned there.
+
 | ID | Threat | Category | Mitigation | Milestone |
 | --- | --- | --- | --- | --- |
-| T1 | Someone who can reach the server, through any edge the deployer added, calls the web API | Spoofing | The server binds to `127.0.0.1`. The web app needs a session obtained with the owner token; sessions expire and can be revoked. An opt-in trusted proxy header is accepted only from configured proxy addresses ([ADR-0009](adr/0009-localhost-first-exposure.md)). | v0.4 |
-| T2 | A web page in the browser makes a state-changing request to the API (CSRF) | Tampering | `SameSite=Strict` session cookie, `Origin` check and a CSRF token on state-changing routes, strict CORS and Content Security Policy. | v0.4 |
-| T3 | The agent writes the profile or measurements directly | Elevation of privilege | The general role's token has no write scope for them; it can only call `memory_propose`. | v0.1 |
-| T4 | An approval overwrites a profile edited after the proposal | Tampering | Base-revision check; stale approvals become `conflict`. | v0.1 |
-| T5 | Sensitive data in logs or `/status` | Information disclosure | pino redaction extended to message bodies; logs carry ids, not content. | v0.1 |
-| T6 | A runaway session consumes quota or CPU | Denial of service | Idle timeout, one session per conversation, container CPU and memory limits, run budget. | v0.1 |
-| T7 | No record of who approved what | Repudiation | Proposals keep actor, approver, and timestamps; full audit log in v0.2. | v0.1 → v0.2 |
+| T1 | A token meant for reading notes also reads health, finance and identity notes | Information disclosure | Path effects per credential: denied prefixes return `NOT_FOUND` and are left out of lists and search ([ADR-0012](adr/0012-path-effects.md)). Until then, every `notes:read` token reads every note. | v0.1 |
+| T2 | An agent holding the owner token approves its own proposal | Elevation of privilege | Approval is never an MCP tool; it lives on the owner's CLI path (#62, #63). The owner no longer gets new scopes implicitly, so an approval scope is never handed to an agent by accident (#98). Keep the owner token out of agents. | built (scopes), v0.1 (approval) |
+| T3 | An agent writes the model (profile, decisions) directly | Elevation of privilege | The model folders are `propose` prefixes for agent credentials; their writes become proposals (#62, ADR-0012). | v0.1 |
+| T4 | An approval overwrites a note edited after the proposal | Tampering | Base-revision check; a stale approval fails with `CONFLICT`. | v0.1 (#62) |
+| T5 | A crash between the Git commit and the SQLite update leaves a proposal applied but shown as pending, or applied twice | Tampering | Commit with a `Proposal-Id` trailer first, then mark the row; reconcile on boot from the trailers (#62). | v0.1 |
+| T6 | Sensitive data in logs or `/status` | Information disclosure | Logs redact authorization headers, cookies, tokens and secrets. `/status` carries fixed summaries, commit IDs and counts, never Git output, remote URLs or note paths (tested). | built |
+| T7 | An agent floods writes or huge notes, filling the disk or the Git history | Denial of service | 1 MiB request body limit; every write is a revertible commit. No per-role rate limit yet. | built (partial) |
+| T8 | The brief sends life data to every agent's model provider | Information disclosure | The brief is built only from what the token may read (T1); coding briefs exclude health and finance by default; size budget; the brief lists which notes it used. | v0.1 (#66) |
+| T9 | An imported instruction file or ADR carries an injected instruction that becomes a decision | Tampering | `sb import decisions` creates proposals only, each showing its source file; nothing is written without approval. | v0.1 (#64) |
+| T10 | No record of who changed what | Repudiation | Notes: the acting role is the commit author. Proposals keep actor, approver and timestamps. SQLite rows record no actor yet (audit F9); full audit log in v0.2. | built (notes), v0.1 → v0.2 |
+| T11 | Someone who can reach the server, through an edge the deployer added, calls it | Spoofing | The server binds to `127.0.0.1`; every request needs a bearer token; Host and Origin allowlists ([ADR-0009](adr/0009-localhost-first-exposure.md)). Web sessions and CSRF defences come with the v0.4 web app. | built (MCP), v0.4 (web) |
 
 ## Agentic risks (OWASP ASI)
 
 | OWASP | How it shows up here | Control | Milestone |
 | --- | --- | --- | --- |
 | ASI01 Agent goal hijack | A note, web page, or imported file contains instructions the agent follows. | The server decides, not prompts: path effects per token ([ADR-0012](adr/0012-path-effects.md)); proposals for every write; injection evals. | v0.1 partial, v0.2 |
-| ASI02 Tool misuse | The agent calls a legitimate tool with harmful arguments (for example, overwriting a note). | Per-action policy with resource conditions; revision checks; Git history for revert. | v0.2 |
+| ASI02 Tool misuse | The agent calls a legitimate tool with harmful arguments (for example, overwriting a note). | Revision checks on every write; Git history for revert; path effects decide where it may write. Arguments are not checked (accepted in ADR-0012). | built, v0.1 |
 | ASI03 Identity and privilege abuse | One role's token used for another role's actions. | One token per role, scopes checked on every call, each token configured only in that role's agent. | v0.1 |
 | ASI04 Agentic supply chain | A compromised MCP server dependency, npm package, or optional agent plugin. | Lockfile installs, Dependabot, plugins shipped only from this repository. | v0.1 |
-| ASI06 Memory and context poisoning | A bad proposal approved once poisons every future session. | Proposals show a diff; profile is versioned in Git and revertible; owner approval required. | v0.1 |
-| ASI10 Rogue agents | An agent acts outside its role over time. | Deny by default, audit log review, kill switch per role. | v0.2 |
+| ASI06 Memory and context poisoning | A bad proposal approved once poisons every future session. | Proposals show a diff and their source; the model is versioned in Git and revertible; owner approval required, on a path agents cannot reach (T2). | v0.1 |
+| ASI10 Rogue agents | An agent acts outside its role over time. | Remove its credential from the roster and restart (today's kill switch); audit log review in v0.2. | built, v0.2 |
 
 The other ASI entries are reviewed in the full v0.2 analysis.
 
@@ -84,18 +93,17 @@ The other ASI entries are reviewed in the full v0.2 analysis.
 
 | Risk | Why accepted | Revisit when |
 | --- | --- | --- |
-| Prompts with profile and health data are processed by the model provider | No local model matches the harness quality; the provider's data terms are accepted. | A local model is good enough for the general agent. |
+| What an agent reads is processed by its model provider | The owner chooses each agent and its provider; the server limits what each token can read (T1, T8) but cannot see the prompt. | A local model is good enough for daily agents. |
+| Finance, tasks and projects are checked per scope, not per record | ADR-0012 keeps path effects to notes; finance writes are idempotent and reversible. | An agent needs finance access narrower than read or write. |
 | Single host, no high availability | Personal system; RTO of 2 hours is acceptable. | Downtime blocks daily use. |
 
-## Changes under ADR-0008 (planned, not built)
+## Still to analyse
 
-[ADR-0008](adr/0008-model-of-you.md) changes where SecondBrain runs and what
-reaches agent prompts. None of the items below exists yet; each one gets its
-own threats and tests when it is built.
+Items below are not built yet; each gets its own threats and tests when it
+is built.
 
 | Change | New threat | Planned mitigation |
 | --- | --- | --- |
 | Laptop-first default; the server is optional | The memory sits on a developer laptop that can be lost or stolen, or that other local processes can read | Bind to loopback only; keep data under the user's profile; document disk encryption; give the server mode its own boundary review |
-| Session-start brief about the owner | Life data (health, finance, goals) reaches every agent prompt and the model provider | Scope each brief to the task and the agent's role; coding briefs exclude health and finance by default; set a size budget; log which notes went into each brief |
 | Import from a session-memory tool (v0.2 Could) | Session memory is untrusted input; a captured page or file can carry an indirect prompt injection | The import only creates proposals that the owner approves; it never writes directly; proposals show their source |
 | Optional per-agent adapters (hooks, packaged plugins) | Plugins become a supply-chain surface: a tampered plugin or hook runs code inside the user's agent | Plugins ship from this repository only, pinned by version; hooks stay minimal and readable; releases are signed (v1.0 provenance) |
