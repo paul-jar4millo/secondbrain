@@ -2,14 +2,15 @@
 
 - Status: Accepted
 - Date: 2026-11-25
+- Edited: 2026-12-03 (product comparisons and the provider schedule removed; the decision is unchanged)
 
 ## Context and problem
 
 The system runs AI agents on the homelab. The owner finds no harness
 comparable to Claude Code, but does not want the system tied to one
 provider. The previous project broke on per-provider adapters and on a
-hand-written agent loop. T3 Code was tried and did not fit: it targets code
-only, and has neither roles nor memory.
+hand-written agent loop. An existing coding-agent orchestrator was tried and
+did not fit: it targets code only, and has neither roles nor memory.
 
 ## Decision drivers
 
@@ -23,13 +24,13 @@ only, and has neither roles nor memory.
 1. [Agent Client Protocol](https://agentclientprotocol.com) only: one client in the server, one adapter process per provider (`claude-agent-acp`, `codex-acp`).
 2. Claude Agent SDK directly, other providers later with their own SDKs.
 3. An own agent loop over model APIs.
-4. Adopt an existing orchestrator (T3 Code, Vibe Kanban, OpenHands).
+4. Adopt an existing agent orchestrator.
 
 ## Decision
 
 Option 1. The server speaks ACP over stdio to agent processes started by the
-sandbox worker. Claude Code through `claude-agent-acp` is the first and, for
-v0.1 and v0.2, only provider; Codex follows in v0.3.
+sandbox worker. Claude Code through `claude-agent-acp` is the first provider;
+when further providers arrive is set in the roadmap.
 
 ## Consequences
 

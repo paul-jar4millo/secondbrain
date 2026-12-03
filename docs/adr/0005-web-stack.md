@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-11-25
+- Edited: 2026-12-03 (build output path removed; the decision is unchanged)
 
 ## Context and problem
 
@@ -28,8 +29,7 @@ production on Node 24 with `better-sqlite3`, which does not run on Bun.
 
 ## Decision
 
-React with Vite and `vite-plugin-pwa`, built into `dist/web` and served by
-Fastify; chat UI with assistant-ui connected to the server's SSE API through
+React with Vite and `vite-plugin-pwa`, served as static files by Fastify; chat UI with assistant-ui connected to the server's SSE API through
 a custom runtime adapter. The server stays on Node 24.
 
 ## Consequences

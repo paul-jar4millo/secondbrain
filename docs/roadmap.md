@@ -16,8 +16,7 @@ of each version, not in this file.
 
 1. **A model of you, not a log of sessions.** Decisions and their reasons,
    principles, goals and priorities, and what the owner knows. Session memory
-   is left to tools built for it, such as
-   [agentmemory](https://github.com/rohitg00/agentmemory).
+   is left to tools built for it.
 2. **Inside the agents you already use.** Claude Code first, then Codex,
    Gemini CLI and Copilot, over MCP. A session starts with a short brief about
    the owner; a search tool gives more on demand.
@@ -31,7 +30,7 @@ of each version, not in this file.
 | Daily use is the only measure of success | Every version has an adoption exit criterion. |
 | The owner stays in control | Nothing enters the model without the owner's approval. |
 | Each agent sees only what its task needs | Notes carry domain tags; health and finance stay out of a coding session unless asked. |
-| Don't rebuild a commodity | Session memory comes from agentmemory, note editing from any Markdown editor, chat from apps that already speak MCP. |
+| Don't rebuild a commodity | Session memory comes from tools built for it, note editing from any Markdown editor, chat from apps that already speak MCP. |
 | Laptop first | One command runs it on the developer's machine; a homelab server is optional. |
 | One home per datum | Notes in Git are the source; the decision graph is derived and can be rebuilt; structured data in SQLite. |
 | Boring technology where possible | New dependencies need a reason in the pull request. |
@@ -41,7 +40,7 @@ of each version, not in this file.
 - **Success measure:** days per week with a memory search or an approved
   memory, plus a weekly 1–5 answer to "did my agents decide my way?"
   (`sb checkin`). A served brief alone does not count, because the hook
-  serves one on every session. This refines the metric in ADR-0008.
+  serves one on every session.
 - **Guardrails** (must not get worse):
   - zero memories written without the owner's approval;
   - zero lost or corrupted notes (Git sync conflicts stop sync and alert);
@@ -130,7 +129,9 @@ the spot or later with `sb inbox`.
 brief (#44), and the owner's initial profile note (#30).
 
 **Won't (this version):** goals, the knowledge map, domain scoping, agents
-other than Claude Code, the web app, external plugins.
+other than Claude Code, the web app, external plugins, new features for
+finance, tasks and projects (they stay as structured memory agents can
+read).
 
 **Exit criteria**
 
@@ -167,7 +168,7 @@ domains their task needs, and every read and write is recorded.
 
 **Could**
 
-- agentmemory feed: propose decisions found in agentmemory sessions, if the owner uses agentmemory by then.
+- Import from a session-memory tool's export: propose decisions found in past sessions, if the owner uses such a tool by then.
 - Contradiction warnings ("this conflicts with a decision from March").
 
 **Exit criteria:** no read outside an agent's domains and no unapproved write
@@ -181,8 +182,7 @@ forgotten on new notes (mitigation: a default domain per folder).
 ### v0.3 · It knows what I know · LATER
 
 **Outcome.** The model holds what the owner understands and what they are
-still learning, measured with short checks in the style of
-[LearnHarness](https://github.com/amosblomqvist/learnharness), so agents
+still learning, measured with short checks, so agents
 explain at the right level and skip what the owner already knows.
 
 - **Must:** a knowledge map (topics and claims, each with a level and its evidence); short checks an agent asks at a natural moment; level changes the owner approves; the map in the brief.
@@ -256,7 +256,7 @@ Work in progress is one issue at a time and at most two open pull requests.
 | Risk | Signal | Response |
 | --- | --- | --- |
 | Rework pattern (three earlier rewrites did not reach daily use) | Usage below 7 of 14 days for two reviews in a row | Stop adding scope; fix what blocks use. Never restart the repository. |
-| Building a commodity (Obsidian connectors, then agentmemory) | A planned feature exists in a free, maintained tool | Integrate or drop it and record why. |
+| Building a commodity (vault connectors, then session-memory tools) | A planned feature exists in a free, maintained tool | Integrate or drop it and record why. |
 | Scope creep | A version's issue count grows by more than 30 % | Move issues to the next version in the same review. |
 | Long-lived pull requests | A pull request open longer than two weeks | Merge or close it; never stack more than two. |
 | No dates hide a stalled version | A "Now" version has no merged PR for four weeks | Cut its scope or swap it with "Next" in the monthly review. |
