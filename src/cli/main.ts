@@ -18,12 +18,6 @@ import { z } from "zod";
 import { VERSION } from "../index.js";
 import { idSchema } from "../server/data/shared.js";
 import { parseCommand } from "./commands.js";
-import {
-  renderFinanceImportReport,
-  runFinanceImport,
-} from "./import/finance.js";
-import { renderVaultImportReport, runVaultImport } from "./import/index.js";
-import { ImportError } from "./import/types.js";
 import { formatResult, terminalMessage } from "./output.js";
 
 type ExitCode = 0 | 1 | 2 | 3 | 4;
@@ -218,56 +212,6 @@ export async function main(
   if (invocation.help !== undefined) {
     io.stdout.write(invocation.help);
     return 0;
-  }
-  if (invocation.kind === "import-vault") {
-    try {
-      const report = await runVaultImport({
-        source: invocation.source,
-        apply: invocation.apply,
-        env: io.env,
-      });
-      const output = renderVaultImportReport(report, invocation.json);
-      io.stdout.write(output.endsWith("\n") ? output : `${output}\n`);
-      return 0;
-    } catch (error) {
-      if (error instanceof ImportError) {
-        const usage =
-          error.exitCode === 2 ? "\nSee sb import vault --help for usage." : "";
-        return fail(error.exitCode, error.message + usage);
-      }
-      return fail(
-        1,
-        error instanceof Error ? error.message : "Vault import failed.",
-      );
-    }
-  }
-  if (invocation.kind === "import-finance") {
-    try {
-      const report = await runFinanceImport({
-        source: invocation.source,
-        apply: invocation.apply,
-        expectedBalances: invocation.expectedBalances,
-        env: io.env,
-      });
-      const output = renderFinanceImportReport(report, invocation.json);
-      io.stdout.write(output.endsWith("\n") ? output : `${output}\n`);
-      if (!report.ok) {
-        return fail(1, report.failureSummary ?? "Finance import failed.");
-      }
-      return 0;
-    } catch (error) {
-      if (error instanceof ImportError) {
-        const usage =
-          error.exitCode === 2
-            ? "\nSee sb import finance --help for usage."
-            : "";
-        return fail(error.exitCode, error.message + usage);
-      }
-      return fail(
-        1,
-        error instanceof Error ? error.message : "Finance import failed.",
-      );
-    }
   }
   const { tool, args, json, file, follow } = invocation;
   const writeResult = (name: string, data: ToolResult) => {

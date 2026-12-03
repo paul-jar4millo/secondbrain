@@ -9,6 +9,13 @@ fixes (see [docs/engineering-practices.md](docs/engineering-practices.md#5-relea
 
 ## [Unreleased]
 
+### Removed
+
+- The one-time import of the previous version's vault and finance data
+  (`sb import vault`, `sb import finance`) and its stored state: the
+  `finance_import_state` table, the `legacy_id` columns on projects and tasks,
+  and `legacyId` in active finance records. Migration `0008` drops them.
+
 ### Changed
 
 - The server binds to `127.0.0.1` by default; exposure beyond the host is the

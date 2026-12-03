@@ -42,6 +42,7 @@ test.each([
   ["0001", 2],
   ["0003", 4],
   ["0006", 7],
+  ["0007", 8],
 ])(
   "upgrades a populated %s database and supports finance and run records",
   (fromTag, migrationCount) => {
@@ -64,7 +65,7 @@ test.each([
           .prepare("SELECT count(*) FROM __drizzle_migrations")
           .pluck()
           .get(),
-      ).toBe(8);
+      ).toBe(9);
       expect(db.$client.pragma("foreign_key_list(agent_runs)")).toContainEqual(
         expect.objectContaining({ table: "tasks", from: "task_id", to: "id" }),
       );
@@ -110,3 +111,42 @@ test.each([
     }
   },
 );
+
+test("drops legacy import data when upgrading a 0007 database", () => {
+  const filename = join(directory, "old-0007-legacy.sqlite");
+  const old = openDatabase(filename, {
+    migrationsFolder: migrationsThrough(8),
+  });
+  old.$client.exec(`
+    INSERT INTO finance_import_state (id, snapshot_digest) VALUES (1, 'digest');
+    INSERT INTO active_finance_records (record)
+      VALUES ('{"kind":"recurring","legacyId":"old","label":"Rent","amountMinor":"100"}');
+  `);
+  old.$client.close();
+
+  const db = openDatabase(filename);
+  try {
+    const tables = db.$client
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+      .pluck()
+      .all();
+    expect(tables).not.toContain("finance_import_state");
+    for (const table of ["projects", "tasks"]) {
+      const columns = (
+        db.$client.pragma(`table_info(${table})`) as { name: string }[]
+      ).map((column) => column.name);
+      expect(columns).not.toContain("legacy_id");
+    }
+    const record = db.$client
+      .prepare("SELECT record FROM active_finance_records WHERE id = 1")
+      .pluck()
+      .get() as string;
+    expect(JSON.parse(record)).toEqual({
+      kind: "recurring",
+      label: "Rent",
+      amountMinor: "100",
+    });
+  } finally {
+    db.$client.close();
+  }
+});

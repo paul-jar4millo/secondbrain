@@ -18,10 +18,6 @@ export function titleCheck(column: SQLWrapper) {
   return sql`${nonblankTextCheck(column)} AND length(${column}) <= 500`;
 }
 
-export function legacyIdCheck(column: SQLWrapper) {
-  return sql`${column} IS NULL OR (${nonblankTextCheck(column)})`;
-}
-
 export function positiveSafeIntegerCheck(column: SQLWrapper) {
   return sql`typeof(${column}) = 'integer' AND ${column} BETWEEN 1 AND 9007199254740991`;
 }

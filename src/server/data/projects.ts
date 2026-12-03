@@ -36,10 +36,9 @@ export const updateProjectSchema = z.strictObject({
     .refine(hasDefinedFields, "Project patch must include at least one field"),
 });
 
-// legacy_id only links offline imports to old vault notes; it stays internal.
-const { legacyId: _legacyId, ...projectColumns } = getTableColumns(projects);
+const projectColumns = getTableColumns(projects);
 
-export type Project = Omit<typeof projects.$inferSelect, "legacyId">;
+export type Project = typeof projects.$inferSelect;
 
 export function createProject(db: Database, input: unknown): Project {
   const { title, bodyMd = "" } = parseInput(createProjectSchema, input);

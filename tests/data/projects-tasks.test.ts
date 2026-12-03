@@ -54,7 +54,7 @@ test("initializes an empty file, applies connection settings, and reopens withou
       .prepare("SELECT count(*) FROM __drizzle_migrations")
       .pluck()
       .get(),
-  ).toBe(8);
+  ).toBe(9);
   expect(getProject(db, { id: project.id })).toEqual(project);
   expect(getTask(db, { id: task.id })).toEqual(task);
 });
@@ -121,7 +121,6 @@ test("creates and edits tasks, maps foreign key errors, and filters by project, 
     dueOn: "2028-02-29",
     plannedOn: "2028-02-01",
   });
-  expect(task).not.toHaveProperty("legacyId");
   expect(task).toMatchObject({
     projectId: project.id,
     status: "pending",
@@ -172,7 +171,7 @@ test("creates and edits tasks, maps foreign key errors, and filters by project, 
   );
 });
 
-test("maintains closure timestamps across task status changes and preserves imported null timestamps", () => {
+test("maintains closure timestamps across task status changes and preserves null timestamps on rows written directly", () => {
   const clock = vi.spyOn(Date, "now").mockReturnValue(1_000);
   const task = createTask(db, { title: "Write a test" });
   clock.mockReturnValue(2_000);
@@ -216,7 +215,7 @@ test("maintains closure timestamps across task status changes and preserves impo
 
   const result = db.$client
     .prepare(
-      "INSERT INTO tasks (legacy_id, title, body_md, status, created_at, updated_at) VALUES ('old-task', 'Imported', '', 'done', 1, 1)",
+      "INSERT INTO tasks (title, body_md, status, created_at, updated_at) VALUES ('Imported', '', 'done', 1, 1)",
     )
     .run();
   const id = Number(result.lastInsertRowid);
@@ -226,7 +225,6 @@ test("maintains closure timestamps across task status changes and preserves impo
     patch: { title: "Imported and edited" },
   });
   expect(imported).toMatchObject({ status: "done", closedAt: null });
-  expect(imported).not.toHaveProperty("legacyId");
   expect(
     updateTask(db, {
       id,
@@ -234,12 +232,6 @@ test("maintains closure timestamps across task status changes and preserves impo
       patch: { status: "done", title: "Imported, done again" },
     }),
   ).toMatchObject({ status: "done", closedAt: null });
-  expect(
-    db.$client
-      .prepare("SELECT legacy_id FROM tasks WHERE id = ?")
-      .pluck()
-      .get(id),
-  ).toBe("old-task");
 
   clock.mockReturnValue(5_000);
   const closed = createTask(db, { title: "Close, then cancel" });
@@ -308,7 +300,7 @@ test("rejects invalid input before writing", () => {
   ).toThrow(code);
 });
 
-test("enforces constraints for offline imports that write directly to SQLite", () => {
+test("enforces constraints on rows written directly to SQLite", () => {
   const project = createProject(db, { title: "Parent" });
   const task = createTask(db, { title: "Child", projectId: project.id });
   const check = expect.objectContaining({ code: "SQLITE_CONSTRAINT_CHECK" });
@@ -321,10 +313,6 @@ test("enforces constraints for offline imports that write directly to SQLite", (
     "revision = 1.5",
     "title = X'68656c6c6f'",
     "body_md = X'68656c6c6f'",
-    "legacy_id = ''",
-    "legacy_id = char(32, 9)",
-    "legacy_id = 'a' || char(0)",
-    "legacy_id = X'6f6c64'",
     "created_at = -1",
     "updated_at = 9007199254740992",
   ]) {
@@ -365,27 +353,14 @@ test("enforces constraints for offline imports that write directly to SQLite", (
 
   db.$client
     .prepare(
-      "UPDATE tasks SET legacy_id = 'legacy-1', recurrence = 'monthly', recurrence_day = 31, due_on = '2028-02-29' WHERE id = ?",
+      "UPDATE tasks SET recurrence = 'monthly', recurrence_day = 31, due_on = '2028-02-29' WHERE id = ?",
     )
     .run(task.id);
-  expect(
-    db.$client
-      .prepare("SELECT legacy_id FROM tasks WHERE id = ?")
-      .pluck()
-      .get(task.id),
-  ).toBe("legacy-1");
   expect(getTask(db, { id: task.id })).toMatchObject({
     recurrence: "monthly",
     recurrenceDay: 31,
     dueOn: "2028-02-29",
   });
-  expect(() =>
-    db.$client
-      .prepare(
-        "INSERT INTO tasks (legacy_id, title, body_md, created_at, updated_at) VALUES ('legacy-1', 'Duplicate', '', 1, 1)",
-      )
-      .run(),
-  ).toThrow(expect.objectContaining({ code: "SQLITE_CONSTRAINT_UNIQUE" }));
 });
 
 test("task pagination advances by ID, or by due date then ID with dueBefore", () => {

@@ -60,10 +60,9 @@ export const updateTaskSchema = z.strictObject({
     .refine(hasDefinedFields, "Task patch must include at least one field"),
 });
 
-// legacy_id only links offline imports to old vault notes; it stays internal.
-const { legacyId: _legacyId, ...taskColumns } = getTableColumns(tasks);
+const taskColumns = getTableColumns(tasks);
 
-export type Task = Omit<typeof tasks.$inferSelect, "legacyId">;
+export type Task = typeof tasks.$inferSelect;
 
 // Turns the constraint failures a caller can cause into validation errors:
 // a missing project, or a patch that leaves the recurrence inconsistent.
