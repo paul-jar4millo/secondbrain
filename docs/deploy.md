@@ -136,7 +136,10 @@ a laptop and on a server, with whatever monitor the deployer already uses:
   conflict, the `notes` component's `details` carry `localOid` (the local
   commit that failed to rebase), `upstreamOid` (the remote commit it failed
   on) and `conflictingPathCount`. They are commit IDs and a count, never
-  note paths; the count is `null` after a restart.
+  note paths; the count is `null` after a restart. Only a token with
+  `notes:sync` (the owner) also gets `conflictingPaths`, the notes that
+  collide. The server keeps that list in memory, so after a restart it
+  returns with the next `sb notes sync resume` that hits the conflict.
 - `sb status` and the MCP tool `status_get` return the same snapshot, so an
   agent or the CLI sees a failure where the owner is already working.
 
@@ -225,7 +228,8 @@ the owner of `/notes`. Read the server log first in every case:
 The server could not rebase its notes onto the remote, for example because
 the same note changed in both places. Sync stays paused, even across
 restarts, until you resolve it and resume; notes reads and writes keep
-working locally. `details` on `/status` give `localOid` and `upstreamOid`.
+working locally. `details` on `/status` give `localOid` and `upstreamOid`;
+`sb status` with the owner token also lists `conflictingPaths`.
 
 1. See what conflicts:
 
@@ -299,6 +303,24 @@ Sync retries on its own every interval; act if it does not clear.
 
 The server could not save the sync state to SQLite: usually a full disk or a
 read-only `sb-data` volume. Fix the volume, then restart the server.
+
+### `mcp` degraded: `tool_failed`
+
+A tool call failed in a way the server did not expect; the agent got
+`UNAVAILABLE`. Bad input (an invalid or overlong path, wrong arguments) never
+causes this. The log line `Tool execution failed` names the tool and the
+error type, never its message. The state clears once each failing tool
+succeeds again; if it does not, check the `notes` and `sqlite` components,
+then report the log line as a bug.
+
+### `sqlite` degraded: `sqlite_<code>`
+
+A tool call hit an unexpected SQLite error, for example `sqlite_full` (disk
+full), `sqlite_readonly` (read-only volume) or `sqlite_corrupt`. Busy or
+locked errors are retried by the caller and never degrade it. Fix the
+volume and retry the tool; the state clears once the failing tool succeeds.
+For `sqlite_corrupt`, run the integrity check under
+[Backup and restore](#backup-and-restore) and restore if it fails.
 
 ### `model` degraded: `invalid_model_note`
 

@@ -137,7 +137,14 @@ export function formatResult(tool: string, result: Result) {
       const { state, since, message } = record(item);
       return [name, state, since, message];
     });
-    const status = `${fields(summary)}\n\n${table(["Component", "State", "Since", "Message"], rows)}`;
+    // Present only for the owner's token, while notes sync is paused.
+    const conflicting = record(
+      record(record(components).notes).details,
+    ).conflictingPaths;
+    const conflicts = Array.isArray(conflicting)
+      ? `\n\nConflicting notes:\n${conflicting.map((path) => `- ${cell(path)}`).join("\n")}`
+      : "";
+    const status = `${fields(summary)}\n\n${table(["Component", "State", "Since", "Message"], rows)}${conflicts}`;
     return usage === undefined
       ? status
       : `${status}\n\n${usageLines(record(usage))}`;

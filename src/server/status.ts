@@ -27,6 +27,9 @@ export interface StatusRegistryOptions {
   now?: () => Date;
 }
 
+/** The notes store component, shared by the runtime and `/status`. */
+export const NOTES_COMPONENT = "notes";
+
 const identifier = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
 function cloneStatus(status: ComponentStatus): ComponentStatus {

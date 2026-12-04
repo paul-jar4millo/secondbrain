@@ -76,11 +76,15 @@ export interface NotesView {
 }
 
 /**
- * The part of the store that MCP tools may use: filtered views and sync
- * resume. It has no unfiltered note access on purpose, so the type checker
- * rejects a tool that forgets the caller's filter.
+ * The part of the store that MCP tools and `/status` may use: filtered views,
+ * plus sync resume and the conflicting paths, which only `notes:sync` callers
+ * (the owner) reach. It has no unfiltered note access on purpose, so the type
+ * checker rejects a tool that forgets the caller's filter.
  */
-export type ScopedNotes = Pick<NotesStore, "view" | "resume">;
+export type ScopedNotes = Pick<
+  NotesStore,
+  "view" | "resume" | "conflictingPaths"
+>;
 
 export interface DeleteOptions {
   author: GitIdentity;
@@ -201,6 +205,8 @@ export class NotesStore {
   #state: SyncState;
   #conflictingPaths: readonly string[] = [];
   #syncing: Promise<SyncState> | undefined;
+  /** The first sync attempt since boot; the first write waits for it. */
+  #firstSync: Promise<void> | undefined;
   readonly #fetches = new Set<Promise<void>>();
   #timer: NodeJS.Timeout | undefined;
 
@@ -301,7 +307,7 @@ export class NotesStore {
     content: string,
     options: WriteOptions,
   ): Promise<Note & { commitOid: string | null }> {
-    return this.#withLock(async () => {
+    return this.#syncBeforeFirstWrite(async () => {
       const path = normalizeNotePath(input);
       if (!(options.visible ?? everyNote)(path)) throw hiddenNote();
       const bytes = Buffer.from(content, "utf8");
@@ -316,7 +322,7 @@ export class NotesStore {
   }
 
   delete(input: string, options: DeleteOptions): Promise<void> {
-    return this.#withLock(async () => {
+    return this.#syncBeforeFirstWrite(async () => {
       const path = normalizeNotePath(input);
       await this.#mutate(path, null, options, `Delete note ${path}`);
     });
@@ -372,7 +378,27 @@ export class NotesStore {
     ).finally(() => {
       this.#syncing = undefined;
     });
+    this.#firstSync ??= this.#syncing.then(
+      () => undefined,
+      () => undefined,
+    );
     return this.#syncing;
+  }
+
+  /**
+   * Runs a write under the lock once one sync attempt since boot has
+   * finished, so the first write after a restart commits on top of the
+   * remote instead of on a stale checkout and a likely conflict. A failed
+   * attempt does not block writes: an unreachable remote still allows
+   * local work, and `/status` reports the failure.
+   */
+  #syncBeforeFirstWrite<T>(operation: () => Promise<T>): Promise<T> {
+    if (!this.#remote || this.#state.status === "conflict")
+      return this.#withLock(operation);
+    if (!this.#firstSync) void this.syncOnce();
+    return (this.#firstSync ?? Promise.resolve()).then(() =>
+      this.#withLock(operation),
+    );
   }
 
   startPeriodicSync(intervalMs: number): void {

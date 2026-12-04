@@ -27,6 +27,24 @@ export function isSafeSegment(segment: string): boolean {
   );
 }
 
+/** Common filesystem limits (NAME_MAX, PATH_MAX), counted in UTF-8 bytes. */
+export const MAX_SEGMENT_BYTES = 255;
+export const MAX_PATH_BYTES = 4096;
+
+/**
+ * Whether a normalized path fits the limits, so an overlong name fails as
+ * bad input before the filesystem reports ENAMETOOLONG.
+ */
+export function fitsPathLimits(segments: readonly string[]): boolean {
+  let total = Math.max(0, segments.length - 1);
+  for (const segment of segments) {
+    const bytes = Buffer.byteLength(segment, "utf8");
+    if (bytes > MAX_SEGMENT_BYTES) return false;
+    total += bytes;
+  }
+  return total <= MAX_PATH_BYTES;
+}
+
 function normalize(input: string): string {
   const path = input.replaceAll("\\", "/");
   const segments = path
@@ -35,7 +53,8 @@ function normalize(input: string): string {
   if (
     path.startsWith("/") ||
     drivePrefix.test(segments[0] ?? "") ||
-    segments.some((part) => !isSafeSegment(part))
+    segments.some((part) => !isSafeSegment(part)) ||
+    !fitsPathLimits(segments)
   ) {
     throw new InvalidNotePathError(input);
   }

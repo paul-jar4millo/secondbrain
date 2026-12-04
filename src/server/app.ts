@@ -23,7 +23,7 @@ import {
 } from "./auth/credentials.js";
 import { hostName, type ServerConfig } from "./config.js";
 import { createLogger } from "./logger.js";
-import type { StatusRegistry } from "./status.js";
+import { NOTES_COMPONENT, type StatusRegistry } from "./status.js";
 import { type UsageSummary, usageRecorder, usageSummary } from "./usage.js";
 
 export const DEFAULT_BODY_LIMIT = 1_048_576;
@@ -170,8 +170,20 @@ export function buildApp(options: BuildAppOptions) {
    */
   function getStatus(caller: Credential) {
     const summary = isOwner(caller) ? usageNow() : undefined;
+    const snapshot = registry.snapshot();
+    // Note paths can be private, so they go only to the credential that can
+    // resolve the conflict; monitors and agents see the count alone.
+    const paths = options.mcp?.notes?.conflictingPaths ?? [];
+    const notes = snapshot.components[NOTES_COMPONENT];
+    if (
+      caller.scopes.has("notes:sync") &&
+      notes?.code === "conflict" &&
+      paths.length > 0
+    ) {
+      notes.details = { ...notes.details, conflictingPaths: [...paths] };
+    }
     return {
-      ...registry.snapshot(),
+      ...snapshot,
       ...(summary && { usage: summary }),
       version,
       uptime: Math.max(0, (Date.now() - startedAt) / 1000),

@@ -7,10 +7,14 @@ import type { ServerConfig } from "./config.js";
 import { type Database, openDatabase } from "./data/db.js";
 import { createLogger } from "./logger.js";
 import { NotesStore, type SyncState } from "./notes/index.js";
-import { type ComponentReportInput, StatusRegistry } from "./status.js";
+import {
+  type ComponentReportInput,
+  NOTES_COMPONENT,
+  StatusRegistry,
+} from "./status.js";
 
 export const SQLITE_COMPONENT = "sqlite";
-export const NOTES_COMPONENT = "notes";
+export { NOTES_COMPONENT };
 export const DATABASE_FILENAME = "secondbrain.sqlite";
 
 export interface CreateServerRuntimeOptions {
