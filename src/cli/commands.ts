@@ -7,6 +7,7 @@ import {
   notesSearchSchema,
   notesWriteSchema,
 } from "../mcp/note-inputs.js";
+import { type ModuleId, moduleIds } from "../modules/ids.js";
 import {
   closeAccountSchema,
   createAccountSchema,
@@ -84,7 +85,7 @@ function parseOptions(args: string[]) {
 type Values = ReturnType<typeof parseOptions>["values"];
 type ToolArguments = Record<string, unknown>;
 
-interface Command {
+export interface Command {
   tool?: string;
   schema: z.ZodType<ToolArguments>;
   operand?: string;
@@ -188,7 +189,9 @@ const noArguments = z.strictObject({});
 export const CHECKIN_QUESTION =
   "Did my agents decide my way this week? (1 = not at all, 5 = always)";
 
-const commands: Record<string, Command> = {
+export type CommandTable = Readonly<Record<string, Command>>;
+
+const statusCommands: CommandTable = {
   status: { tool: "status_get", schema: noArguments },
   checkin: {
     tool: "checkin_record",
@@ -198,6 +201,9 @@ const commands: Record<string, Command> = {
     usage: "[--score <1-5>]",
     input: ({ score }) => ({ score: integer(score) }),
   },
+};
+
+const noteCommands: CommandTable = {
   brief: {
     tool: "brief_get",
     schema: briefGetSchema,
@@ -238,6 +244,9 @@ const commands: Record<string, Command> = {
     }),
   },
   "notes sync resume": { tool: "notes_sync_resume", schema: noArguments },
+};
+
+const projectCommands: CommandTable = {
   "project list": {
     tool: "projects_list",
     schema: listProjectsSchema,
@@ -271,6 +280,9 @@ const commands: Record<string, Command> = {
       patch: { ...projectFields(values), status: values.status },
     }),
   },
+};
+
+const taskCommands: CommandTable = {
   "task list": {
     tool: "tasks_list",
     schema: listTasksSchema,
@@ -308,6 +320,9 @@ const commands: Record<string, Command> = {
       patch: { ...taskFields(values), status: values.status },
     }),
   },
+};
+
+const financeCommands: CommandTable = {
   "finance accounts": {
     tool: "finance_accounts",
     schema: listAccountsSchema,
@@ -376,6 +391,30 @@ const commands: Record<string, Command> = {
     input: movementFields,
   },
 };
+
+/**
+ * CLI commands by module (ADR-0016), in the order help lists them. A command
+ * belongs to the module whose tool it calls; `notes sync resume` sits with the
+ * notes commands, which are always on like the status module.
+ */
+export const commandsByModule: Readonly<Record<ModuleId, CommandTable>> = {
+  status: statusCommands,
+  notes: noteCommands,
+  projects: projectCommands,
+  tasks: taskCommands,
+  finance: financeCommands,
+};
+
+/** The commands of the enabled modules, in help order. */
+export function commandsFor(modules: readonly ModuleId[]): CommandTable {
+  return Object.fromEntries(
+    Object.entries(commandsByModule).flatMap(([id, table]) =>
+      modules.includes(id as ModuleId) ? Object.entries(table) : [],
+    ),
+  );
+}
+
+const allCommands = commandsFor(moduleIds);
 
 function synopsis(name: string, { operand, usage }: Command) {
   const argument = operand && `<${operand}>`;
@@ -468,7 +507,10 @@ type ParsedCommand =
       file?: string;
     };
 
-export function parseCommand(argv: string[]): ParsedCommand {
+export function parseCommand(
+  argv: string[],
+  commands: CommandTable = allCommands,
+): ParsedCommand {
   const { values, positionals, tokens } = parseOptions(argv);
   const entries = Object.entries(commands);
   const match = entries.find(([name]) =>

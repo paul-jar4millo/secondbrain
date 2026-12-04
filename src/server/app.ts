@@ -12,9 +12,9 @@ import {
 import { z } from "zod";
 import { VERSION } from "../index.js";
 import { instructionsFor } from "../mcp/brief.js";
-import { createFinanceTools } from "../mcp/finance.js";
-import { createTools, type ToolDependencies } from "../mcp/tools.js";
+import type { ToolDependencies } from "../mcp/tools.js";
 import { handleMcp, jsonRpcError } from "../mcp/transport.js";
+import { enabledModules, moduleTools } from "../modules/index.js";
 import {
   type Credential,
   type Credentials,
@@ -204,10 +204,13 @@ export function buildApp(options: BuildAppOptions) {
   );
 
   if (options.mcp) {
-    const tools = new Map([
-      ...createTools({ ...options.mcp, getStatus, registry, usage }),
-      ...createFinanceTools(options.mcp.db),
-    ]);
+    // Disabled modules contribute no tools (ADR-0016).
+    const tools = moduleTools(enabledModules(config.modules), {
+      ...options.mcp,
+      getStatus,
+      registry,
+      usage,
+    });
     const onRequest = authorize();
     app.post(
       "/mcp",

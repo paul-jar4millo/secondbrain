@@ -114,20 +114,23 @@ const noArguments = z.strictObject({});
 
 const notePosition = z.tuple([z.string()]);
 
-export function createTools({
-  db,
+/** Tools by name, in the order clients list them. */
+export type ToolMap = Map<string, ReturnType<typeof tool>>;
+
+function configuredNotes(notes: ScopedNotes | undefined): ScopedNotes {
+  if (!notes) throw new DataError("UNAVAILABLE", "Notes are not configured");
+  return notes;
+}
+
+/** Notes and the model of the owner: decisions and principles (core). */
+export function createNoteTools({
   notes,
-  getStatus,
   registry,
   usage,
-}: ToolDependencies) {
-  function configuredNotes(): ScopedNotes {
-    if (!notes) throw new DataError("UNAVAILABLE", "Notes are not configured");
-    return notes;
-  }
+}: ToolDependencies): ToolMap {
   /** The notes this credential may see; tools never get unfiltered access. */
   function notesFor({ notesVisible }: Credential): NotesView {
-    return configuredNotes().view(notesVisible);
+    return configuredNotes(notes).view(notesVisible);
   }
   return new Map(
     Object.entries({
@@ -265,6 +268,13 @@ export function createTools({
           };
         },
       ),
+    }),
+  );
+}
+
+export function createProjectTools({ db }: ToolDependencies): ToolMap {
+  return new Map(
+    Object.entries({
       projects_list: tool(
         "projects:read",
         read,
@@ -293,6 +303,13 @@ export function createTools({
         updateProjectSchema,
         (input) => updateProject(db, input),
       ),
+    }),
+  );
+}
+
+export function createTaskTools({ db }: ToolDependencies): ToolMap {
+  return new Map(
+    Object.entries({
       tasks_list: tool(
         "tasks:read",
         read,
@@ -321,6 +338,18 @@ export function createTools({
         updateTaskSchema,
         (input) => updateTask(db, input),
       ),
+    }),
+  );
+}
+
+/** Service health, the weekly check-in and sync control (core). */
+export function createStatusTools({
+  db,
+  notes,
+  getStatus,
+}: ToolDependencies): ToolMap {
+  return new Map(
+    Object.entries({
       status_get: tool(
         "status:read",
         read,
@@ -341,10 +370,20 @@ export function createTools({
         "Retry notes sync after the owner resolved a Git conflict, and return service status. Owner only.",
         noArguments,
         async (_input, credential) => {
-          await configuredNotes().resume();
+          await configuredNotes(notes).resume();
           return { ...getStatus(credential) };
         },
       ),
     }),
   );
+}
+
+/** Every tool except finance, in listing order. */
+export function createTools(dependencies: ToolDependencies): ToolMap {
+  return new Map([
+    ...createNoteTools(dependencies),
+    ...createProjectTools(dependencies),
+    ...createTaskTools(dependencies),
+    ...createStatusTools(dependencies),
+  ]);
 }
