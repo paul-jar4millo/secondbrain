@@ -504,8 +504,10 @@ with real data, not a test fixture.
    machine, VM or container with **no network**, or volumes with other
    names on the same host used only with `--network none`. Never restore
    over production.
-3. Before starting the server, confirm the copy has no network (no default
-   route; a fetch from the Git remote fails).
+3. Remove the copy's network **before its first boot**: a restored machine
+   or container starts the server on its own if Compose's restart policy
+   says so. Then confirm it has no network (no default route, no DNS, a
+   fetch from the Git remote fails).
 4. Run [Checking a restored copy](#checking-a-restored-copy). Stop the
    timer when `/status` answers: that duration is the measured RTO.
 5. Destroy the copy, volumes included. It holds real notes, finance data
@@ -515,3 +517,4 @@ with real data, not a test fixture.
 
 | Date | Restore time (RTO) | Backup age (RPO) | Verified | Result |
 | --- | --- | --- | --- | --- |
+| 2026-12-04 | 16 min to `/status` (15.5 min of it downloading and unpacking the offsite whole-machine backup) | 12.5 h | Server v0.0.2 booted offline, healthy; `/status` answered, `notes` turned `degraded`/`fetch_failed` as expected; SQLite `integrity_check` ok, every v0.0.2 table present with rows; v0.1.0 migrations (`0010`, `0011`) applied to a scratch copy of the restored database with no errors, adding `usage_events` and `checkins`; notes `git fsck` clean, working copy clean, nothing unpushed, last commit from the evening before the backup | Pass. Within the 2 h RTO and 24 h RPO targets. Production still ran v0.0.2, so the usage tables were not in the backup yet: rerun after the v0.1.0 upgrade. |
