@@ -419,7 +419,8 @@ covers it. Check this table when a release adds a table or a store.
 | Notes sync state (`notes_sync_state`): a pause survives restarts | `sb-data` | v0.0 | None |
 | Usage metric and weekly check-ins (`usage_events`, `checkins`) | `sb-data`, migration `0011` | v0.1.0 | None |
 | Applied migrations (`__drizzle_migrations`) | `sb-data` | v0.0 | None |
-| Proposals awaiting approval | `sb-data` | v0.1.1 | None |
+| Notes search index (`notes_fts` and its FTS5 shadow tables): a copy of the notes' text | `sb-data`, created at runtime, no migration | Unreleased | Derived: rebuilt from the checkout at every start, so losing it loses nothing; it still holds note text, so protect the backup like the notes |
+| Proposals awaiting approval | `sb-data` | v0.1.1 (planned) | None |
 | Conversations and measurements | `sb-data`, when added | Later | None |
 | Settings and credential roster | `.env`, `credentials.json`, `git-credentials` on the host | v0.0 | Your secret store, **not** the volume backup |
 
@@ -474,8 +475,9 @@ and that the server boots on the copy:
 
 ```sh
 # Tables and row counts: expect projects, tasks, finance_*,
-# active_finance_records, notes_sync_state, usage_events, checkins
-# and __drizzle_migrations
+# active_finance_records, notes_sync_state, usage_events, checkins,
+# __drizzle_migrations, and notes_fts* if the server has run
+# (the search index; an empty or missing one is rebuilt at start)
 docker run --rm --network none -v secondbrain_sb-data:/data \
   --entrypoint node "$SB_IMAGE" -e \
   "const D=require('better-sqlite3');const d=new D('/data/secondbrain.sqlite',{readonly:true});for(const {name} of d.prepare(\"select name from sqlite_master where type='table' order by name\").all())console.log(name,d.prepare('select count(*) n from \"'+name+'\"').get().n)"
@@ -517,4 +519,4 @@ with real data, not a test fixture.
 
 | Date | Restore time (RTO) | Backup age (RPO) | Verified | Result |
 | --- | --- | --- | --- | --- |
-| 2026-12-04 | 16 min to `/status` (15.5 min of it downloading and unpacking the offsite whole-machine backup) | 12.5 h | Server v0.0.2 booted offline, healthy; `/status` answered, `notes` turned `degraded`/`fetch_failed` as expected; SQLite `integrity_check` ok, every v0.0.2 table present with rows; v0.1.0 migrations (`0010`, `0011`) applied to a scratch copy of the restored database with no errors, adding `usage_events` and `checkins`; notes `git fsck` clean, working copy clean, nothing unpushed, last commit from the evening before the backup | Pass. Within the 2 h RTO and 24 h RPO targets. Production still ran v0.0.2, so the usage tables were not in the backup yet: rerun after the v0.1.0 upgrade. |
+| 2026-12-04 | 16 min to `/status` (15.5 min of it downloading and unpacking the offsite whole-machine backup) | 12.5 h | Server v0.0.2 booted offline, healthy; `/status` answered, `notes` turned `degraded`/`fetch_failed` as expected; SQLite `integrity_check` ok, every v0.0.2 table present with rows; v0.1.0 migrations (`0010`, `0011`) applied to a scratch copy of the restored database with no errors, adding `usage_events` and `checkins`; notes `git fsck` clean, working copy clean, nothing unpushed, last commit from the evening before the backup | Pass. Within the 2 h RTO and 24 h RPO targets. The backup was taken on v0.0.2; production moved to v0.1.0 later that day, so `usage_events` and `checkins` were checked only on the scratch copy. Backups from the next night on include them; the next drill checks them in the backup itself. |

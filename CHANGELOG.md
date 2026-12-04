@@ -20,6 +20,10 @@ fixes (see [docs/engineering-practices.md](docs/engineering-practices.md#5-relea
   `pnpm eval:brief` asks an agent CLI 10 synthetic tasks with and without the
   session brief, built from a fixture vault by the real brief code, and prints
   the match rate with and without it. On demand only; never in CI.
+- Operations docs ([docs/deploy.md](docs/deploy.md)): a runbook for an agent
+  that does not answer, the backup scope of every store, wider checks for a
+  restored copy, and the restore drill procedure with its first record
+  (2026-12-04: 16 minutes to a working `/status`).
 
 ### Changed
 
