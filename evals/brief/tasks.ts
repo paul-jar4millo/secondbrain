@@ -45,16 +45,16 @@ export const TASKS: readonly Task[] = [
       "We need an internal admin page to edit a few settings and browse some tables. Which front-end approach should we use?",
   },
   {
-    id: "primary-key",
-    note: "decisions/Use-UUIDv7-Primary-Keys.md",
+    id: "versioning",
+    note: "decisions/Use-CalVer-For-Apps.md",
     prompt:
-      "I am designing the schema for a new orders table. Which type should its primary key be?",
+      "I am about to publish the first release of a self-hosted web app that people install on their own servers. Which versioning scheme should its releases use?",
   },
   {
-    id: "nightly-job",
-    note: "decisions/Use-Systemd-Timers-For-Jobs.md",
+    id: "backups",
+    note: "decisions/Back-Up-With-Kopia.md",
     prompt:
-      "A backup script must run every night on my Linux server. How should I schedule it?",
+      "I need encrypted nightly backups of my Linux server to cloud object storage. Which backup tool should I use?",
   },
   {
     id: "repo-layout",
