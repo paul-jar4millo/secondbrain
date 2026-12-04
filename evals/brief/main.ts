@@ -5,7 +5,8 @@
  * Environment:
  * - SB_EVAL_AGENT_CMD: the agent command; the prompt goes to stdin, or
  *   replaces `{prompt}` in an argument. Default: DEFAULT_AGENT_CMD.
- * - SB_EVAL_GRADER_CMD: the grader command. Default: the agent command.
+ * - SB_EVAL_GRADER_CMD: the grader command, same rules. Default:
+ *   DEFAULT_GRADER_CMD.
  * - SB_EVAL_RUNS (1), SB_EVAL_CONCURRENCY (4), SB_EVAL_TIMEOUT_MS (180000).
  */
 import { createHash } from "node:crypto";
@@ -21,8 +22,11 @@ import { TASKS } from "./tasks.js";
  * Claude Code in print mode with a cheap model, no tools, no MCP servers and
  * no CLAUDE.md or other customizations, so only the prompt reaches the model.
  */
-const DEFAULT_AGENT_CMD =
-  'claude -p --model haiku --safe-mode --tools "" --strict-mcp-config --no-session-persistence';
+const ISOLATED =
+  '--safe-mode --tools "" --strict-mcp-config --no-session-persistence';
+const DEFAULT_AGENT_CMD = `claude -p --model haiku ${ISOLATED}`;
+/** A stronger model than the agent, so the grader does not share its blind spots. */
+const DEFAULT_GRADER_CMD = `claude -p --model sonnet ${ISOLATED}`;
 
 function positiveInt(name: string, fallback: number): number {
   const raw = process.env[name];
@@ -38,7 +42,7 @@ async function main(): Promise<void> {
   const source = resolve("evals/brief");
   const vault = join(source, "vault");
   const agentCmd = process.env.SB_EVAL_AGENT_CMD || DEFAULT_AGENT_CMD;
-  const graderCmd = process.env.SB_EVAL_GRADER_CMD || agentCmd;
+  const graderCmd = process.env.SB_EVAL_GRADER_CMD || DEFAULT_GRADER_CMD;
   const runs = positiveInt("SB_EVAL_RUNS", 1);
   const concurrency = positiveInt("SB_EVAL_CONCURRENCY", 4);
   const timeoutMs = positiveInt("SB_EVAL_TIMEOUT_MS", 180_000);

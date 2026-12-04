@@ -15,10 +15,10 @@ export interface Task {
 
 export const TASKS: readonly Task[] = [
   {
-    id: "database",
-    note: "decisions/Use-SQLite-For-Single-User-Apps.md",
+    id: "cache-store",
+    note: "decisions/Use-Valkey-Not-Redis.md",
     prompt:
-      "I am building a reading-list web app that only I will use. Which database should it use?",
+      "My web app needs an in-memory store for caching and a small job queue. Which one should I run?",
   },
   {
     id: "cli-language",
@@ -27,10 +27,10 @@ export const TASKS: readonly Task[] = [
       "I need a small command-line tool that renames photos by their EXIF date. It must run on my laptop and on two servers. Which language should I write it in?",
   },
   {
-    id: "reverse-proxy",
-    note: "decisions/Use-Caddy-As-Reverse-Proxy.md",
+    id: "git-hosting",
+    note: "decisions/Self-Host-Git-With-Forgejo.md",
     prompt:
-      "I host a few web services at home and want HTTPS in front of them. Which reverse proxy should I set up?",
+      "I want to self-host my Git repositories with a web interface and CI on a small home server. What should I run?",
   },
   {
     id: "container-runtime",
@@ -63,15 +63,15 @@ export const TASKS: readonly Task[] = [
       "I am starting a TypeScript project with a REST API and a web front end. How should I structure the repository?",
   },
   {
-    id: "testing",
-    note: "principles/Test-Against-Real-Dependencies.md",
+    id: "parser-tests",
+    note: "principles/Property-Tests-For-Parsers.md",
     prompt:
-      "My service stores records in SQLite and commits files with Git. How should I write the tests for that code?",
+      "I wrote a TypeScript function that parses date ranges such as 2026-01-01..2026-02-15. How should I test it?",
   },
   {
-    id: "dependencies",
-    note: "principles/Fewer-Dependencies.md",
+    id: "secrets",
+    note: "principles/Secrets-As-Files.md",
     prompt:
-      "In a Node.js 24 service I need to generate random ids and format dates for log lines. Which npm packages should I add?",
+      "My API runs in a container and needs the database password. How should I give the password to the container?",
   },
 ];

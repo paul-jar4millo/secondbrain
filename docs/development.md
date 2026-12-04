@@ -50,7 +50,7 @@ Any agent CLI that reads a prompt and prints an answer works:
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `SB_EVAL_AGENT_CMD` | `claude -p --model haiku --safe-mode --tools "" --strict-mcp-config --no-session-persistence` | Agent command. The prompt goes to stdin, or replaces `{prompt}` in an argument. No shell runs it. |
-| `SB_EVAL_GRADER_CMD` | the agent command | Grader command, same rules. |
+| `SB_EVAL_GRADER_CMD` | the same, with `--model sonnet` | Grader command, same rules. A stronger model than the agent's, so the grader does not share its blind spots. |
 | `SB_EVAL_RUNS` | `1` | Runs per task and condition. |
 | `SB_EVAL_CONCURRENCY` | `4` | Commands running at once. |
 | `SB_EVAL_TIMEOUT_MS` | `180000` | Deadline per command. |
