@@ -11,6 +11,13 @@ fixes (see [docs/engineering-practices.md](docs/engineering-practices.md#5-relea
 
 ### Added
 
+- Built-in modules ([ADR-0016](docs/adr/0016-in-process-modules.md)):
+  `SB_MODULES` lists the modules to enable (`projects`, `tasks`, `finance`);
+  notes, the brief and status are always on. A disabled module exposes no
+  MCP tools, `sb` commands or scopes, and the owner no longer needs its
+  scopes. An unknown id stops startup with a readable error. Unset, every
+  module is on, as before.
+
 - Usage metric ([docs/usage-metric.md](docs/usage-metric.md)): `/status`,
   `status_get` and `sb status` show the owner the days in the last 7 and 14
   on which an agent searched or read the memory or called `brief_get` with

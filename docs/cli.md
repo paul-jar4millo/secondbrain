@@ -27,6 +27,10 @@ sb task create --title "Pay fiber" --recurrence monthly --recurrence-day 15
 
 `--json` writes the tool result to stdout. Errors go to stderr.
 
+`sb` reads `SB_MODULES` like the server ([modules](mcp.md#modules)): the
+commands of a module it does not list are left out of `--help` and rejected
+as unknown. Unset, every command is offered.
+
 | Exit code | Meaning |
 | --- | --- |
 | `0` | Success |

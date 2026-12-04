@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Logger } from "pino";
+import { disabledScopes } from "../modules/index.js";
 import { buildApp } from "./app.js";
 import { loadCredentials } from "./auth/credentials.js";
 import type { ServerConfig } from "./config.js";
@@ -87,12 +88,20 @@ export async function createServerRuntime(
   const { config } = options;
   const logger = options.logger ?? createLogger(config.logLevel);
   const credentials = config.credentialsFile
-    ? await loadCredentials(config.credentialsFile)
+    ? await loadCredentials(config.credentialsFile, {
+        disabledScopes: disabledScopes(config.modules),
+      })
     : undefined;
   if (credentials?.ignoredScopes.length) {
     logger.warn(
       { scopes: credentials.ignoredScopes },
       "Ignoring retired scopes in SB_MCP_CREDENTIALS_FILE; remove them (ADR-0011)",
+    );
+  }
+  if (credentials?.disabledScopes.length) {
+    logger.info(
+      { scopes: credentials.disabledScopes },
+      "Ignoring scopes of modules not listed in SB_MODULES",
     );
   }
   const registry = new StatusRegistry();
