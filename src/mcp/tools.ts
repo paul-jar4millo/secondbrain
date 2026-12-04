@@ -175,7 +175,7 @@ export function createNoteTools({
       notes_search: tool(
         "notes:read",
         read,
-        "Find notes whose content contains a literal, case-insensitive text. Returns paths and short excerpts; read a note with notes_read for its full content.",
+        "Find notes that contain every word of the query, best matches first. Words also match as prefixes and ignore case and accents. Returns paths and short excerpts; read a note with notes_read for its full content.",
         notesSearchSchema,
         async ({ query, limit }, credential) => {
           const matches = await notesFor(credential).search(query, limit + 1);

@@ -57,9 +57,17 @@ fixes (see [docs/engineering-practices.md](docs/engineering-practices.md#5-relea
   `closed_by_role` on accounts and `updated_by_role` on active records. The
   columns are for audit and are not returned by the tools. Rows written
   before this version have no actor.
+- Ranked notes search: `notes_search` reads a SQLite FTS5 index and orders
+  notes by BM25 relevance. The index is derived from the checkout (ADR-0001):
+  rebuilt at every start, updated after each write and sync, and created at
+  runtime with no migration. Without a database, or while the index fails
+  (`search` component `index_failed` on `/status`), search scans the files.
 
 ### Changed
 
+- `notes_search` now finds notes that contain every word of the query, each
+  as a prefix, ignoring case and accents, best match first. It used to match
+  one literal substring in path order.
 - The Claude Code plugin's version now follows the package version (it said
   `0.1.0`), and a test keeps them in step. `engines.node` is `^24`, and
   `.nvmrc` pins Node 24 for local work and CI.

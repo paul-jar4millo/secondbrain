@@ -27,6 +27,7 @@ import {
   normalizeNotePath,
   noteFilename,
 } from "./paths.js";
+import { NotesSearchIndex } from "./search-index.js";
 
 export type { CheckoutProblem, GitIdentity, GitRemote } from "./git.js";
 export { CheckoutError, GitTimeoutError } from "./git.js";
@@ -145,6 +146,11 @@ export interface NotesStoreConfig {
    * the store; a throw or rejection only sets `observerFailed`.
    */
   onStateChange?: (state: SyncState) => unknown;
+  /**
+   * Called when the search index (built when `db` is set) becomes usable or
+   * falls back to scanning files. Not awaited; failures are ignored.
+   */
+  onSearchIndexChange?: (healthy: boolean) => unknown;
 }
 
 export class RevisionConflictError extends Error {
@@ -185,6 +191,19 @@ function noteFrom(path: string, bytes: Buffer): Note {
   return { path, content: bytes.toString("utf8"), revision: revisionOf(bytes) };
 }
 
+/**
+ * About 120 characters around the earliest query word in `content`, or its
+ * start when only a folded form matched (accents, case of other scripts).
+ */
+function excerptFor(content: string, query: string): string {
+  const lower = content.toLowerCase();
+  const hits = (query.match(/[\p{L}\p{N}]+/gu) ?? [])
+    .map((word) => lower.indexOf(word.toLowerCase()))
+    .filter((index) => index >= 0);
+  const start = hits.length ? Math.max(0, Math.min(...hits) - 60) : 0;
+  return content.slice(start, start + 120);
+}
+
 function failure(error: unknown): { code: SyncCode; lastError: string } {
   if (error instanceof CheckoutError)
     return { code: error.code, lastError: error.message };
@@ -200,6 +219,7 @@ export class NotesStore {
   readonly #remote: GitRemote | undefined;
   readonly #db: Database | undefined;
   readonly #onStateChange: NotesStoreConfig["onStateChange"];
+  readonly #index: NotesSearchIndex | undefined;
   #persisted: PersistedNotesSyncState | null = null;
   #tail: Promise<void> = Promise.resolve();
   #state: SyncState;
@@ -228,6 +248,14 @@ export class NotesStore {
       config.gitTimeoutMs ?? defaultGitTimeoutMs,
     );
     this.#onStateChange = config.onStateChange;
+    this.#index =
+      config.db &&
+      new NotesSearchIndex({
+        db: config.db,
+        root: this.#root,
+        git: this.#git,
+        onHealthChange: config.onSearchIndexChange,
+      });
     if (this.#db) {
       this.#persisted = getNotesSyncState(this.#db);
     }
@@ -239,6 +267,7 @@ export class NotesStore {
     return this.#withLock(async () => {
       try {
         await this.#ready();
+        await this.#index?.refresh();
       } catch (error) {
         if (!(error instanceof CheckoutError)) throw error;
       }
@@ -317,6 +346,7 @@ export class NotesStore {
         options,
         options.message ?? `Update note ${path}`,
       );
+      await this.#index?.refresh();
       return { ...noteFrom(path, bytes), commitOid };
     });
   }
@@ -325,6 +355,7 @@ export class NotesStore {
     return this.#syncBeforeFirstWrite(async () => {
       const path = normalizeNotePath(input);
       await this.#mutate(path, null, options, `Delete note ${path}`);
+      await this.#index?.refresh();
     });
   }
 
@@ -339,6 +370,18 @@ export class NotesStore {
       if (!query || limit === 0) return [];
       await this.#git.assertNoOperation();
 
+      if (this.#index?.ready) {
+        const matches: NoteMatch[] = [];
+        // The caller's filter applies before the limit, inside the store.
+        for (const { path, content } of this.#index.search(query)) {
+          if (!visible(path)) continue;
+          matches.push({ path, excerpt: excerptFor(content, query) });
+          if (matches.length === limit) break;
+        }
+        return matches;
+      }
+
+      // No index (no database, or it failed): scan for the literal text.
       const literal = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const pattern = new RegExp(literal, "iu");
       const matches: NoteMatch[] = [];
@@ -477,6 +520,9 @@ export class NotesStore {
         code: paused ? "conflict" : "sync_state_unavailable",
         lastError: summaries.sync_state_unavailable,
       });
+    } finally {
+      // A blocked checkout may differ from HEAD; index it once it is clean.
+      if (this.#state.status !== "blocked") await this.#index?.refresh();
     }
   }
 
