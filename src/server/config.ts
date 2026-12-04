@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { z } from "zod";
+import { type ModuleId, parseModuleList } from "../modules/ids.js";
 import type { GitIdentity, GitRemote } from "./notes/index.js";
 import { canonicalTimeZone } from "./timezone.js";
 
@@ -40,6 +41,8 @@ export interface ServerConfig {
   logLevel: LogLevel;
   /** IANA time zone that defines a "day" for the usage metric. */
   timeZone: string;
+  /** Enabled modules, core included (ADR-0016). Unset enables every module. */
+  modules?: readonly ModuleId[];
 }
 
 export class ConfigError extends Error {
@@ -179,6 +182,21 @@ const timeZoneSchema = z.preprocess(
     .optional(),
 );
 
+const modulesSchema = z.preprocess(
+  emptyToUndefined,
+  z
+    .string()
+    .transform((value, context) => {
+      try {
+        return parseModuleList(value);
+      } catch (error) {
+        context.addIssue({ code: "custom", message: (error as Error).message });
+        return z.NEVER;
+      }
+    })
+    .optional(),
+);
+
 const envSchema = z.object({
   SB_HOST: optionalTrimmedString,
   SB_MCP_CREDENTIALS_FILE: optionalTrimmedString,
@@ -192,6 +210,7 @@ const envSchema = z.object({
   SB_NOTES_SYNC_INTERVAL_MS: syncIntervalSchema,
   SB_LOG_LEVEL: logLevelSchema,
   SB_TIMEZONE: timeZoneSchema,
+  SB_MODULES: modulesSchema,
 });
 
 function resolveEnvOrFile(
@@ -291,6 +310,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     SB_NOTES_SYNC_INTERVAL_MS: env.SB_NOTES_SYNC_INTERVAL_MS,
     SB_LOG_LEVEL: env.SB_LOG_LEVEL,
     SB_TIMEZONE: env.SB_TIMEZONE,
+    SB_MODULES: env.SB_MODULES,
   });
 
   const allErrors = [...preErrors];
@@ -320,6 +340,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     ...(parsed.SB_MCP_ALLOWED_ORIGINS && {
       mcpAllowedOrigins: parsed.SB_MCP_ALLOWED_ORIGINS,
     }),
+    ...(parsed.SB_MODULES && { modules: parsed.SB_MODULES }),
   };
 
   if (parsed.SB_NOTES_DIR !== undefined) {

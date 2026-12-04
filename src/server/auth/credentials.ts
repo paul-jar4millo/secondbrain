@@ -145,7 +145,19 @@ function digest(token: string): Buffer {
   return createHash("sha256").update(token).digest();
 }
 
-export function parseCredentials(input: unknown) {
+export interface CredentialOptions {
+  /**
+   * Scopes of disabled modules (ADR-0016). A roster may list them; they are
+   * granted to no one and reported, so turning a module off needs no roster
+   * edit.
+   */
+  disabledScopes?: ReadonlySet<Scope>;
+}
+
+export function parseCredentials(
+  input: unknown,
+  { disabledScopes = new Set() }: CredentialOptions = {},
+) {
   const parsed = roster.safeParse(input);
   if (!parsed.success) {
     const details = parsed.error.issues.map((issue) => {
@@ -164,6 +176,7 @@ export function parseCredentials(input: unknown) {
   const roleIds = new Set<string>();
   const digests = new Set<string>();
   const ignoredScopes = new Set<string>();
+  const unusedScopes = new Set<Scope>();
   const entries: { credential: Credential; hash: Buffer }[] = [];
   for (const {
     roleId,
@@ -193,6 +206,8 @@ export function parseCredentials(input: unknown) {
     for (const scope of allowed) {
       if ((retiredScopes as readonly string[]).includes(scope)) {
         ignoredScopes.add(scope);
+      } else if (disabledScopes.has(scope as Scope)) {
+        unusedScopes.add(scope as Scope);
       } else {
         allowedScopes.add(scope as Scope);
       }
@@ -209,12 +224,18 @@ export function parseCredentials(input: unknown) {
           "Invalid SB_MCP_CREDENTIALS_FILE: the owner credential cannot have note path rules",
         );
       }
-      if (coreScopes.some((scope) => !allowedScopes.has(scope))) {
+      if (
+        coreScopes.some(
+          (scope) => !allowedScopes.has(scope) && !disabledScopes.has(scope),
+        )
+      ) {
         throw new ConfigError(
           "Invalid SB_MCP_CREDENTIALS_FILE: owner credential requires all core scopes",
         );
       }
-      for (const scope of ownerImplicitScopes) allowedScopes.add(scope);
+      for (const scope of ownerImplicitScopes) {
+        if (!disabledScopes.has(scope)) allowedScopes.add(scope);
+      }
     }
     digests.add(key);
     roleIds.add(roleId);
@@ -232,6 +253,8 @@ export function parseCredentials(input: unknown) {
   return {
     /** Retired scopes found in the roster, which grant nothing. */
     ignoredScopes: [...ignoredScopes].sort(),
+    /** Scopes in the roster that belong to disabled modules. */
+    disabledScopes: [...unusedScopes].sort(),
     authenticate(authorization: string | undefined): Credential | undefined {
       const token = authorization?.match(/^Bearer ([^ ]{32,512})$/i)?.[1];
       if (!token || !bearerToken.test(token)) return undefined;
@@ -247,7 +270,10 @@ export function parseCredentials(input: unknown) {
 
 export type Credentials = ReturnType<typeof parseCredentials>;
 
-export async function loadCredentials(filename: string): Promise<Credentials> {
+export async function loadCredentials(
+  filename: string,
+  options?: CredentialOptions,
+): Promise<Credentials> {
   let file: string;
   try {
     file = await readFile(filename, "utf8");
@@ -260,5 +286,5 @@ export async function loadCredentials(filename: string): Promise<Credentials> {
   } catch {
     throw new ConfigError("SB_MCP_CREDENTIALS_FILE must contain valid JSON");
   }
-  return parseCredentials(rows);
+  return parseCredentials(rows, options);
 }

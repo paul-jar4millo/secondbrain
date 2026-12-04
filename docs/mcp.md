@@ -40,6 +40,23 @@ the hostname or IP they send in the `Host` header to `SB_ALLOWED_HOSTS`.
 For browser clients, set `SB_MCP_ALLOWED_ORIGINS` to the exact allowed
 HTTP(S) origins. Both settings accept comma-separated lists.
 
+## Modules
+
+Finance, tasks and projects are built-in modules ([ADR-0016](adr/0016-in-process-modules.md)).
+`SB_MODULES` lists the ones to enable, separated by commas, such as
+`SB_MODULES=projects,tasks`; leave it unset to enable all of them. Notes,
+the brief and status are the core and always on; listing `notes` or `status`
+is allowed and changes nothing. An unknown id stops the server at startup
+with an error that names it and lists the known ids.
+
+A disabled module exposes no tools, and no credential holds its scopes: a
+roster may still list them, and the server logs that it ignores them, so
+turning a module off needs no roster change. The owner then no longer needs
+that module's scopes. Its tables stay in the database, empty or as they were,
+because migrations always run in one sequence. Set `SB_MODULES` where `sb`
+runs as well to hide the module's commands; without it, they answer
+`NOT_FOUND`.
+
 ## Tools and scopes
 
 Each tool needs one scope; a token sees only the tools its scopes allow.

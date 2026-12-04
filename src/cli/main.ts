@@ -13,7 +13,8 @@ import {
   McpError,
 } from "@modelcontextprotocol/sdk/types.js";
 import { VERSION } from "../index.js";
-import { CHECKIN_QUESTION, parseCommand } from "./commands.js";
+import { type ModuleId, parseModuleList } from "../modules/ids.js";
+import { CHECKIN_QUESTION, commandsFor, parseCommand } from "./commands.js";
 import {
   type CliIO,
   endpointFrom,
@@ -83,9 +84,16 @@ export async function main(
       );
     }
   }
+  // Commands of modules left out of SB_MODULES are not offered (ADR-0016).
+  let modules: ModuleId[];
+  try {
+    modules = parseModuleList(io.env.SB_MODULES);
+  } catch (error) {
+    return fail(3, `Invalid SB_MODULES: ${(error as Error).message}.`);
+  }
   let invocation: ReturnType<typeof parseCommand>;
   try {
-    invocation = parseCommand(argv);
+    invocation = parseCommand(argv, commandsFor(modules));
   } catch (error) {
     return fail(2, `${(error as Error).message}\nSee sb --help for usage.`);
   }

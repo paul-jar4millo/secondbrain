@@ -9,7 +9,16 @@ fixes (see [docs/engineering-practices.md](docs/engineering-practices.md#5-relea
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-04
+
 ### Added
+
+- Built-in modules ([ADR-0016](docs/adr/0016-in-process-modules.md)):
+  `SB_MODULES` lists the modules to enable (`projects`, `tasks`, `finance`);
+  notes, the brief and status are always on. A disabled module exposes no
+  MCP tools, `sb` commands or scopes, and the owner no longer needs its
+  scopes. An unknown id stops startup with a readable error. Unset, every
+  module is on, as before.
 
 - Usage metric ([docs/usage-metric.md](docs/usage-metric.md)): `/status`,
   `status_get` and `sb status` show the owner the days in the last 7 and 14
@@ -153,6 +162,7 @@ Baseline release: what runs in production since 2026-11-24.
 - Roadmap, C4 architecture, ADRs 0001 to 0005, threat model and engineering
   practices documentation.
 
-[Unreleased]: https://github.com/paul-jar4millo/secondbrain/compare/v0.0.2...HEAD
+[Unreleased]: https://github.com/paul-jar4millo/secondbrain/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/paul-jar4millo/secondbrain/compare/v0.0.2...v0.1.0
 [0.0.2]: https://github.com/paul-jar4millo/secondbrain/compare/v0.0.1...v0.0.2
 [0.0.1]: https://github.com/paul-jar4millo/secondbrain/releases/tag/v0.0.1
