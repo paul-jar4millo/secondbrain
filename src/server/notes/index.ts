@@ -60,6 +60,8 @@ export interface WriteOptions {
   message?: string;
   /** Paths outside the filter fail as not found. */
   visible?: NoteFilter;
+  /** Visible paths that take proposals instead of writes. */
+  proposeOnly?: NoteFilter;
 }
 
 /** Store operations bound to one caller's note filter. */
@@ -163,6 +165,19 @@ export class RevisionConflictError extends Error {
     this.name = "RevisionConflictError";
   }
 }
+
+/** The caller may change this note only by proposing it (ADR-0012). */
+export class ProposalRequiredError extends Error {
+  constructor() {
+    super(
+      "This note takes proposals: send the change with memory_propose for the owner to approve",
+    );
+    this.name = "ProposalRequiredError";
+  }
+}
+
+/** The commit trailer that ties an applied proposal to its commit (#62). */
+export const PROPOSAL_TRAILER = "Proposal-Id";
 
 export class SyncPausedError extends Error {
   constructor() {
@@ -280,15 +295,47 @@ export class NotesStore {
    * so no tool can list, read, search or write a note without the caller's
    * filter. The unfiltered methods below are for trusted code and tests.
    */
-  view(visible: NoteFilter): NotesView {
+  view(visible: NoteFilter, proposeOnly: NoteFilter = () => false): NotesView {
     return {
       list: (prefix) => this.list(prefix, visible),
       read: (path) => this.read(path, visible),
       readAll: () => this.readAll(visible),
       search: (query, limit) => this.search(query, limit, visible),
       writeWithCommit: (path, content, options) =>
-        this.writeWithCommit(path, content, { ...options, visible }),
+        this.writeWithCommit(path, content, {
+          ...options,
+          visible,
+          proposeOnly,
+        }),
     };
+  }
+
+  /**
+   * Commits on the current branch whose message carries a `Proposal-Id`
+   * trailer for one of `ids`, as id → commit ID. Git history is the outbox:
+   * a commit that landed before its row was marked applied is found here.
+   */
+  findProposalCommits(ids: readonly string[]): Promise<Map<string, string>> {
+    const wanted = new Set(ids);
+    if (wanted.size === 0) return Promise.resolve(new Map());
+    return this.#withLock(async () => {
+      await this.#git.assertNoOperation();
+      const output = await this.#git.run([
+        "log",
+        "-E",
+        `--grep=^${PROPOSAL_TRAILER}: `,
+        `--format=%H %(trailers:key=${PROPOSAL_TRAILER},valueonly=true,separator=%x2C)`,
+      ]);
+      const found = new Map<string, string>();
+      for (const line of output.split("\n")) {
+        const [oid, values = ""] = line.split(" ", 2);
+        for (const id of values.split(",").map((value) => value.trim())) {
+          // Newest first: keep the first commit seen for an id.
+          if (oid && wanted.has(id) && !found.has(id)) found.set(id, oid);
+        }
+      }
+      return found;
+    });
   }
 
   list(prefix = "", visible: NoteFilter = everyNote): Promise<string[]> {
@@ -339,6 +386,7 @@ export class NotesStore {
     return this.#syncBeforeFirstWrite(async () => {
       const path = normalizeNotePath(input);
       if (!(options.visible ?? everyNote)(path)) throw hiddenNote();
+      if (options.proposeOnly?.(path)) throw new ProposalRequiredError();
       const bytes = Buffer.from(content, "utf8");
       const commitOid = await this.#mutate(
         path,

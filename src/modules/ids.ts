@@ -9,12 +9,17 @@ export const moduleIds = [
   "tasks",
   "status",
   "finance",
+  "proposals",
 ] as const;
 
 export type ModuleId = (typeof moduleIds)[number];
 
 /** The core: always on, whatever `SB_MODULES` lists. */
-export const coreModuleIds: readonly ModuleId[] = ["notes", "status"];
+export const coreModuleIds: readonly ModuleId[] = [
+  "notes",
+  "status",
+  "proposals",
+];
 
 function isModuleId(value: string): value is ModuleId {
   return (moduleIds as readonly string[]).includes(value);

@@ -28,7 +28,7 @@ The `owner` credential must list every core scope (`notes:*`, `tasks:*`,
 `projects:*`, `status:read`, `notes:sync`) and also gets `finance:read` and
 `finance:write` without listing them. Any scope added later is granted only
 when the owner's roster lists it, such as `checkin:write` for the weekly
-check-in ([usage metric](usage-metric.md)). Keep the owner token for the `sb` CLI;
+check-in or `memory:propose` ([usage metric](usage-metric.md)). Keep the owner token for the `sb` CLI;
 give each agent its own credential with the scopes its work needs.
 
 Start the built server with `pnpm start`. Configure an HTTP MCP client with
@@ -98,6 +98,7 @@ They are hints for clients; the server enforces scopes and path rules.
 | `finance_save_active_record` | `finance:write` | Create or replace an active record |
 | `finance_archive_active_record` | `finance:write` | Archive an active record |
 | `finance_settle_pending` | `finance:write` | Post a pending movement |
+| `memory_propose` | `memory:propose` | Propose a new or changed note for the owner to approve; note path rules apply |
 <!-- tools:end -->
 
 ## Note path rules
@@ -122,7 +123,29 @@ path prefixes ([ADR-0012](adr/0012-path-effects.md)):
   `notesExclude` is hidden even when it is also included.
 - A hidden note behaves like a missing one: `notes_read` and `notes_write`
   return `NOT_FOUND`, and `notes_list` and `notes_search` leave it out.
+- `notesPropose` lists prefixes the credential may change only through
+  `memory_propose`: `notes_write` there returns `FORBIDDEN`. List the model
+  folders here for agent tokens, such as `01-core/`, so no agent writes a
+  decision or principle without the owner's approval.
 - The `owner` credential cannot have rules; it always sees every note.
+
+## Proposals
+
+`memory_propose` stores a proposed note in the `proposals` table; nothing
+reaches the vault until the owner approves it. The proposal records the
+note's hash at the time (`expectedHash`, or `null` for a new note), the
+proposing role and its Git author, and an optional `source`. A stale hash
+is refused with `CONFLICT` when proposing and again when approving.
+
+No MCP tool approves or rejects a proposal, for any token, the owner's
+included: approval happens only on the owner's path (`sb inbox`, #63).
+Approving checks the hash and commits the note, authored by the proposer,
+with a `Proposal-Id: <id>` trailer, then marks the row `applied` with the
+commit ID. If the server stops between the two steps, the next boot finds
+the trailer in Git history and marks the row `applied`, so a change is
+never applied twice or shown as pending after it landed. If that check
+fails, `/status` reports `proposals` degraded (`reconcile_failed`).
+Rejecting keeps the row, with the owner's reason, for audit.
 
 ## Finance ledger
 

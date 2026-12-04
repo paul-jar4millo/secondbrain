@@ -74,11 +74,13 @@ describe("SB_MODULES", () => {
       "notes",
       "status",
       "finance",
+      "proposals",
     ]);
     expect(loadConfig({ SB_MODULES: " Tasks , notes,tasks" }).modules).toEqual([
       "notes",
       "tasks",
       "status",
+      "proposals",
     ]);
   });
 
@@ -86,7 +88,7 @@ describe("SB_MODULES", () => {
     const load = () => loadConfig({ SB_MODULES: "notes,fnance" });
     expect(load).toThrow(ConfigError);
     expect(load).toThrow(
-      'SB_MODULES: unknown module "fnance"; known modules: notes, projects, tasks, status, finance',
+      'SB_MODULES: unknown module "fnance"; known modules: notes, projects, tasks, status, finance, proposals',
     );
   });
 });
