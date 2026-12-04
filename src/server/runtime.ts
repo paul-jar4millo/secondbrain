@@ -16,6 +16,7 @@ import {
 
 export const SQLITE_COMPONENT = "sqlite";
 export { NOTES_COMPONENT };
+export const SEARCH_COMPONENT = "search";
 export const DATABASE_FILENAME = "secondbrain.sqlite";
 
 export interface CreateServerRuntimeOptions {
@@ -167,6 +168,18 @@ export async function createServerRuntime(
         db,
         onStateChange: (state) =>
           registry.report(NOTES_COMPONENT, syncStateToComponentReport(state)),
+        onSearchIndexChange: (healthy) =>
+          registry.report(
+            SEARCH_COMPONENT,
+            healthy
+              ? { state: "ok", message: "Notes search index ready" }
+              : {
+                  state: "degraded",
+                  code: "index_failed",
+                  message:
+                    "Notes search index could not be updated; search scans files without ranking",
+                },
+          ),
       });
       const initialReport = syncStateToComponentReport(notes.syncState);
       registry.report(NOTES_COMPONENT, initialReport);

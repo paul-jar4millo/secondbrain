@@ -843,8 +843,20 @@ it("reads, searches, paginates and writes notes with hash checks", async () => {
     items: [{ path: "topics/alpha.md", excerpt: "Synthetic Needle\n" }],
     truncated: false,
   });
-  expect(await call(client, "notes_search", { query: "e", limit: 1 })).toEqual({
+  // Words match as prefixes; the best BM25 match comes first.
+  expect(await call(client, "notes_search", { query: "fix" })).toEqual({
     items: [{ path: "shared.md", excerpt: "Original fixture\n" }],
+    truncated: false,
+  });
+  await call(client, "notes_write", {
+    path: "topics/beta.md",
+    markdown: "Needle, needle\n",
+    expectedHash: null,
+  });
+  expect(
+    await call(client, "notes_search", { query: "needle", limit: 1 }),
+  ).toEqual({
+    items: [{ path: "topics/beta.md", excerpt: "Needle, needle\n" }],
     truncated: true,
   });
   expect(

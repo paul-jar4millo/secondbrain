@@ -9,6 +9,20 @@ fixes (see [docs/engineering-practices.md](docs/engineering-practices.md#5-relea
 
 ## [Unreleased]
 
+### Added
+
+- Ranked notes search: `notes_search` reads a SQLite FTS5 index and orders
+  notes by BM25 relevance. The index is derived from the checkout (ADR-0001):
+  rebuilt at every start, updated after each write and sync, and created at
+  runtime with no migration. Without a database, or while the index fails
+  (`search` component `index_failed` on `/status`), search scans the files.
+
+### Changed
+
+- `notes_search` now finds notes that contain every word of the query, each
+  as a prefix, ignoring case and accents, best match first. It used to match
+  one literal substring in path order.
+
 ## [0.1.0] - 2026-12-04
 
 ### Added

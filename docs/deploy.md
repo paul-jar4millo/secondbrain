@@ -322,6 +322,16 @@ volume and retry the tool; the state clears once the failing tool succeeds.
 For `sqlite_corrupt`, run the integrity check under
 [Backup and restore](#backup-and-restore) and restore if it fails.
 
+### `search` degraded: `index_failed`
+
+The server could not build or update the notes search index, a table in
+SQLite derived from the notes checkout. Search keeps working by scanning
+the files, unranked. Usually the `sb-data` volume is full or read-only; fix
+it. The server retries on the next write or sync, and rebuilds the whole
+index at every start, so a restart is the rebuild command. The index holds a
+copy of the notes' text, so it is in `sb-data` backups too; deleting it
+loses nothing.
+
 ### `model` degraded: `invalid_model_note`
 
 One or more decision or principle notes have front matter that breaks the
