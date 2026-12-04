@@ -1,7 +1,7 @@
 {
   "name": "secondbrain",
   "description": "Skill and MCP connection for a self-hosted SecondBrain server: notes, projects, tasks and finance ledger.",
-  "version": "0.0.2",
+  "version": "0.1.0",
   "author": { "name": "Paúl Jaramillo" },
   "homepage": "https://github.com/paul-jar4millo/secondbrain",
   "repository": "https://github.com/paul-jar4millo/secondbrain",
