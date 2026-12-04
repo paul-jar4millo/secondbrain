@@ -13,7 +13,7 @@ facts you look up, and explanation for why the system is built this way.
 | Page | Use it to |
 | --- | --- |
 | [Development](development.md) | Build and test locally |
-| [Deploy](deploy.md) | Set up, upgrade, roll back, and back up the server |
+| [Deploy](deploy.md) | Set up, upgrade, and roll back the server; fix failures with the runbooks; back up and run a restore drill |
 | [Connect an AI agent](agents.md) | Install the skill and MCP connection in any MCP agent |
 
 ## Reference

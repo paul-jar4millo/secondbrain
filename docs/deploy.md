@@ -212,6 +212,44 @@ elsewhere). `docker compose exec server …` runs as the image's `node` user,
 the owner of `/notes`. Read the server log first in every case:
 `docker compose logs --since 1h server`.
 
+### The agent does not answer
+
+An agent says it cannot reach SecondBrain, its SecondBrain tools are
+missing, or it works without your decisions. Check the server before the
+agent, from the machine the agent runs on, with that agent's token:
+
+```sh
+SB_MCP_TOKEN_FILE=<agent-token-file> sb status   # exit code tells the layer
+```
+
+| `sb status` result | Cause | Fix |
+| --- | --- | --- |
+| Exit `3`, "Could not connect" | Server down, wrong `SB_MCP_URL`, or the path to it (tunnel, proxy, VPN) is down | `curl http://127.0.0.1:8787/healthz` on the server. If it fails, see [Server down or unhealthy](#server-down-or-unhealthy); if it answers, fix the URL, tunnel or proxy ([Reaching a server install](#reaching-a-server-install)). |
+| Exit `3`, "returned HTTP 401" | The token is not in the roster: mistyped, rotated, or the wrong file | Compare the token file with the roster entry (or its `tokenSha256`). The roster is read at startup, so recreate the container after editing it. |
+| Exit `3`, "returned HTTP 403" | The `Host` or `Origin` header the client sends is not allowed | `curl -i` the same URL: the body says "Untrusted Host" or "Untrusted Origin". Add the value to `SB_ALLOWED_HOSTS` or `SB_MCP_ALLOWED_ORIGINS` and recreate the container. |
+| Exit `1`, protocol or tool error | The token lacks `status:read`, so `status_get` is not one of its tools | Not an outage. Check with the owner token, or add the scope. |
+| Exit `4` | The server is busy | Retry; if it lasts, read the log for slow Git or SQLite work. |
+| Exit `0`, `overall` is `ok` | The server is fine | The problem is the agent's configuration: see below. |
+| Exit `0`, a component is not `ok` | A known failure | Follow that component's runbook below. |
+
+If the server is fine but the agent still fails:
+
+- **No SecondBrain tools.** The agent's MCP config points at the wrong URL
+  or token file, or it was not restarted after the change. With `sb mcp`,
+  run the same command by hand: its diagnostics go to stderr. A token sees
+  only the tools its scopes allow ([MCP server](mcp.md#tools-and-scopes)).
+- **No brief.** `sb brief` with the agent's token prints exactly what the
+  agent receives at connect time. Empty output means the token's path rules
+  hide the decision and principle notes, or there are none yet. A `model`
+  component that is `degraded` means some notes were left out (runbooks
+  below). If `sb brief` shows the model but the agent ignores it, its client
+  may not use the MCP `instructions` field: the skill tells it to call
+  `brief_get`. The "days with a session brief" line of `sb status` (owner
+  token) shows whether sessions receive the brief at all.
+- **Stale or missing notes.** `notes` paused or degraded means reads and
+  writes still work on the server's copy, but other machines do not see
+  them until sync resumes: see the `notes` runbooks below.
+
 ### Server down or unhealthy
 
 `/healthz` fails or `docker compose ps` does not show `healthy`.
@@ -357,8 +395,9 @@ The server only needs these properties from it:
 - **What:** the `sb-data` (SQLite) and `sb-notes` (Git working copy) volumes,
   **together**, so finance and tasks match the notes. `sb-data` has no other
   copy; `sb-notes` is also in its Git remote, except commits the server has
-  not pushed yet. Keep `.env`, `credentials.json` and `git-credentials` in
-  your secret store, not next to the backups.
+  not pushed yet. The [backup scope](#backup-scope) lists what each holds.
+  Keep `.env`, `credentials.json` and `git-credentials` in your secret
+  store, not next to the backups.
 - **How, consistently:** either stop the server and copy the volumes (below),
   or take a snapshot of the whole volume filesystem at one instant (a VM,
   container or ZFS/LVM snapshot). SQLite runs in WAL mode, which recovers
@@ -366,6 +405,27 @@ The server only needs these properties from it:
   server one by one does not.
 - **Proof:** a backup counts only after a restore drill. Restore into a
   copy, check it as below, and record how long it took (the RTO).
+
+### Backup scope
+
+Every store the server keeps, and whether a backup of the two volumes
+covers it. Check this table when a release adds a table or a store.
+
+| Store | Where | Since | Other copy |
+| --- | --- | --- | --- |
+| Notes, including decision and principle notes | `sb-notes`: the Git working copy and its `.git` | v0.0 | The Git remote, minus unpushed commits |
+| Projects and tasks (`projects`, `tasks`) | `sb-data` | v0.0 | None |
+| Finance ledger (`finance_accounts`, `finance_movements`, `finance_idempotency_keys`, `active_finance_records`) | `sb-data` | v0.0 | None |
+| Notes sync state (`notes_sync_state`): a pause survives restarts | `sb-data` | v0.0 | None |
+| Usage metric and weekly check-ins (`usage_events`, `checkins`) | `sb-data`, migration `0011` | v0.1.0 | None |
+| Applied migrations (`__drizzle_migrations`) | `sb-data` | v0.0 | None |
+| Notes search index (`notes_fts` and its FTS5 shadow tables): a copy of the notes' text | `sb-data`, created at runtime, no migration | Unreleased | Derived: rebuilt from the checkout at every start, so losing it loses nothing; it still holds note text, so protect the backup like the notes |
+| Proposals awaiting approval | `sb-data` | v0.1.1 (planned) | None |
+| Conversations and measurements | `sb-data`, when added | Later | None |
+| Settings and credential roster | `.env`, `credentials.json`, `git-credentials` on the host | v0.0 | Your secret store, **not** the volume backup |
+
+Back up the SQLite database with its WAL files (`-wal`, `-shm`) as one
+unit: the whole `sb-data` volume. Logs are not state.
 
 A stop-and-copy backup with plain Docker:
 
@@ -409,3 +469,54 @@ docker run --rm --network none -v secondbrain_sb-notes:/notes \
 docker run --rm --network none -v secondbrain_sb-notes:/notes \
   --entrypoint git "$SB_IMAGE" -C /notes log -1 --format='%h %ci %s'
 ```
+
+Then check that every store in the [backup scope](#backup-scope) came back
+and that the server boots on the copy:
+
+```sh
+# Tables and row counts: expect projects, tasks, finance_*,
+# active_finance_records, notes_sync_state, usage_events, checkins,
+# __drizzle_migrations, and notes_fts* if the server has run
+# (the search index; an empty or missing one is rebuilt at start)
+docker run --rm --network none -v secondbrain_sb-data:/data \
+  --entrypoint node "$SB_IMAGE" -e \
+  "const D=require('better-sqlite3');const d=new D('/data/secondbrain.sqlite',{readonly:true});for(const {name} of d.prepare(\"select name from sqlite_master where type='table' order by name\").all())console.log(name,d.prepare('select count(*) n from \"'+name+'\"').get().n)"
+# Git objects: no errors
+docker run --rm --network none -v secondbrain_sb-notes:/notes \
+  --entrypoint git "$SB_IMAGE" -C /notes fsck --no-progress
+# The server boots offline and answers /status
+docker compose up -d && docker compose ps
+curl -H "Authorization: Bearer <owner-token>" http://127.0.0.1:8787/status
+```
+
+With `SB_NOTES_REMOTE` unset, every component is `ok` and `notes` says
+remote sync is disabled. With the remote set but unreachable, `notes` is
+`degraded` with `fetch_failed`, which is expected on a copy. Never run
+`sb notes sync resume` on a copy.
+
+### Restore drill
+
+Run one before each version closes and at least every quarter. It proves
+the RPO and RTO in the [roadmap](roadmap.md#6-service-levels-draft-measured-from-v02)
+with real data, not a test fixture.
+
+1. Pick the newest backup and note its time: the data lost if production
+   died now (RPO).
+2. Start a timer. Restore the backup into an isolated copy: a spare
+   machine, VM or container with **no network**, or volumes with other
+   names on the same host used only with `--network none`. Never restore
+   over production.
+3. Remove the copy's network **before its first boot**: a restored machine
+   or container starts the server on its own if Compose's restart policy
+   says so. Then confirm it has no network (no default route, no DNS, a
+   fetch from the Git remote fails).
+4. Run [Checking a restored copy](#checking-a-restored-copy). Stop the
+   timer when `/status` answers: that duration is the measured RTO.
+5. Destroy the copy, volumes included. It holds real notes, finance data
+   and tokens.
+6. Add a row below. A failed drill gets a row too, with an issue for the
+   fix.
+
+| Date | Restore time (RTO) | Backup age (RPO) | Verified | Result |
+| --- | --- | --- | --- | --- |
+| 2026-12-04 | 16 min to `/status` (15.5 min of it downloading and unpacking the offsite whole-machine backup) | 12.5 h | Server v0.0.2 booted offline, healthy; `/status` answered, `notes` turned `degraded`/`fetch_failed` as expected; SQLite `integrity_check` ok, every v0.0.2 table present with rows; v0.1.0 migrations (`0010`, `0011`) applied to a scratch copy of the restored database with no errors, adding `usage_events` and `checkins`; notes `git fsck` clean, working copy clean, nothing unpushed, last commit from the evening before the backup | Pass. Within the 2 h RTO and 24 h RPO targets. The backup was taken on v0.0.2; production moved to v0.1.0 later that day, so `usage_events` and `checkins` were checked only on the scratch copy. Backups from the next night on include them; the next drill checks them in the backup itself. |
