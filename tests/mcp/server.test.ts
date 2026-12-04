@@ -34,6 +34,7 @@ vi.setConfig({ testTimeout: 20_000 });
 const gitAuthor = { name: "Synthetic Agent", email: "agent@example.invalid" };
 const ownerToken = randomBytes(32).toString("base64url");
 const readerToken = randomBytes(32).toString("base64url");
+const monitorToken = randomBytes(32).toString("base64url");
 const trustedOrigin = "https://trusted.example.invalid";
 const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
 const sha256 = (token: string) =>
@@ -100,6 +101,12 @@ beforeEach(async () => {
         roleId: "reader",
         tokenSha256: sha256(readerToken),
         scopes: ["notes:read", "projects:write"],
+        gitAuthor,
+      },
+      {
+        roleId: "monitor",
+        tokenSha256: sha256(monitorToken),
+        scopes: ["status:read"],
         gitAuthor,
       },
     ]),
@@ -426,6 +433,20 @@ it("degrades mcp on unexpected tool failures, recovers on success and maps expec
     Object.assign(new Error("busy"), { code: "SQLITE_BUSY_SNAPSHOT" }),
   );
   await expectToolError(client, "notes_list", {}, "BUSY");
+  // Over the 255-byte segment limit in UTF-8, though only 131 characters.
+  await expectToolError(
+    client,
+    "notes_read",
+    { path: `${"é".repeat(128)}.md` },
+    "VALIDATION_ERROR",
+  );
+  await expectToolError(
+    client,
+    "notes_write",
+    // 2,805 characters pass the input schema; 4,205 UTF-8 bytes do not.
+    { path: `${"é/".repeat(1_400)}x.md`, markdown: "x", expectedHash: null },
+    "VALIDATION_ERROR",
+  );
   const healthy = await call(client, "status_get");
   expect(healthy).not.toHaveProperty("components.mcp");
   expect(healthy).toMatchObject({
@@ -445,6 +466,28 @@ it("degrades mcp on unexpected tool failures, recovers on success and maps expec
   await call(client, "notes_list");
   expect(await call(client, "status_get")).toMatchObject({
     components: { mcp: { state: "ok" } },
+  });
+
+  list.mockRejectedValueOnce(
+    Object.assign(new Error("/secret database disk image is malformed"), {
+      code: "SQLITE_CORRUPT",
+    }),
+  );
+  await expectToolError(client, "notes_list", {}, "UNAVAILABLE");
+  const broken = await call(client, "status_get");
+  expect(broken).toMatchObject({
+    overall: "degraded",
+    components: {
+      mcp: { state: "ok" },
+      sqlite: { state: "degraded", code: "sqlite_corrupt" },
+    },
+  });
+  expect(JSON.stringify(broken)).not.toContain("secret");
+
+  await call(client, "notes_list");
+  expect(await call(client, "status_get")).toMatchObject({
+    overall: "ok",
+    components: { sqlite: { state: "ok" } },
   });
 });
 
@@ -1179,6 +1222,14 @@ it("reports a real rebase conflict in both status views and recovers through sco
       overall: "paused",
       components: { notes: notesConflict },
     });
+  // Only the owner, who can resolve the conflict, sees which notes collide.
+  const withPaths = {
+    ...notesConflict,
+    details: { conflictingPathCount: 1, conflictingPaths: ["shared.md"] },
+  };
+  expect(await call(client, "status_get")).toMatchObject({
+    components: { notes: withPaths },
+  });
   const http = await server.inject({
     url: "/status",
     headers: bearer(ownerToken),
@@ -1186,11 +1237,22 @@ it("reports a real rebase conflict in both status views and recovers through sco
   expect(http.statusCode).toBe(200);
   expect(http.json()).toMatchObject({
     overall: "paused",
-    components: {
-      notes: notesConflict,
-    },
+    components: { notes: withPaths },
   });
-  expect(JSON.stringify(http.json())).not.toContain("shared.md");
+  for (const view of [
+    (
+      await server.inject({ url: "/status", headers: bearer(monitorToken) })
+    ).json(),
+    await call(await connect(monitorToken), "status_get"),
+  ]) {
+    expect(view).toMatchObject({
+      overall: "paused",
+      components: {
+        notes: { ...notesConflict, details: { conflictingPathCount: 1 } },
+      },
+    });
+    expect(JSON.stringify(view)).not.toContain("shared.md");
+  }
   await expectToolError(
     client,
     "notes_write",
@@ -1209,9 +1271,16 @@ it("reports a real rebase conflict in both status views and recovers through sco
   await runtime?.close();
   await start({ SB_NOTES_REMOTE: "origin" });
   const restarted = await connect();
-  expect(await call(restarted, "status_get")).toMatchObject({
+  const afterRestart = await call(restarted, "status_get");
+  expect(afterRestart).toMatchObject({
     overall: "paused",
     components: { notes: notesConflict },
+  });
+  // Paths live in memory only; the next resume attempt finds them again.
+  expect(JSON.stringify(afterRestart)).not.toContain("shared.md");
+  expect(await call(restarted, "notes_sync_resume")).toMatchObject({
+    overall: "paused",
+    components: { notes: withPaths },
   });
   await expectToolError(
     restarted,

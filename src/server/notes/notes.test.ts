@@ -33,6 +33,7 @@ import {
   RevisionConflictError,
   SyncPausedError,
 } from "./index.js";
+import { fitsPathLimits } from "./paths.js";
 
 // Every test here spawns real Git processes; Windows under load needs more than 5 s.
 vi.setConfig({ testTimeout: 20_000 });
@@ -194,7 +195,8 @@ describe("NotesStore", () => {
     expect(await git(local, "rev-list", "--count", "origin/main..HEAD")).toBe(
       "0",
     );
-    expect(store.syncState.status).toBe("idle");
+    // The first write synced once; the failed writes left that state alone.
+    expect(store.syncState.status).toBe("ok");
   });
 
   it("never touches an existing file that Git does not track", async () => {
@@ -380,6 +382,57 @@ describe("NotesStore", () => {
     expect(await git(local, "ls-files")).toBe("Topics/Exact.md\nshared.md");
   });
 
+  it("rejects paths over the UTF-8 byte limits before touching the disk", async () => {
+    // "é" is two bytes in UTF-8: 128 of them pass a 255-character check
+    // but not the 255-byte one.
+    expect(fitsPathLimits(["é".repeat(127)])).toBe(true);
+    expect(fitsPathLimits(["é".repeat(128)])).toBe(false);
+    expect(fitsPathLimits(Array(16).fill("a".repeat(255)))).toBe(true);
+    expect(fitsPathLimits(Array(17).fill("a".repeat(241)))).toBe(false);
+
+    for (const path of [
+      `${"é".repeat(128)}.md`,
+      `${"dir/".repeat(1_100)}note.md`,
+    ]) {
+      await expect(
+        store.write(path, "Rejected\n", { author }),
+      ).rejects.toBeInstanceOf(InvalidNotePathError);
+      await expect(store.read(path)).rejects.toBeInstanceOf(
+        InvalidNotePathError,
+      );
+    }
+  });
+
+  it("makes the first write after boot wait for one sync attempt", async () => {
+    await pushFromOther(other, "remote.md", "Remote edit while down\n");
+    store = await open();
+    states = [];
+
+    await store.write("local.md", "First write\n", { author });
+    // The write landed on top of the remote edit, not on the stale checkout.
+    expect(await git(local, "log", "--format=%s", "-2")).toBe(
+      "Update note local.md\nEdit from another clone",
+    );
+    expect((await store.read("remote.md")).content).toBe(
+      "Remote edit while down\n",
+    );
+
+    await store.write("second.md", "No extra sync\n", { author });
+    expect(states.map(({ status }) => status)).toEqual(["syncing", "ok"]);
+  });
+
+  it("lets the first write proceed when that sync attempt fails", async () => {
+    await git(local, "remote", "add", "down", "http://127.0.0.1:9/notes.git");
+    store = await open({ remote: { name: "down", branch: "main" } });
+
+    await store.write("local.md", "Offline write\n", { author });
+    expect(store.syncState).toMatchObject({
+      status: "error",
+      code: "fetch_failed",
+    });
+    expect((await store.read("local.md")).content).toBe("Offline write\n");
+  });
+
   it("rejects a file symlink", async (context) => {
     const outside = join(temp, "outside.md");
     await writeFile(outside, "Outside the notes clone\n");
@@ -481,7 +534,13 @@ describe("NotesStore", () => {
       code: null,
       lastError: null,
     });
-    expect(states.map(({ status }) => status)).toEqual(["syncing", "ok"]);
+    // The first write synced once before committing, then the explicit sync.
+    expect(states.map(({ status }) => status)).toEqual([
+      "syncing",
+      "ok",
+      "syncing",
+      "ok",
+    ]);
     expect((await store.read("remote.md")).content).toBe("Remote edit\n");
     await git(other, "pull", "--ff-only");
     expect(await git(other, "show", "HEAD:local.md")).toBe("Local edit");
@@ -593,8 +652,9 @@ describe("NotesStore", () => {
     await vi.waitFor(() => expect(store.syncState.status).toBe("conflict"), {
       timeout: 5_000,
     });
+    // The first write synced once before the remote change; that success stays.
     expect(store.syncState).toMatchObject({
-      lastSuccessAt: null,
+      lastSuccessAt: expect.any(String),
       code: "conflict",
     });
     expect(store.conflictingPaths).toEqual(["shared.md"]);
@@ -604,7 +664,13 @@ describe("NotesStore", () => {
       "Local change on the same line\n",
     );
     await delay(120);
-    expect(states.map(({ status }) => status)).toEqual(["syncing", "conflict"]);
+    // The first write's sync, then one periodic run; the pause stops the rest.
+    expect(states.map(({ status }) => status)).toEqual([
+      "syncing",
+      "ok",
+      "syncing",
+      "conflict",
+    ]);
 
     await git(local, "reset", "--hard", "origin/main");
     expect((await store.resume()).status).toBe("ok");

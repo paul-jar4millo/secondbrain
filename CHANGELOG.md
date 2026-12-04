@@ -64,6 +64,18 @@ fixes (see [docs/engineering-practices.md](docs/engineering-practices.md#5-relea
   `0.1.0`), and a test keeps them in step. `engines.node` is `^24`, and
   `.nvmrc` pins Node 24 for local work and CI.
 
+### Fixed
+
+- With a remote configured, the first note write or delete after boot waits
+  for one sync attempt, so it commits on top of the remote instead of a stale
+  checkout. A failed attempt does not block the write.
+- Note paths over 255 UTF-8 bytes per segment or 4096 in total fail with
+  `VALIDATION_ERROR` and no longer degrade `mcp`.
+- While notes sync is paused on a conflict, the owner (`notes:sync`) sees
+  `conflictingPaths` on the `notes` component in `/status`, `status_get` and
+  `sb status`. Other tokens still get the count only. The list is kept in
+  memory and found again by the next resume after a restart.
+
 ### Security
 
 - Note path rules now fail closed at the tool boundary. MCP tools reach notes
