@@ -8,10 +8,12 @@ import type { ServerConfig } from "./config.js";
 import { type Database, openDatabase } from "./data/db.js";
 import { createLogger } from "./logger.js";
 import { NotesStore, type SyncState } from "./notes/index.js";
+import { reconcileProposals } from "./proposals.js";
 import { type ComponentReportInput, StatusRegistry } from "./status.js";
 
 export const SQLITE_COMPONENT = "sqlite";
 export const NOTES_COMPONENT = "notes";
+export const PROPOSALS_COMPONENT = "proposals";
 export const DATABASE_FILENAME = "secondbrain.sqlite";
 
 export interface CreateServerRuntimeOptions {
@@ -80,6 +82,35 @@ function conflictDetails(state: SyncState): Record<string, unknown> {
     upstreamOid: state.conflictUpstreamOid ?? null,
     conflictingPathCount: state.conflictingPathCount ?? null,
   };
+}
+
+/**
+ * Marks proposals applied whose commit landed before a crash (#62). A
+ * failure never stops the server: approval checks Git again before it
+ * writes, so nothing is applied twice; `/status` shows it until a restart.
+ */
+async function reconcileAtBoot(
+  db: Database,
+  notes: NotesStore,
+  registry: StatusRegistry,
+  logger: Logger,
+): Promise<void> {
+  try {
+    const fixed = await reconcileProposals(db, notes);
+    if (fixed > 0)
+      logger.info({ proposals: fixed }, "Marked proposals applied from Git");
+  } catch (error) {
+    logger.error(
+      { errorType: (error as Error)?.name },
+      "Could not reconcile proposals with Git history",
+    );
+    registry.reportFailure(
+      PROPOSALS_COMPONENT,
+      "reconcile_failed",
+      "boot",
+      "Could not check pending proposals against Git history; see logs",
+    );
+  }
 }
 
 export async function createServerRuntime(
@@ -166,6 +197,7 @@ export async function createServerRuntime(
       });
       const initialReport = syncStateToComponentReport(notes.syncState);
       registry.report(NOTES_COMPONENT, initialReport);
+      await reconcileAtBoot(db, notes, registry, logger);
       if (config.notes.remote && options.startPeriodicSync !== false) {
         notes.startPeriodicSync(config.notes.syncIntervalMs);
       }

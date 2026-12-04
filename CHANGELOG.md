@@ -11,6 +11,15 @@ fixes (see [docs/engineering-practices.md](docs/engineering-practices.md#5-relea
 
 ### Added
 
+- Proposals (#62): agents propose a new or changed note with
+  `memory_propose` (scope `memory:propose`), and nothing changes until the
+  owner approves it. A credential's `notesPropose` prefixes make folders
+  propose-only, so `notes_write` there returns `FORBIDDEN`. No MCP tool
+  approves or rejects, for any token. Approval commits the note with a
+  `Proposal-Id` trailer and refuses a stale base with `CONFLICT`; the boot
+  reconciles a crash between the commit and the row update. Rejected
+  proposals keep their reason. Migration `0012` adds `proposals`.
+
 - Built-in modules ([ADR-0016](docs/adr/0016-in-process-modules.md)):
   `SB_MODULES` lists the modules to enable (`projects`, `tasks`, `finance`);
   notes, the brief and status are always on. A disabled module exposes no

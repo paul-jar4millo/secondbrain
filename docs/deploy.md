@@ -194,6 +194,13 @@ docker compose up -d
   the usage metric counts your days, not UTC days.
 - Migration `0011` adds the `usage_events` and `checkins` tables.
 
+### Upgrading to v0.1.1
+
+- Migration `0012` adds the `proposals` table.
+- Give agents `memory:propose` and list the model folders in their
+  `notesPropose` rules ([note path rules](mcp.md#note-path-rules)), so they
+  propose decisions instead of writing them.
+
 ## Rollback
 
 Set `SB_IMAGE` back to the previous version and run `docker compose up -d`.

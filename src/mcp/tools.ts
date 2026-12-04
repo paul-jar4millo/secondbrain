@@ -122,6 +122,14 @@ function configuredNotes(notes: ScopedNotes | undefined): ScopedNotes {
   return notes;
 }
 
+/** The notes this credential may see and write; never unfiltered access. */
+export function notesView(
+  notes: ScopedNotes | undefined,
+  { notesVisible, notesProposeOnly }: Credential,
+): NotesView {
+  return configuredNotes(notes).view(notesVisible, notesProposeOnly);
+}
+
 /** Notes and the model of the owner: decisions and principles (core). */
 export function createNoteTools({
   notes,
@@ -129,8 +137,8 @@ export function createNoteTools({
   usage,
 }: ToolDependencies): ToolMap {
   /** The notes this credential may see; tools never get unfiltered access. */
-  function notesFor({ notesVisible }: Credential): NotesView {
-    return configuredNotes(notes).view(notesVisible);
+  function notesFor(credential: Credential): NotesView {
+    return notesView(notes, credential);
   }
   return new Map(
     Object.entries({
