@@ -16,6 +16,10 @@ fixes (see [docs/engineering-practices.md](docs/engineering-practices.md#5-relea
   rebuilt at every start, updated after each write and sync, and created at
   runtime with no migration. Without a database, or while the index fails
   (`search` component `index_failed` on `/status`), search scans the files.
+- Brief evals ([docs/development.md](docs/development.md#brief-evals)):
+  `pnpm eval:brief` asks an agent CLI 10 synthetic tasks with and without the
+  session brief, built from a fixture vault by the real brief code, and prints
+  the match rate with and without it. On demand only; never in CI.
 
 ### Changed
 

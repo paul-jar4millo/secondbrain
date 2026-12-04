@@ -17,7 +17,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "biome check",
     "format": "biome format --write",
-    "test": "vitest run"
+    "test": "vitest run",
+    "eval:brief": "tsc -p tsconfig.evals.json && node .local/eval-build/evals/brief/main.js"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
