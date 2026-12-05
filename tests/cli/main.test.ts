@@ -553,6 +553,15 @@ it("refuses to start the proxy without an explicit token file", async () => {
   });
 });
 
+it("refuses to send the proxy's token over plain http to another host", async () => {
+  const proxy = startProxy(["--token-file", join(root, "reader.token")], {
+    ...env,
+    SB_MCP_URL: "http://10.0.0.5:8787/mcp",
+  });
+  expect(await proxy.exit).not.toBe(0);
+  expect(proxy.stderr()).toContain("plain http:// to 10.0.0.5");
+});
+
 it("answers with a JSON-RPC error when the server cannot be reached", async () => {
   const proxy = startProxy(["--token-file", join(root, "reader.token")], {
     SB_MCP_URL: "http://127.0.0.1:9/mcp",
@@ -678,6 +687,10 @@ it("reports configuration, connection and auth errors without printing credentia
   const failingConfigs: [NodeJS.ProcessEnv, string][] = [
     [{}, "SB_MCP_URL"],
     [{ ...env, SB_MCP_URL: "file:///mcp" }, "SB_MCP_URL"],
+    [
+      { ...env, SB_MCP_URL: "http://server.example.test:8787/mcp" },
+      "plain http:// to server.example.test",
+    ],
     [
       { ...env, SB_MCP_TOKEN_FILE: join(root, "absent.token") },
       "SB_MCP_TOKEN_FILE",

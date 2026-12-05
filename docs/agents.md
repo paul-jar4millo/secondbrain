@@ -25,11 +25,15 @@ Never give an agent the owner token.
 Set two environment variables where the agent runs:
 
 ```sh
-export SB_MCP_URL="http://<server-host>:8787/mcp"
+export SB_MCP_URL="https://<server-host>/mcp"
 export SB_MCP_TOKEN="<the role's bearer token>"
 ```
 
-The host must be listed in the server's `SB_ALLOWED_HOSTS`.
+The host must be listed in the server's `SB_ALLOWED_HOSTS`. Use `https://`
+for another host ([reaching a server install](deploy.md#reaching-a-server-install));
+plain `http://` sends the token unencrypted, so keep it for
+`http://127.0.0.1:8787/mcp` on the server itself or through an SSH tunnel.
+`sb` and `sb mcp` refuse plain `http://` to any other host.
 
 ## Install with the shared installers
 
@@ -66,7 +70,7 @@ If you prefer not to run an installer:
   "mcpServers": {
     "secondbrain": {
       "type": "http",
-      "url": "http://<server-host>:8787/mcp",
+      "url": "https://<server-host>/mcp",
       "headers": { "Authorization": "Bearer <token>" }
     }
   }

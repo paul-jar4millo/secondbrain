@@ -66,7 +66,24 @@ export async function readToken(
   }
 }
 
-/** The MCP endpoint from SB_MCP_URL, validated. */
+/**
+ * Whether a parsed URL's host is this machine: `localhost`, 127.0.0.0/8 or
+ * `::1`. The URL parser has already normalized IPv4 forms such as `127.1`.
+ */
+export function isLoopbackHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return (
+    host === "localhost" ||
+    host === "[::1]" ||
+    /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)
+  );
+}
+
+/**
+ * The MCP endpoint from SB_MCP_URL, validated. Plain `http:` is allowed only
+ * to this machine, so the bearer token never crosses a network unencrypted
+ * (threat model T23).
+ */
 export function endpointFrom(env: NodeJS.ProcessEnv): URL {
   const url = URL.parse(env.SB_MCP_URL?.trim() ?? "");
   if (
@@ -77,6 +94,11 @@ export function endpointFrom(env: NodeJS.ProcessEnv): URL {
     url.hash
   ) {
     throw new Error("Set SB_MCP_URL to the full HTTP(S) MCP endpoint URL.");
+  }
+  if (url.protocol === "http:" && !isLoopbackHost(url.hostname)) {
+    throw new Error(
+      `SB_MCP_URL uses plain http:// to ${url.hostname}, which would send the token unencrypted. Use https://, or reach the server through an SSH tunnel and use http://127.0.0.1.`,
+    );
   }
   return url;
 }
