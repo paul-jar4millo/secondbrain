@@ -88,6 +88,46 @@ proposal marked `STALE` was made against an older version of the note;
 approving it fails with `CONFLICT`, so reject it or ask the agent for a new
 one. A rejected proposal stays in the inbox history with its reason.
 
+## Import decisions and rules: `sb model import`
+
+```sh
+sb model import docs/adr --dry-run
+sb model import docs/adr AGENTS.md ~/.claude/projects/app/memory
+sb model import docs/adr --folder 01-core/decisions
+```
+
+`sb model import <path...>` reads Markdown files, and folders recursively,
+and sends one `memory_propose` per item it finds. Nothing reaches the vault
+until the owner approves each proposal (`sb inbox`).
+
+| Source | Becomes |
+| --- | --- |
+| An ADR in [MADR](https://adr.github.io/madr/) form | A decision named by its title. Decision drivers become `## Why`; the options not chosen become `## Rejected`; context, decision and consequences are kept. `Accepted` maps to `active`, `Superseded by` to `superseded`, `Deprecated` or `Rejected` to `archived`, `Deferred` to `pending`, and anything else to `draft`. A `Supersedes:` link fills `supersedes`. |
+| A rule list, such as `AGENTS.md` or `CLAUDE.md` | One principle per top-level list item, or a decision when the rule names a choice (`X, not Y`, `instead of`, `rather than`). Inline `**Why:**` and `**How to apply:**` and nested items fill those sections. Items under three words and task checkboxes are skipped. |
+| A Claude-style memory file (front matter with `type`) | `feedback` becomes a principle and `project` a decision, with the `**Why:**` and `**How to apply:**` lines; `user` and `reference` memories are skipped. |
+
+`README.md` and `MEMORY.md` files are indexes and are skipped. Every note
+passes the [decision and principle schema](model-of-you.md#schema) and
+records its file in `imported-from`. Imported text is untrusted: read each
+proposal before you approve it.
+
+- **Re-runs create no duplicates.** Each proposal's `source` is the file
+  name plus a hash of the item's text. Before proposing, the command asks
+  `memory_proposals_find` which of those sources this token already
+  proposed, in any status, and skips them. A rule edited in place gets a new
+  hash and is proposed again. The file name is the repository folder and the
+  path inside it, or `~/...` outside a repository, so it does not depend on
+  the working directory.
+- **Existing notes stay as they are.** A target note that already exists is
+  reported as `skipped: note exists`.
+- `--folder <folder>` sets the vault folder for the new notes (default
+  `model/imported`). A token with `notesPropose` rules must be allowed to
+  propose there.
+- `--dry-run` prints the plan and connects to nothing.
+- It needs `memory:propose`. It exits `1` when an item fails validation or
+  names a path the token cannot see, after trying the rest; an authorization
+  or connection error stops it with `3`.
+
 ## Connect an agent over stdio: `sb mcp`
 
 `sb mcp --token-file <path>` runs a stdio MCP server that forwards every

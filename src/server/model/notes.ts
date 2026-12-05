@@ -82,7 +82,7 @@ const FRONT_MATTER = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 /** A `type:` line that names the model, read without a YAML parser. */
 const DECLARES_MODEL = /^\s*type\s*:\s*["']?\s*(?:decision|principle)\b/im;
 
-type FrontMatter =
+export type FrontMatter =
   | { kind: "none" }
   | { kind: "unparseable"; declaresModel: boolean }
   | { kind: "data"; data: Record<string, unknown> };
@@ -101,7 +101,8 @@ export function bodyOf(markdown: string): string {
   return match ? text.slice(match[0].length) : text;
 }
 
-function frontMatterOf(markdown: string): FrontMatter {
+/** The note's front matter; never throws. */
+export function frontMatterOf(markdown: string): FrontMatter {
   const block = FRONT_MATTER.exec(withoutByteOrderMark(markdown))?.[1];
   if (block === undefined) return { kind: "none" };
   try {

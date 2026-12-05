@@ -128,7 +128,7 @@ the next one starts.
 - v0.1.0: Real usage metric and weekly `sb checkin` score (#67), so adoption is measured from the first slice.
 - v0.1.1: Proposals, `memory_propose`, and approve or reject with a revision check (#62).
 - v0.1.1: `sb inbox` to approve or reject proposals; approval is never an MCP tool (#63). In-session approval through MCP elicitation comes later as a fast path.
-- v0.1.2: `sb import decisions` from the owner's ADRs and agent instruction and memory files (`AGENTS.md` and per-agent equivalents), as proposals (#64).
+- v0.1.2: `sb model import` from the owner's ADRs and agent instruction and memory files (`AGENTS.md` and per-agent equivalents), as proposals (#64).
 - v0.1.2: Brief evals: 10 fixed tasks with and without the brief, to check that agents choose more like the owner (#71).
 
 **Should**
@@ -193,7 +193,7 @@ domains their task needs, and every read and write is recorded.
 
 **Could**
 
-- Import from a session-memory tool's export: propose decisions found in past sessions, if such a tool is in use by then. Like `sb import decisions`, it creates proposals only; the design is decided when the item is planned.
+- Import from a session-memory tool's export: propose decisions found in past sessions, if such a tool is in use by then. Like `sb model import`, it creates proposals only; the design is decided when the item is planned.
 - Contradiction warnings ("this conflicts with a decision from March").
 
 **Exit criteria:** no read outside an agent's domains and no unapproved write

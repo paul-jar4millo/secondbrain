@@ -99,6 +99,7 @@ They are hints for clients; the server enforces scopes and path rules.
 | `finance_archive_active_record` | `finance:write` | Archive an active record |
 | `finance_settle_pending` | `finance:write` | Post a pending movement |
 | `memory_propose` | `memory:propose` | Propose a new or changed note for the owner to approve; note path rules apply |
+| `memory_proposals_find` | `memory:propose` | Read-only: the caller's own proposals with given `source` values, in any status |
 <!-- tools:end -->
 
 ## Note path rules
@@ -156,6 +157,12 @@ committed by the server's identity, authored by the proposer, and leaving
 the proposed content at its path. Any other commit naming a pending
 proposal is ignored and reported as `suspicious_trailer`.
 Rejecting keeps the row, with the owner's reason, for audit.
+
+`memory_proposals_find` takes up to 200 `source` values and returns the
+proposals the calling role made with them, in any status (id, source,
+status, path). It never shows another role's proposals or their content.
+`sb model import` uses it to skip items it already proposed
+([CLI](cli.md#import-decisions-and-rules-sb-model-import)).
 
 ## Finance ledger
 
