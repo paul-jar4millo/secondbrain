@@ -8,6 +8,7 @@ import { parseArgs } from "node:util";
 import { type CliIO, endpointFrom, readToken } from "./connection.js";
 import { unifiedDiff } from "./diff.js";
 import { terminalMessage } from "./output.js";
+import { hiddenContent, reveal } from "./reveal.js";
 
 export const INBOX_USAGE = [
   "Usage:",
@@ -157,20 +158,33 @@ async function resolve(
   );
 }
 
-function render(item: InboxProposal): string {
+/**
+ * One proposal for the owner. The text is shown raw, with invisible
+ * characters made visible and hidden markup flagged (threat model T19);
+ * `full` adds the whole proposed text, not only the diff.
+ */
+function render(item: InboxProposal, full = false): string {
   const lines = [
-    `${short(item.id)}  ${item.kind}  ${item.path}  (${item.status})`,
-    `  proposed by ${item.actor} at ${item.createdAt}${item.source ? `; source: ${item.source}` : ""}`,
+    `${short(item.id)}  ${item.kind}  ${reveal(item.path)}  (${item.status})`,
+    `  proposed by ${item.actor} at ${item.createdAt}`,
   ];
+  if (item.source) {
+    lines.push(
+      `  source (claimed by agent, unverified): ${reveal(item.source)}`,
+    );
+  }
   if (item.status === "pending") {
     if (item.stale) {
       lines.push(
         "  STALE: the note changed after this proposal; approving fails. Reject it or ask for a new one.",
       );
     }
+    for (const warning of hiddenContent(item.markdown)) {
+      lines.push(`  HIDDEN CONTENT: ${warning}`);
+    }
     const diff = unifiedDiff(
-      item.current?.markdown ?? null,
-      item.markdown,
+      item.current ? reveal(item.current.markdown) : null,
+      reveal(item.markdown),
       item.path,
     );
     lines.push(diff ? diff.trimEnd() : "  (no change to the current note)");
@@ -180,6 +194,15 @@ function render(item: InboxProposal): string {
     );
     if (item.reason) lines.push(`  reason: ${item.reason}`);
     if (item.commitOid) lines.push(`  commit: ${item.commitOid}`);
+  }
+  if (full) {
+    lines.push(
+      "  Proposed text, raw:",
+      ...reveal(item.markdown)
+        .replace(/\n$/, "")
+        .split("\n")
+        .map((line) => `  | ${line}`),
+    );
   }
   return lines.join("\n");
 }
@@ -259,7 +282,7 @@ export async function runInbox(argv: string[], io: CliIO): Promise<0> {
       items.length === 0
         ? `No ${status} proposals.`
         : [
-            ...items.map(render),
+            ...items.map((item) => render(item)),
             ...(status === "pending"
               ? [
                   "",
@@ -276,7 +299,7 @@ export async function runInbox(argv: string[], io: CliIO): Promise<0> {
   const path = `proposals/${encodeURIComponent(full)}`;
   if (action === "show") {
     const item = (await request("GET", path)) as InboxProposal;
-    write(item, render(item));
+    write(item, render(item, true));
   } else if (action === "approve") {
     const item = (await request(
       "POST",

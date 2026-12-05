@@ -77,6 +77,12 @@ sb inbox reject 3f2a --reason "Not a decision I made"
 sb inbox --status rejected                # decided proposals, with reasons
 ```
 
+The inbox shows what the agent wrote, raw (threat model T19). Invisible and
+direction-changing characters appear as `<U+XXXX>`, and a `HIDDEN CONTENT`
+line flags HTML comments, HTML tags and link definitions that a rendered
+note would hide. `sb inbox show` prints the whole proposed text. The
+`source` line is the agent's own claim; nothing checks it.
+
 An ID can be shortened to a unique prefix of 4 or more characters. A
 proposal marked `STALE` was made against an older version of the note;
 approving it fails with `CONFLICT`, so reject it or ask the agent for a new
