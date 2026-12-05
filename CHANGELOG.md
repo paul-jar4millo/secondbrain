@@ -42,6 +42,13 @@ fixes (see [docs/engineering-practices.md](docs/engineering-practices.md#5-relea
   as a prefix, ignoring case and accents, best match first. It used to match
   one literal substring in path order.
 
+### Security
+
+- `sb` and `sb mcp` refuse an `SB_MCP_URL` that uses plain `http://` to a
+  host other than this machine (`localhost`, `127.0.0.0/8`, `::1`), because
+  the bearer token would cross the network unencrypted (threat model T23).
+  Use `https://`, or an SSH tunnel to `http://127.0.0.1`.
+
 ## [0.1.0] - 2026-12-04
 
 ### Added
