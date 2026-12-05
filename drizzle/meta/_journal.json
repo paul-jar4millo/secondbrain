@@ -92,6 +92,13 @@
       "when": 1796418505488,
       "tag": "0012_proposals",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "6",
+      "when": 1796434318384,
+      "tag": "0013_proposal_decisions",
+      "breakpoints": true
     }
   ]
 }

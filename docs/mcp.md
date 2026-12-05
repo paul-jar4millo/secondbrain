@@ -138,7 +138,13 @@ proposing role and its Git author, and an optional `source`. A stale hash
 is refused with `CONFLICT` when proposing and again when approving.
 
 No MCP tool approves or rejects a proposal, for any token, the owner's
-included: approval happens only on the owner's path (`sb inbox`, #63).
+included: approval happens only on the owner's path, `sb inbox` ([CLI](cli.md#review-proposals-sb-inbox)).
+It calls plain HTTP routes, not MCP: `GET /proposals`, `GET /proposals/:id`,
+`POST /proposals/:id/approve` (optional edited `markdown`) and
+`POST /proposals/:id/reject` (a `reason`). They need `memory:approve`, which
+only the owner credential may hold and must list in the roster; it is never
+granted implicitly. Each decision records who made it and from where
+(`decided_by`, `decided_via`: `cli`).
 Approving checks the hash and commits the note, authored by the proposer,
 with a `Proposal-Id: <id>` trailer, then marks the row `applied` with the
 commit ID. If the server stops between the two steps, the next boot finds

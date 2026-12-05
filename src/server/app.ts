@@ -22,6 +22,7 @@ import {
   type Scope,
 } from "./auth/credentials.js";
 import { hostName, type ServerConfig } from "./config.js";
+import { type InboxNotes, registerInboxRoutes } from "./inbox-routes.js";
 import { createLogger } from "./logger.js";
 import { NOTES_COMPONENT, type StatusRegistry } from "./status.js";
 import { type UsageSummary, usageRecorder, usageSummary } from "./usage.js";
@@ -68,6 +69,8 @@ export interface BuildAppOptions {
   registry: StatusRegistry;
   credentials?: Credentials;
   mcp?: Omit<ToolDependencies, "getStatus">;
+  /** The unfiltered store for the owner's inbox routes (#63). */
+  inbox?: { notes: InboxNotes };
   logger?: FastifyBaseLogger;
   startedAt?: number;
   version?: string;
@@ -293,6 +296,14 @@ export function buildApp(options: BuildAppOptions) {
       onRequest,
       handler: (_request, reply) =>
         reply.header("allow", "POST").code(405).send(),
+    });
+  }
+
+  if (options.mcp && options.inbox) {
+    registerInboxRoutes(app, {
+      db: options.mcp.db,
+      notes: options.inbox.notes,
+      authorize: authorize("memory:approve"),
     });
   }
 

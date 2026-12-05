@@ -27,6 +27,8 @@ export const proposals = sqliteTable(
     kind: text({ enum: proposalKinds }).notNull(),
     path: text().notNull(),
     markdown: text().notNull(),
+    /** The owner's edited text, saved before the approval commit (#63). */
+    appliedMarkdown: text("applied_markdown"),
     /** The note revision the change was made against; null creates it. */
     baseRevision: text("base_revision"),
     status: text({ enum: proposalStatuses }).notNull(),
@@ -39,6 +41,8 @@ export const proposals = sqliteTable(
     createdAt: integer("created_at").notNull(),
     decidedAt: integer("decided_at"),
     decidedBy: text("decided_by"),
+    /** Where the decision was made, such as `cli`; null when unknown. */
+    decidedVia: text("decided_via"),
     /** Why the owner rejected it. */
     reason: text(),
     commitOid: text("commit_oid"),
@@ -57,6 +61,10 @@ export const proposals = sqliteTable(
     check("proposals_markdown", textCheck(table.markdown)),
     check("proposals_actor", nonblankTextCheck(table.actor)),
     check("proposals_created_at", timestampCheck(table.createdAt)),
+    check(
+      "proposals_decided_via",
+      sql`${table.decidedVia} IS NULL OR ${nonblankTextCheck(table.decidedVia)}`,
+    ),
     check(
       "proposals_decision",
       sql`(${table.status} = 'pending' AND ${table.decidedAt} IS NULL)

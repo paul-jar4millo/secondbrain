@@ -14,7 +14,6 @@ import type { NotesStore } from "../../src/server/notes/index.js";
 import {
   approveProposal,
   listProposals,
-  RECONCILER,
   rejectProposal,
 } from "../../src/server/proposals.js";
 import { createServerRuntime } from "../../src/server/runtime.js";
@@ -26,6 +25,8 @@ const gitAuthor = { name: "Synthetic Agent", email: "agent@example.invalid" };
 const ownerToken = randomBytes(32).toString("base64url");
 const agentToken = randomBytes(32).toString("base64url");
 const decisionPath = "01-core/decisions/use-sqlite.md";
+/** The owner deciding from the CLI, as the inbox route does. */
+const ownerCli = { by: "owner", via: "cli" };
 
 const decision = (statement: string, status = "active") =>
   [
@@ -230,7 +231,7 @@ it("applies an approved proposal once, with a Proposal-Id trailer", async () => 
   const { id } = await propose(markdown);
   const { db, notes } = live();
 
-  const applied = await approveProposal(db, notes, id, "owner");
+  const applied = await approveProposal(db, notes, id, ownerCli);
   expect(applied).toMatchObject({
     status: "applied",
     decidedBy: "owner",
@@ -244,7 +245,7 @@ it("applies an approved proposal once, with a Proposal-Id trailer", async () => 
     `Proposal-Id: ${id}`,
   );
   // Approving again changes nothing.
-  await approveProposal(db, notes, id, "owner");
+  await approveProposal(db, notes, id, ownerCli);
   expect(trailerCommits()).toHaveLength(1);
 });
 
@@ -265,7 +266,7 @@ it("refuses a stale proposal with CONFLICT and keeps it pending", async () => {
   });
 
   const { db, notes } = live();
-  await expect(approveProposal(db, notes, id, "owner")).rejects.toMatchObject({
+  await expect(approveProposal(db, notes, id, ownerCli)).rejects.toMatchObject({
     code: "CONFLICT",
   });
   expect(listProposals(db)).toMatchObject([{ id, status: "pending" }]);
@@ -285,12 +286,12 @@ it("refuses a stale proposal with CONFLICT and keeps it pending", async () => {
 it("keeps a rejected proposal with its reason", async () => {
   const { id } = await propose(decision("Use SQLite for one-user apps"));
   const { db, notes } = live();
-  expect(() => rejectProposal(db, { id, reason: "   " }, "owner")).toThrow();
+  expect(() => rejectProposal(db, { id, reason: "   " }, ownerCli)).toThrow();
 
   const rejected = rejectProposal(
     db,
     { id, reason: "Not a decision I made" },
-    "owner",
+    ownerCli,
   );
   expect(rejected).toMatchObject({
     status: "rejected",
@@ -298,10 +299,10 @@ it("keeps a rejected proposal with its reason", async () => {
     decidedBy: "owner",
   });
   expect(listProposals(db, "rejected")).toHaveLength(1);
-  expect(() => rejectProposal(db, { id, reason: "Again" }, "owner")).toThrow(
+  expect(() => rejectProposal(db, { id, reason: "Again" }, ownerCli)).toThrow(
     "already rejected",
   );
-  await expect(approveProposal(db, notes, id, "owner")).rejects.toMatchObject({
+  await expect(approveProposal(db, notes, id, ownerCli)).rejects.toMatchObject({
     code: "CONFLICT",
   });
   await expect(readFile(join(notesDir, decisionPath))).rejects.toThrow();
@@ -321,7 +322,7 @@ it("reconciles a crash between the commit and the row update on boot", async () 
       throw new Error("crash");
     },
   };
-  await expect(approveProposal(db, crashing, id, "owner")).rejects.toThrow(
+  await expect(approveProposal(db, crashing, id, ownerCli)).rejects.toThrow(
     "crash",
   );
   expect(listProposals(db)).toMatchObject([{ id, status: "pending" }]);
@@ -329,11 +330,22 @@ it("reconciles a crash between the commit and the row update on boot", async () 
 
   const rebooted = await restart();
   expect(listProposals(rebooted.db, "applied")).toMatchObject([
-    { id, status: "applied", commitOid: head, decidedBy: RECONCILER },
+    {
+      id,
+      status: "applied",
+      commitOid: head,
+      decidedBy: "owner",
+      decidedVia: "cli",
+    },
   ]);
   expect(listProposals(rebooted.db)).toEqual([]);
   // A later approval does not apply it a second time.
-  await approveProposal(rebooted.db, rebooted.notes as NotesStore, id, "owner");
+  await approveProposal(
+    rebooted.db,
+    rebooted.notes as NotesStore,
+    id,
+    ownerCli,
+  );
   expect(trailerCommits()).toEqual([head]);
   expect(rebooted.registry.snapshot().components.proposals).toBeUndefined();
 });
@@ -404,7 +416,7 @@ it("ignores forged Proposal-Id trailers and still applies the real proposal (T20
     rebooted.db,
     rebooted.notes as NotesStore,
     id,
-    "owner",
+    ownerCli,
   );
   const head = git(notesDir, "rev-parse", "HEAD");
   expect(applied).toMatchObject({ status: "applied", commitOid: head });
@@ -424,7 +436,7 @@ it("finds a landed commit when the owner retries before a reboot", async () => {
       message: `Apply proposal\n\nProposal-Id: ${id}`,
     },
   );
-  const applied = await approveProposal(db, notes, id, "owner");
+  const applied = await approveProposal(db, notes, id, ownerCli);
   expect(applied).toMatchObject({
     status: "applied",
     commitOid: git(notesDir, "rev-parse", "HEAD"),

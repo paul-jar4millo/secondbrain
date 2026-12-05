@@ -18,15 +18,20 @@ export const usageKinds = [
   "notes_read",
   "brief_get",
   "session_brief",
+  "proposal_approved",
 ] as const;
 
 export type UsageKind = (typeof usageKinds)[number];
 
-/** Kinds that make a day "used" (#67). Approved proposals join in v0.1.1. */
+/**
+ * Kinds that make a day "used" (#67). `proposal_approved` is logged for the
+ * proposing agent on the day the owner approves (#63).
+ */
 export const usedDayKinds = [
   "notes_search",
   "notes_read",
   "brief_get",
+  "proposal_approved",
 ] as const satisfies readonly UsageKind[];
 
 /**
@@ -44,7 +49,7 @@ export const usageEvents = sqliteTable(
   (table) => [
     check(
       "usage_events_kind",
-      sql`${table.kind} IN ('notes_search', 'notes_read', 'brief_get', 'session_brief')`,
+      sql`${table.kind} IN ('notes_search', 'notes_read', 'brief_get', 'session_brief', 'proposal_approved')`,
     ),
     check("usage_events_role_id", nonblankTextCheck(table.roleId)),
     check("usage_events_at", timestampCheck(table.at)),

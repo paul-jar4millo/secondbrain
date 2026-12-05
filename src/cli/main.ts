@@ -21,6 +21,7 @@ import {
   httpTransport,
   readToken,
 } from "./connection.js";
+import { InboxError, runInbox } from "./inbox.js";
 import { formatResult, terminalMessage } from "./output.js";
 import { runProxy, UsageError } from "./proxy.js";
 
@@ -82,6 +83,20 @@ export async function main(
         error instanceof UsageError ? 2 : 3,
         `${(error as Error).message}`,
       );
+    }
+  }
+  // The owner's inbox talks to /proposals, not MCP (#63).
+  const inbox = argv.indexOf("inbox");
+  if (inbox >= 0 && argv.slice(0, inbox).every((arg) => arg === "--json")) {
+    try {
+      return await runInbox(
+        [...argv.slice(0, inbox), ...argv.slice(inbox + 1)],
+        io,
+      );
+    } catch (error) {
+      if (error instanceof InboxError)
+        return fail(error.exitCode, error.message);
+      return fail(1, "The inbox request failed.");
     }
   }
   // Commands of modules left out of SB_MODULES are not offered (ADR-0016).

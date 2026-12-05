@@ -242,6 +242,7 @@ export async function createServerRuntime(
       logger,
       credentials,
       mcp: { db, notes },
+      ...(notes && { inbox: { notes } }),
     });
   } catch (error) {
     await cleanup().catch((cleanupError: unknown) => {

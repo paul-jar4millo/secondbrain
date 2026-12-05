@@ -62,6 +62,26 @@ check-in. `sb checkin` asks "Did my agents decide my way this week?" on
 stderr and reads a 1 to 5 answer from stdin; `--score <1-5>` skips the
 question. It needs the owner's `checkin:write` scope.
 
+## Review proposals: `sb inbox`
+
+Agents propose decisions and other notes with `memory_propose`; nothing
+changes until you decide in the inbox. It needs the owner token with the
+`memory:approve` scope listed in the roster.
+
+```sh
+sb inbox                                  # pending proposals, each with a diff
+sb inbox show 3f2a                        # one proposal, any status
+sb inbox approve 3f2a                     # apply it as proposed
+sb inbox approve 3f2a --file ./edited.md  # apply your edited version
+sb inbox reject 3f2a --reason "Not a decision I made"
+sb inbox --status rejected                # decided proposals, with reasons
+```
+
+An ID can be shortened to a unique prefix of 4 or more characters. A
+proposal marked `STALE` was made against an older version of the note;
+approving it fails with `CONFLICT`, so reject it or ask the agent for a new
+one. A rejected proposal stays in the inbox history with its reason.
+
 ## Connect an agent over stdio: `sb mcp`
 
 `sb mcp --token-file <path>` runs a stdio MCP server that forwards every

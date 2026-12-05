@@ -217,7 +217,11 @@ docker compose up -d
 
 ### Upgrading to v0.1.1
 
-- Migration `0012` adds the `proposals` table.
+- Migrations `0012` and `0013` add the `proposals` table and the decision
+  columns, and let usage events record approved proposals.
+- Add `memory:approve` to the owner's `scopes` in the roster, or `sb inbox`
+  answers `FORBIDDEN`. Only the owner may hold it; the server refuses to
+  start if another role lists it.
 - Give agents `memory:propose` and list the model folders in their
   `notesPropose` rules ([note path rules](mcp.md#note-path-rules)), so they
   propose decisions instead of writing them.

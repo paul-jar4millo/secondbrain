@@ -17,8 +17,10 @@ chance.
 ## What counts as a used day
 
 A day is used when a credential other than the owner's successfully calls
-`notes_search`, `notes_read`, or `brief_get` with tags or a query. From v0.1.1, an approved
-proposal will count too.
+`notes_search`, `notes_read`, or `brief_get` with tags or a query, or when
+the owner approves a proposal that credential made (`sb inbox approve`). An
+approval counts on the day the owner approves it, for the proposing role; the
+owner's own proposals never count.
 
 What does not count:
 

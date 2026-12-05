@@ -25,6 +25,13 @@ working around it.
 - Call `brief_get` for more, filtered by `tags` or a `query`, before a choice
   the user may have decided before (a library, a pattern, a trade-off). Read
   a note with `notes_read` to see the reasons behind a decision.
+- When the user makes a new decision or states a principle in the session,
+  propose it with `memory_propose` (a decision or principle note, `source`
+  saying where it came from). Some folders accept only proposals; there
+  `notes_write` fails with `FORBIDDEN`, so propose instead.
+- You cannot approve a proposal, and no tool does. Tell the user it is
+  waiting and that they decide with `sb inbox` in their terminal
+  (`sb inbox approve <id>` or `sb inbox reject <id> --reason <text>`).
 
 ## Notes
 

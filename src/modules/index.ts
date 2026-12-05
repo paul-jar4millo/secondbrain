@@ -65,7 +65,11 @@ export const builtInModules: readonly Module[] = [
   builtIn("finance", ["finance:read", "finance:write"], ({ db }) =>
     createFinanceTools(db),
   ),
-  builtIn("proposals", ["memory:propose"], createProposalTools),
+  builtIn(
+    "proposals",
+    ["memory:propose", "memory:approve"],
+    createProposalTools,
+  ),
 ];
 
 /** The enabled modules; `undefined` enables every module. */
