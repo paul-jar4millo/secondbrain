@@ -24,7 +24,12 @@ import {
 import { hostName, type ServerConfig } from "./config.js";
 import { type InboxNotes, registerInboxRoutes } from "./inbox-routes.js";
 import { createLogger } from "./logger.js";
-import { NOTES_COMPONENT, type StatusRegistry } from "./status.js";
+import { PROPOSALS_COMPONENT, rolesAtProposalCap } from "./proposals.js";
+import {
+  NOTES_COMPONENT,
+  type StatusRegistry,
+  type StatusSnapshot,
+} from "./status.js";
 import { type UsageSummary, usageRecorder, usageSummary } from "./usage.js";
 
 export const DEFAULT_BODY_LIMIT = 1_048_576;
@@ -168,6 +173,40 @@ export function buildApp(options: BuildAppOptions) {
   }
 
   /**
+   * Roles at their pending proposal cap (#137), derived on every read so a
+   * decision clears it at once. The owner must decide proposals before those
+   * agents can propose again, so it degrades `proposals` unless that already
+   * reports a problem, which it never hides.
+   */
+  function addProposalCap(snapshot: StatusSnapshot): void {
+    if (!db) return;
+    let roles: string[];
+    try {
+      roles = rolesAtProposalCap(db, config.maxPendingProposals);
+    } catch (error) {
+      app.log.warn(
+        { errorType: (error as Error)?.name },
+        "Could not count pending proposals",
+      );
+      return;
+    }
+    if (roles.length === 0) return;
+    const current = snapshot.components[PROPOSALS_COMPONENT];
+    if (current && current.state !== "ok") {
+      current.details = { ...current.details, rolesAtCap: roles };
+      return;
+    }
+    snapshot.components[PROPOSALS_COMPONENT] = {
+      state: "degraded",
+      code: "pending_cap_reached",
+      message: `${roles.length} role(s) reached the pending proposal cap; decide their proposals with sb inbox`,
+      details: { rolesAtCap: roles, maxPending: config.maxPendingProposals },
+      since: current?.since ?? new Date().toISOString(),
+    };
+    if (snapshot.overall === "ok") snapshot.overall = "degraded";
+  }
+
+  /**
    * Health for any `status:read` caller; the usage metric and the weekly
    * score only for the owner, whose agents are the ones being measured.
    */
@@ -185,6 +224,7 @@ export function buildApp(options: BuildAppOptions) {
     ) {
       notes.details = { ...notes.details, conflictingPaths: [...paths] };
     }
+    addProposalCap(snapshot);
     return {
       ...snapshot,
       ...(summary && { usage: summary }),

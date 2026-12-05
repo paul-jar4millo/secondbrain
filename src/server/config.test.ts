@@ -34,6 +34,7 @@ describe("loadConfig", () => {
       dataDir: "./data",
       logLevel: "info",
       timeZone: "UTC",
+      maxPendingProposals: 20,
     });
   });
 
@@ -51,6 +52,7 @@ describe("loadConfig", () => {
       dataDir: "./data",
       logLevel: "info",
       timeZone: "UTC",
+      maxPendingProposals: 20,
     });
   });
 
@@ -68,6 +70,7 @@ describe("loadConfig", () => {
       dataDir: "/var/lib/secondbrain",
       logLevel: "debug",
       timeZone: "UTC",
+      maxPendingProposals: 20,
     });
   });
 
@@ -144,6 +147,7 @@ describe("loadConfig", () => {
       },
       logLevel: "info",
       timeZone: "UTC",
+      maxPendingProposals: 20,
     });
   });
 

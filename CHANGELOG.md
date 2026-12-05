@@ -40,6 +40,10 @@ fixes (see [docs/engineering-practices.md](docs/engineering-practices.md#5-relea
   proposals keep their reason. A `Proposal-Id` trailer counts only on a
   commit the server made with the proposed content; others are ignored and
   reported as `suspicious_trailer`. Migration `0012` adds `proposals`.
+- A cap on pending proposals per role (#137): `SB_PROPOSALS_MAX_PENDING`
+  (default 20). Past it, `memory_propose` returns `CONFLICT` and stores
+  nothing until the owner decides some; `/status` reports `proposals`
+  `pending_cap_reached` with the roles at the cap.
 
 - Ranked notes search: `notes_search` reads a SQLite FTS5 index and orders
   notes by BM25 relevance. The index is derived from the checkout (ADR-0001):
