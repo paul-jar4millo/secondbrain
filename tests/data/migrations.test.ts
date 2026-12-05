@@ -65,7 +65,7 @@ test.each([
           .prepare("SELECT count(*) FROM __drizzle_migrations")
           .pluck()
           .get(),
-      ).toBe(13);
+      ).toBe(14);
       expect(db.$client.pragma("foreign_keys", { simple: true })).toBe(1);
       expect(getProject(db, { id: 1 })).toMatchObject({ title: "Parent" });
       expect(getTask(db, { id: 1 })).toMatchObject({
@@ -108,6 +108,41 @@ test.each([
     }
   },
 );
+
+test("keeps proposals and usage events through 0013", () => {
+  const filename = join(directory, "old-0012.sqlite");
+  const old = openDatabase(filename, {
+    migrationsFolder: migrationsThrough(13),
+  });
+  old.$client.exec(`
+    INSERT INTO proposals (id, kind, path, markdown, base_revision, status,
+      actor, author_name, author_email, source, created_at, decided_at,
+      decided_by, reason, commit_oid)
+      VALUES ('p1', 'note', 'a.md', 'Text', NULL, 'rejected', 'coding',
+        'Agent', 'agent@example.invalid', NULL, 1, 2, 'owner', 'No', NULL);
+    INSERT INTO usage_events (kind, role_id, at)
+      VALUES ('notes_read', 'coding', 1);
+  `);
+  old.$client.close();
+
+  const db = openDatabase(filename);
+  try {
+    expect(db.$client.prepare("SELECT * FROM proposals").get()).toMatchObject({
+      id: "p1",
+      reason: "No",
+      decided_via: null,
+      applied_markdown: null,
+    });
+    db.$client
+      .prepare("INSERT INTO usage_events (kind, role_id, at) VALUES (?, ?, ?)")
+      .run("proposal_approved", "coding", 2);
+    expect(
+      db.$client.prepare("SELECT count(*) FROM usage_events").pluck().get(),
+    ).toBe(2);
+  } finally {
+    db.$client.close();
+  }
+});
 
 test("drops legacy import data when upgrading a 0007 database", () => {
   const filename = join(directory, "old-0007-legacy.sqlite");

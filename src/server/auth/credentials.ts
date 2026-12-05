@@ -22,13 +22,20 @@ export const scopes = [
   "finance:write",
   "checkin:write",
   "memory:propose",
+  "memory:approve",
 ] as const;
 
 /**
  * Scopes only the owner may hold. `checkin:write` records the weekly score
  * that measures the agents, so an agent holding it could grade itself.
+ * `memory:approve` decides proposals: an agent holding it could approve its
+ * own (#62 design rule 1).
  */
-const ownerOnlyScopes = ["notes:sync", "checkin:write"] as const;
+const ownerOnlyScopes = [
+  "notes:sync",
+  "checkin:write",
+  "memory:approve",
+] as const;
 
 /**
  * Scopes the owner gets without listing them: the ones that existed before

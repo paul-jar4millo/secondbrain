@@ -11,6 +11,15 @@ fixes (see [docs/engineering-practices.md](docs/engineering-practices.md#5-relea
 
 ### Added
 
+- `sb inbox` (#63): the owner lists proposals with a diff against the
+  current note, then approves (optionally an edited version, `--file`) or
+  rejects them with a reason. It calls new `/proposals` HTTP routes behind
+  the owner-only `memory:approve` scope, which is never granted implicitly;
+  no MCP tool decides proposals. Decisions record who and from where
+  (`cli`), also in the commit's `Approved-By` and `Approved-Via` trailers.
+  An approved proposal makes the proposing agent's day a used day.
+  Migration `0013` adds the decision columns.
+
 - Proposals (#62): agents propose a new or changed note with
   `memory_propose` (scope `memory:propose`), and nothing changes until the
   owner approves it. A credential's `notesPropose` prefixes make folders

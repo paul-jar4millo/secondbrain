@@ -179,6 +179,16 @@ export class ProposalRequiredError extends Error {
 /** The commit trailer that ties an applied proposal to its commit (#62). */
 export const PROPOSAL_TRAILER = "Proposal-Id";
 
+export const APPROVED_BY_TRAILER = "Approved-By";
+export const APPROVED_VIA_TRAILER = "Approved-Via";
+
+/** A genuine commit that applied a proposal, with its approval trailers. */
+export interface ProposalCommit {
+  oid: string;
+  approvedBy?: string;
+  approvedVia?: string;
+}
+
 /** What a genuine commit for a proposal must contain and who wrote it. */
 export interface ProposalTarget {
   id: string;
@@ -331,11 +341,16 @@ export class NotesStore {
    * proposal but fail these checks are returned as `suspicious`.
    */
   findProposalCommits(proposals: readonly ProposalTarget[]): Promise<{
-    applied: Map<string, string>;
+    applied: Map<string, ProposalCommit>;
     suspicious: string[];
   }> {
     const wanted = new Map(proposals.map((target) => [target.id, target]));
-    const empty = { applied: new Map<string, string>(), suspicious: [] };
+    const empty = {
+      applied: new Map<string, ProposalCommit>(),
+      suspicious: [],
+    };
+    const trailer = (key: string) =>
+      `%(trailers:key=${key},valueonly=true,separator=%x2C)`;
     if (wanted.size === 0) return Promise.resolve(empty);
     return this.#withLock(async () => {
       await this.#git.assertNoOperation();
@@ -343,9 +358,9 @@ export class NotesStore {
         "log",
         "-E",
         `--grep=^${PROPOSAL_TRAILER}: `,
-        `--format=%H%x1f%an%x1f%ae%x1f%cn%x1f%ce%x1f%(trailers:key=${PROPOSAL_TRAILER},valueonly=true,separator=%x2C)`,
+        `--format=%H%x1f%an%x1f%ae%x1f%cn%x1f%ce%x1f${trailer(PROPOSAL_TRAILER)}%x1f${trailer(APPROVED_BY_TRAILER)}%x1f${trailer(APPROVED_VIA_TRAILER)}`,
       ]);
-      const applied = new Map<string, string>();
+      const applied = new Map<string, ProposalCommit>();
       const suspicious: string[] = [];
       for (const line of output.split("\n")) {
         const [
@@ -355,6 +370,8 @@ export class NotesStore {
           committerName,
           committerEmail,
           values = "",
+          by = "",
+          via = "",
         ] = line.split("\x1f");
         if (!oid) continue;
         for (const id of values.split(",").map((value) => value.trim())) {
@@ -367,7 +384,13 @@ export class NotesStore {
             authorEmail === target.author.email &&
             (await this.#revisionAt(oid, target.path)) === target.revision;
           // Newest first: the first genuine commit for an id wins.
-          if (genuine) applied.set(id, oid);
+          // The server wrote these trailers itself, so they can be trusted.
+          if (genuine)
+            applied.set(id, {
+              oid,
+              ...(by.trim() && { approvedBy: by.trim() }),
+              ...(via.trim() && { approvedVia: via.trim() }),
+            });
           else suspicious.push(oid);
         }
       }

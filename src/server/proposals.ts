@@ -6,16 +6,19 @@
 import { createHash, randomUUID } from "node:crypto";
 import { and, asc, eq } from "drizzle-orm";
 import { z } from "zod";
-import type { Credential } from "./auth/credentials.js";
+import { type Credential, isOwner } from "./auth/credentials.js";
 import type { Database } from "./data/db.js";
 import {
   type ProposalStatus,
   proposalStatuses,
   proposals,
 } from "./data/schema/proposals.js";
+import { usageEvents } from "./data/schema/usage.js";
 import { DataError } from "./data/shared.js";
 import { parseModelNote } from "./model/notes.js";
 import {
+  APPROVED_BY_TRAILER,
+  APPROVED_VIA_TRAILER,
   type NotesStore,
   type NotesView,
   PROPOSAL_TRAILER,
@@ -26,7 +29,7 @@ import { isMissing, normalizeNotePath } from "./notes/paths.js";
 
 export type Proposal = typeof proposals.$inferSelect;
 
-/** `decided_by` of a proposal found applied in Git history at boot. */
+/** `decided_by` of a proposal found applied in Git history without an approver. */
 export const RECONCILER = "reconcile";
 
 export const proposeSchema = z.strictObject({
@@ -112,10 +115,32 @@ export function listProposals(
     .all();
 }
 
-function getProposal(db: Database, id: string): Proposal {
+export function getProposal(db: Database, id: string): Proposal {
   const row = db.select().from(proposals).where(eq(proposals.id, id)).get();
   if (!row) throw new DataError("NOT_FOUND", "Proposal was not found");
   return row;
+}
+
+/** Who decided a proposal and from where (#63), such as `owner` via `cli`. */
+export interface Decider {
+  by: string;
+  via: string | null;
+}
+
+/**
+ * An approved proposal makes the proposing agent's day "used" (#67), on the
+ * day the owner approves it. The owner's own proposals never count, and a
+ * metric failure never undoes an approval.
+ */
+function recordApproval(db: Database, actor: string, now: number): void {
+  if (isOwner({ roleId: actor })) return;
+  try {
+    db.insert(usageEvents)
+      .values({ kind: "proposal_approved", roleId: actor, at: now })
+      .run();
+  } catch {
+    // The approval is in Git and SQLite; the metric is best effort.
+  }
 }
 
 /** Moves a pending row to applied; the row update is the last step. */
@@ -123,15 +148,28 @@ function markApplied(
   db: Database,
   id: string,
   commitOid: string | null,
-  decidedBy: string,
+  { by, via }: Decider,
   now: number,
 ): Proposal | undefined {
-  return db
+  const row = db
     .update(proposals)
-    .set({ status: "applied", commitOid, decidedAt: now, decidedBy })
+    .set({
+      status: "applied",
+      commitOid,
+      decidedAt: now,
+      decidedBy: by,
+      decidedVia: via,
+    })
     .where(and(eq(proposals.id, id), eq(proposals.status, "pending")))
     .returning()
     .get();
+  if (row) recordApproval(db, row.actor, now);
+  return row;
+}
+
+/** The text an approval writes: the owner's edit, or the proposal. */
+function appliedText(row: Proposal): string {
+  return row.appliedMarkdown ?? row.markdown;
 }
 
 /** What a genuine commit for this proposal must look like (T20). */
@@ -139,7 +177,7 @@ function target(row: Proposal): ProposalTarget {
   return {
     id: row.id,
     path: row.path,
-    revision: revisionOf(row.markdown),
+    revision: revisionOf(appliedText(row)),
     author: { name: row.authorName, email: row.authorEmail },
   };
 }
@@ -157,40 +195,65 @@ export type ProposalNotes = Pick<
 
 /**
  * Applies a proposal for the owner. Git and SQLite share no transaction, so
- * the order is fixed (audit F8): check the base revision and commit the note
- * with a `Proposal-Id` trailer (one step under the store lock), then mark the
- * row applied. A crash in between leaves a commit that `reconcileProposals`
- * finds on the next boot; a retry finds it too and does not write again.
+ * the order is fixed (audit F8): record what will be written, check the base
+ * revision and commit the note with a `Proposal-Id` trailer (one step under
+ * the store lock), then mark the row applied. A crash in between leaves a
+ * commit that `reconcileProposals` finds on the next boot; a retry finds it
+ * too and does not write again.
+ *
+ * `markdown` replaces the proposed text when the owner edited it first. It
+ * is saved on the row before the commit, so recovery knows what to look for;
+ * the row keeps the agent's text as well, for audit.
  */
 export async function approveProposal(
   db: Database,
   notes: ProposalNotes,
   id: string,
-  decidedBy: string,
-  now = Date.now(),
+  decider: Decider,
+  { markdown, now = Date.now() }: { markdown?: string; now?: number } = {},
 ): Promise<Proposal> {
-  const row = getProposal(db, id);
+  let row = getProposal(db, id);
   if (row.status === "applied") return row;
   if (row.status === "rejected")
     throw conflict("The proposal was rejected and cannot be applied");
+  if (markdown !== undefined) {
+    const model = parseModelNote(markdown);
+    if (!model.ok) {
+      throw new DataError(
+        "VALIDATION_ERROR",
+        `Invalid decision or principle front matter:\n${model.issues}`,
+      );
+    }
+  }
 
   // A forged trailer is ignored here and cannot block the real write.
   const landed = (await notes.findProposalCommits([target(row)])).applied.get(
     id,
   );
   if (landed !== undefined) {
-    return markApplied(db, id, landed, decidedBy, now) ?? getProposal(db, id);
+    return markApplied(db, id, landed.oid, decider, now) ?? getProposal(db, id);
+  }
+  if (markdown !== undefined && markdown !== appliedText(row)) {
+    row =
+      db
+        .update(proposals)
+        .set({ appliedMarkdown: markdown === row.markdown ? null : markdown })
+        .where(and(eq(proposals.id, id), eq(proposals.status, "pending")))
+        .returning()
+        .get() ?? getProposal(db, id);
+    if (row.status !== "pending") return row;
   }
   let commitOid: string | null;
   try {
-    ({ commitOid } = await notes.writeWithCommit(row.path, row.markdown, {
+    ({ commitOid } = await notes.writeWithCommit(row.path, appliedText(row), {
       author: { name: row.authorName, email: row.authorEmail },
       expectedRevision: row.baseRevision,
       message: [
         `Apply proposal to ${row.path}`,
         "",
         `${PROPOSAL_TRAILER}: ${id}`,
-        `Approved-By: ${decidedBy}`,
+        `${APPROVED_BY_TRAILER}: ${decider.by}`,
+        ...(decider.via ? [`${APPROVED_VIA_TRAILER}: ${decider.via}`] : []),
       ].join("\n"),
     }));
   } catch (error) {
@@ -201,20 +264,26 @@ export async function approveProposal(
     }
     throw error;
   }
-  return markApplied(db, id, commitOid, decidedBy, now) ?? getProposal(db, id);
+  return markApplied(db, id, commitOid, decider, now) ?? getProposal(db, id);
 }
 
 /** Rejects a pending proposal. The row stays, with the reason, for audit. */
 export function rejectProposal(
   db: Database,
   input: z.infer<typeof rejectSchema>,
-  decidedBy: string,
+  { by, via }: Decider,
   now = Date.now(),
 ): Proposal {
   const { id, reason } = rejectSchema.parse(input);
   const row = db
     .update(proposals)
-    .set({ status: "rejected", reason, decidedAt: now, decidedBy })
+    .set({
+      status: "rejected",
+      reason,
+      decidedAt: now,
+      decidedBy: by,
+      decidedVia: via,
+    })
     .where(and(eq(proposals.id, id), eq(proposals.status, "pending")))
     .returning()
     .get();
@@ -226,7 +295,8 @@ export function rejectProposal(
 /**
  * Marks pending proposals applied when Git history already holds their
  * commit: the crash window between commit and row update (outbox pattern,
- * with Git history as the outbox). Returns how many rows it fixed and the
+ * with Git history as the outbox). The genuine commit's trailers say who
+ * approved it and from where. Returns how many rows it fixed and the
  * commits whose `Proposal-Id` trailer did not match (threat model T20).
  */
 export async function reconcileProposals(
@@ -243,8 +313,9 @@ export async function reconcileProposals(
     pending.map(target),
   );
   let fixed = 0;
-  for (const [id, oid] of applied) {
-    if (markApplied(db, id, oid, RECONCILER, now)) fixed += 1;
+  for (const [id, { oid, approvedBy, approvedVia }] of applied) {
+    const decider = { by: approvedBy ?? RECONCILER, via: approvedVia ?? null };
+    if (markApplied(db, id, oid, decider, now)) fixed += 1;
   }
   return { fixed, suspicious };
 }
