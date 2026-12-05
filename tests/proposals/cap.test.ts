@@ -31,6 +31,7 @@ const gitAuthor = { name: "Synthetic Agent", email: "agent@example.invalid" };
 const ownerToken = randomBytes(32).toString("base64url");
 const codingToken = randomBytes(32).toString("base64url");
 const writingToken = randomBytes(32).toString("base64url");
+const ownerCli = { by: "owner", via: "cli" };
 
 const note = (n: number) => `# Synthetic proposal ${n}\n`;
 
@@ -152,7 +153,7 @@ it("frees a slot when the owner rejects or approves a proposal", async () => {
   const [first, second] = pendingOf("coding");
   if (!first || !second) throw new Error("expected two proposals");
 
-  rejectProposal(runtime.db, { id: first.id, reason: "Synthetic" }, "owner");
+  rejectProposal(runtime.db, { id: first.id, reason: "Synthetic" }, ownerCli);
   expect((await propose(codingToken, 3)).isError).toBe(false);
   expect((await propose(codingToken, 4)).isError).toBe(true);
 
@@ -160,7 +161,7 @@ it("frees a slot when the owner rejects or approves a proposal", async () => {
     runtime.db,
     runtime.notes as NotesStore,
     second.id,
-    "owner",
+    ownerCli,
   );
   expect((await propose(codingToken, 5)).isError).toBe(false);
 });
@@ -179,7 +180,7 @@ it("shows roles at the cap on /status until a decision frees a slot", async () =
 
   const [first] = pendingOf("coding");
   if (!first) throw new Error("expected a proposal");
-  rejectProposal(runtime.db, { id: first.id, reason: "Synthetic" }, "owner");
+  rejectProposal(runtime.db, { id: first.id, reason: "Synthetic" }, ownerCli);
   const after = await status();
   expect(after.overall).toBe("ok");
   expect(after.components.proposals).toBeUndefined();
