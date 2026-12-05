@@ -338,6 +338,80 @@ it("reconciles a crash between the commit and the row update on boot", async () 
   expect(rebooted.registry.snapshot().components.proposals).toBeUndefined();
 });
 
+/** A commit made outside the server, naming a proposal in its trailer. */
+async function forge(
+  id: string,
+  {
+    committer,
+    path,
+    content,
+  }: {
+    committer: { name: string; email: string };
+    path: string;
+    content: string;
+  },
+) {
+  await writeFile(join(notesDir, path), content);
+  git(notesDir, "add", path);
+  execFileSync(
+    "git",
+    [
+      "commit",
+      "--no-gpg-sign",
+      "-m",
+      `Sneak a change\n\nProposal-Id: ${id}\nApproved-By: owner`,
+    ],
+    {
+      cwd: notesDir,
+      stdio: "ignore",
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: gitAuthor.name,
+        GIT_AUTHOR_EMAIL: gitAuthor.email,
+        GIT_COMMITTER_NAME: committer.name,
+        GIT_COMMITTER_EMAIL: committer.email,
+      },
+    },
+  );
+  return git(notesDir, "rev-parse", "HEAD");
+}
+
+it("ignores forged Proposal-Id trailers and still applies the real proposal (T20)", async () => {
+  const markdown = decision("Use SQLite for one-user apps");
+  const { id } = await propose(markdown);
+  // Another identity commits the exact proposed content, elsewhere.
+  const byStranger = await forge(id, {
+    committer: { name: "Mallory", email: "mallory@example.invalid" },
+    path: "forged-a.md",
+    content: markdown,
+  });
+  // The server's identity, but a tree without the proposed content.
+  const wrongContent = await forge(id, {
+    committer: { name: "SecondBrain", email: "secondbrain@local" },
+    path: "forged-b.md",
+    content: "Something else\n",
+  });
+
+  const rebooted = await restart();
+  expect(listProposals(rebooted.db)).toMatchObject([{ id, status: "pending" }]);
+  expect(rebooted.registry.snapshot().components.proposals).toMatchObject({
+    state: "degraded",
+    code: "suspicious_trailer",
+    details: { commits: [wrongContent, byStranger] },
+  });
+
+  const applied = await approveProposal(
+    rebooted.db,
+    rebooted.notes as NotesStore,
+    id,
+    "owner",
+  );
+  const head = git(notesDir, "rev-parse", "HEAD");
+  expect(applied).toMatchObject({ status: "applied", commitOid: head });
+  expect(head).not.toBe(wrongContent);
+  expect(await readFile(join(notesDir, decisionPath), "utf8")).toBe(markdown);
+});
+
 it("finds a landed commit when the owner retries before a reboot", async () => {
   const { id } = await propose(decision("Use SQLite for one-user apps"));
   const { db, notes } = live();

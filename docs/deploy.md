@@ -377,6 +377,24 @@ index at every start, so a restart is the rebuild command. The index holds a
 copy of the notes' text, so it is in `sb-data` backups too; deleting it
 loses nothing.
 
+### `proposals` degraded: `reconcile_failed`
+
+- **Meaning:** at start, the server could not compare pending proposals with
+  Git history. Approvals still check Git before they write, so nothing is
+  applied twice.
+- **Fix:** check `notes` first and fix its runbook; then restart the server.
+
+### `proposals` degraded: `suspicious_trailer`
+
+- **Meaning:** commits on the notes branch name a pending proposal in a
+  `Proposal-Id` trailer, but the server did not make them for that
+  proposal. They were ignored; the proposals stay pending. `details.commits`
+  lists the commit IDs.
+- **Fix:** inspect each commit (`git show <commit>`) and find who pushed it
+  to the remote. Revert anything unexpected and rotate the remote's
+  credentials if needed, then decide the proposals as usual. Restart the
+  server to clear the state.
+
 ### `model` degraded: `invalid_model_note`
 
 One or more decision or principle notes have front matter that breaks the

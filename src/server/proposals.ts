@@ -3,7 +3,7 @@
  * applies them. Approve and reject are core functions for the owner's path
  * (`sb inbox`, #63); no MCP tool calls them, for any token (audit F3).
  */
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { and, asc, eq } from "drizzle-orm";
 import { z } from "zod";
 import type { Credential } from "./auth/credentials.js";
@@ -19,6 +19,7 @@ import {
   type NotesStore,
   type NotesView,
   PROPOSAL_TRAILER,
+  type ProposalTarget,
   RevisionConflictError,
 } from "./notes/index.js";
 import { isMissing, normalizeNotePath } from "./notes/paths.js";
@@ -133,6 +134,22 @@ function markApplied(
     .get();
 }
 
+/** What a genuine commit for this proposal must look like (T20). */
+function target(row: Proposal): ProposalTarget {
+  return {
+    id: row.id,
+    path: row.path,
+    revision: revisionOf(row.markdown),
+    author: { name: row.authorName, email: row.authorEmail },
+  };
+}
+
+function revisionOf(markdown: string): string {
+  return createHash("sha256")
+    .update(Buffer.from(markdown, "utf8"))
+    .digest("hex");
+}
+
 export type ProposalNotes = Pick<
   NotesStore,
   "writeWithCommit" | "findProposalCommits"
@@ -157,7 +174,10 @@ export async function approveProposal(
   if (row.status === "rejected")
     throw conflict("The proposal was rejected and cannot be applied");
 
-  const landed = (await notes.findProposalCommits([id])).get(id);
+  // A forged trailer is ignored here and cannot block the real write.
+  const landed = (await notes.findProposalCommits([target(row)])).applied.get(
+    id,
+  );
   if (landed !== undefined) {
     return markApplied(db, id, landed, decidedBy, now) ?? getProposal(db, id);
   }
@@ -206,23 +226,25 @@ export function rejectProposal(
 /**
  * Marks pending proposals applied when Git history already holds their
  * commit: the crash window between commit and row update (outbox pattern,
- * with Git history as the outbox). Returns how many rows it fixed.
+ * with Git history as the outbox). Returns how many rows it fixed and the
+ * commits whose `Proposal-Id` trailer did not match (threat model T20).
  */
 export async function reconcileProposals(
   db: Database,
   notes: Pick<NotesStore, "findProposalCommits">,
   now = Date.now(),
-): Promise<number> {
+): Promise<{ fixed: number; suspicious: string[] }> {
   const pending = db
-    .select({ id: proposals.id })
+    .select()
     .from(proposals)
     .where(eq(proposals.status, "pending"))
-    .all()
-    .map(({ id }) => id);
-  const landed = await notes.findProposalCommits(pending);
+    .all();
+  const { applied, suspicious } = await notes.findProposalCommits(
+    pending.map(target),
+  );
   let fixed = 0;
-  for (const [id, oid] of landed) {
+  for (const [id, oid] of applied) {
     if (markApplied(db, id, oid, RECONCILER, now)) fixed += 1;
   }
-  return fixed;
+  return { fixed, suspicious };
 }

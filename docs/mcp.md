@@ -145,6 +145,10 @@ commit ID. If the server stops between the two steps, the next boot finds
 the trailer in Git history and marks the row `applied`, so a change is
 never applied twice or shown as pending after it landed. If that check
 fails, `/status` reports `proposals` degraded (`reconcile_failed`).
+A trailer counts only on a commit the server made for that proposal:
+committed by the server's identity, authored by the proposer, and leaving
+the proposed content at its path. Any other commit naming a pending
+proposal is ignored and reported as `suspicious_trailer`.
 Rejecting keeps the row, with the owner's reason, for audit.
 
 ## Finance ledger

@@ -101,9 +101,20 @@ async function reconcileAtBoot(
   logger: Logger,
 ): Promise<void> {
   try {
-    const fixed = await reconcileProposals(db, notes);
+    const { fixed, suspicious } = await reconcileProposals(db, notes);
     if (fixed > 0)
       logger.info({ proposals: fixed }, "Marked proposals applied from Git");
+    if (suspicious.length > 0) {
+      // Commit IDs only: enough to inspect them, no paths or content.
+      logger.warn({ commits: suspicious }, "Ignored forged proposal trailers");
+      registry.report(PROPOSALS_COMPONENT, {
+        state: "degraded",
+        code: "suspicious_trailer",
+        message:
+          "Commits name a pending proposal but were not made by its approval; they were ignored",
+        details: { commits: suspicious.slice(0, 20) },
+      });
+    }
   } catch (error) {
     logger.error(
       { errorType: (error as Error)?.name },
