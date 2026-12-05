@@ -189,6 +189,7 @@ domains their task needs, and every read and write is recorded.
 - `outputSchema` for every MCP tool.
 - Measurements table, read-only for agents (#31).
 - Dry-run: "what would this agent see?"
+- Signed model notes: a decision or principle changed outside the server reaches the brief only when its commit is signed with a key the owner trusts, so a push to the notes remote cannot plant one (threat model T18).
 
 **Could**
 
