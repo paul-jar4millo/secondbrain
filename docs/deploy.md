@@ -123,6 +123,24 @@ The server listens on `127.0.0.1` only
 - **VPN or tunnel.** Treat it like a reverse proxy: it must serve HTTPS to the
   browser, and the server still authenticates every request.
 
+## Protecting the notes remote
+
+The server checks every change an agent makes through MCP, but it accepts
+whatever arrives from the vault's Git remote: that is how edits from any
+Markdown editor reach it. Anyone who can push to the remote can therefore
+change the decisions and principles that every agent session receives
+([threat model](threat-model.md), T18). Treat push access to the remote like
+the owner token:
+
+- Use your Git host's branch protection or rulesets so that only the
+  server's own Git credential (a deploy key or a token scoped to that one
+  repository), and people you trust, can push to the vault's default branch.
+- Keep agents out of local clones of the vault. An agent that can edit a
+  clone and push skips path rules and proposals; give it an MCP token
+  instead.
+- Do not give agents the server's Git credential or any other credential
+  that can push to the remote.
+
 ## Monitoring
 
 The server sends no notifications. Health is pulled, so it works the same on
