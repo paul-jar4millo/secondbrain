@@ -164,6 +164,22 @@ status, path). It never shows another role's proposals or their content.
 `sb model import` uses it to skip items it already proposed
 ([CLI](cli.md#import-decisions-and-rules-sb-model-import)).
 
+### Pending cap
+
+Each role may have at most `SB_PROPOSALS_MAX_PENDING` pending proposals
+(default 20, from 1 to 1000), so an agent cannot fill the inbox faster than
+the owner reads it. Past the cap, `memory_propose` returns `CONFLICT` and
+stores nothing; the agent should ask the owner to decide its proposals with
+`sb inbox`. Approving or rejecting one frees a slot at once. The `owner`
+credential is not capped: the cap protects the owner from agents, and an
+`sb model import` with the owner's token may propose a whole folder. An
+import with an agent token reports items past the cap as failed; run it
+again after deciding some. While any role
+is at the cap, `/status` reports `proposals` degraded with code
+`pending_cap_reached` and lists the roles in `details.rolesAtCap`; a
+reconciliation problem on the same component keeps its own code and gains
+that list.
+
 ## Finance ledger
 
 Grant `finance:read` to list accounts, balances, and movements. Grant

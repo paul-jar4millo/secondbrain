@@ -41,6 +41,8 @@ export interface ServerConfig {
   logLevel: LogLevel;
   /** IANA time zone that defines a "day" for the usage metric. */
   timeZone: string;
+  /** Pending proposals one role may have (#137). */
+  maxPendingProposals: number;
   /** Enabled modules, core included (ADR-0016). Unset enables every module. */
   modules?: readonly ModuleId[];
 }
@@ -94,6 +96,30 @@ const syncIntervalSchema = z.preprocess(
         .int()
         .min(1, "must be an integer between 1 and 2147483647")
         .max(2_147_483_647, "must be an integer between 1 and 2147483647"),
+    )
+    .optional(),
+);
+
+/**
+ * Default for `SB_PROPOSALS_MAX_PENDING`: the most pending proposals one
+ * role may have, so an agent cannot bury the owner in an inbox they approve
+ * without reading (#137, threat model T21).
+ */
+export const DEFAULT_MAX_PENDING_PROPOSALS = 20;
+
+const maxPendingSchema = z.preprocess(
+  emptyToUndefined,
+  z
+    .string()
+    .trim()
+    .regex(/^\d+$/, "must be an integer between 1 and 1000")
+    .transform((value) => Number.parseInt(value, 10))
+    .pipe(
+      z
+        .number()
+        .int()
+        .min(1, "must be an integer between 1 and 1000")
+        .max(1000, "must be an integer between 1 and 1000"),
     )
     .optional(),
 );
@@ -211,6 +237,7 @@ const envSchema = z.object({
   SB_LOG_LEVEL: logLevelSchema,
   SB_TIMEZONE: timeZoneSchema,
   SB_MODULES: modulesSchema,
+  SB_PROPOSALS_MAX_PENDING: maxPendingSchema,
 });
 
 function resolveEnvOrFile(
@@ -311,6 +338,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     SB_LOG_LEVEL: env.SB_LOG_LEVEL,
     SB_TIMEZONE: env.SB_TIMEZONE,
     SB_MODULES: env.SB_MODULES,
+    SB_PROPOSALS_MAX_PENDING: env.SB_PROPOSALS_MAX_PENDING,
   });
 
   const allErrors = [...preErrors];
@@ -333,6 +361,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     dataDir: parsed.SB_DATA_DIR ?? "./data",
     logLevel: parsed.SB_LOG_LEVEL ?? "info",
     timeZone: parsed.SB_TIMEZONE ?? "UTC",
+    maxPendingProposals:
+      parsed.SB_PROPOSALS_MAX_PENDING ?? DEFAULT_MAX_PENDING_PROPOSALS,
     ...(parsed.SB_MCP_CREDENTIALS_FILE && {
       credentialsFile: parsed.SB_MCP_CREDENTIALS_FILE,
     }),

@@ -417,6 +417,15 @@ loses nothing.
   credentials if needed, then decide the proposals as usual. Restart the
   server to clear the state.
 
+### `proposals` degraded: `pending_cap_reached`
+
+- **Meaning:** the roles in `details.rolesAtCap` have
+  `SB_PROPOSALS_MAX_PENDING` pending proposals each, so their next
+  `memory_propose` is refused ([pending cap](mcp.md#pending-cap)).
+- **Fix:** decide their proposals with `sb inbox`; each decision frees a slot
+  and the state clears on the next `/status` read. If one agent keeps
+  reaching the cap, check what it is doing before raising the limit.
+
 ### `model` degraded: `invalid_model_note`
 
 One or more decision or principle notes have front matter that breaks the

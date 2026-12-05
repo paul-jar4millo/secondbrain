@@ -62,6 +62,8 @@ export interface ToolDependencies {
   registry?: StatusRegistry;
   /** Logs agent lookups for the usage metric (#67). */
   usage?: UsageRecorder;
+  /** Pending proposals one role may have (#137); a default when unset. */
+  maxPendingProposals?: number;
 }
 
 /** Hints for clients (MCP tool annotations): reads change nothing. */

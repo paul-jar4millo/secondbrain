@@ -8,7 +8,7 @@ import type { ServerConfig } from "./config.js";
 import { type Database, openDatabase } from "./data/db.js";
 import { createLogger } from "./logger.js";
 import { NotesStore, type SyncState } from "./notes/index.js";
-import { reconcileProposals } from "./proposals.js";
+import { PROPOSALS_COMPONENT, reconcileProposals } from "./proposals.js";
 import {
   type ComponentReportInput,
   NOTES_COMPONENT,
@@ -16,9 +16,8 @@ import {
 } from "./status.js";
 
 export const SQLITE_COMPONENT = "sqlite";
-export { NOTES_COMPONENT };
+export { NOTES_COMPONENT, PROPOSALS_COMPONENT };
 export const SEARCH_COMPONENT = "search";
-export const PROPOSALS_COMPONENT = "proposals";
 export const DATABASE_FILENAME = "secondbrain.sqlite";
 
 export interface CreateServerRuntimeOptions {
@@ -241,7 +240,7 @@ export async function createServerRuntime(
       registry,
       logger,
       credentials,
-      mcp: { db, notes },
+      mcp: { db, notes, maxPendingProposals: config.maxPendingProposals },
       ...(notes && { inbox: { notes } }),
     });
   } catch (error) {

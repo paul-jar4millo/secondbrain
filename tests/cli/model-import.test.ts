@@ -104,6 +104,9 @@ beforeAll(async () => {
       SB_NOTES_DIR: notes,
       SB_MCP_CREDENTIALS_FILE: credentialsFile,
       SB_LOG_LEVEL: "silent",
+      // One agent role proposes every ADR of this repository; the cap has
+      // its own tests (tests/proposals/cap.test.ts).
+      SB_PROPOSALS_MAX_PENDING: "1000",
     }),
   });
   const address = await runtime.app.listen({ host: "127.0.0.1", port: 0 });

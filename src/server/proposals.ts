@@ -4,9 +4,10 @@
  * (`sb inbox`, #63); no MCP tool calls them, for any token (audit F3).
  */
 import { createHash, randomUUID } from "node:crypto";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, count, eq, gte, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { type Credential, isOwner } from "./auth/credentials.js";
+import { DEFAULT_MAX_PENDING_PROPOSALS } from "./config.js";
 import type { Database } from "./data/db.js";
 import {
   type ProposalStatus,
@@ -28,6 +29,9 @@ import {
 import { isMissing, normalizeNotePath } from "./notes/paths.js";
 
 export type Proposal = typeof proposals.$inferSelect;
+
+/** The `/status` component for proposals. */
+export const PROPOSALS_COMPONENT = "proposals";
 
 /** `decided_by` of a proposal found applied in Git history without an approver. */
 export const RECONCILER = "reconcile";
@@ -52,16 +56,35 @@ function conflict(message: string): DataError {
 }
 
 /**
+ * The words of the cap error that `sb model import` matches to tell it from
+ * a `CONFLICT` about an existing note.
+ */
+export const PENDING_CAP_MESSAGE = "pending proposals, the most allowed";
+
+export interface ProposeOptions {
+  /** Pending proposals one role may have; the next one is refused. */
+  maxPending?: number;
+  now?: number;
+}
+
+const pendingOf = (roleId: string) =>
+  and(eq(proposals.actor, roleId), eq(proposals.status, "pending"));
+
+/**
  * Records a proposal from an agent. The base revision is checked now, so an
  * agent learns at once that it worked from a stale note, and again when the
- * owner approves.
+ * owner approves. A role at its pending cap is refused until the owner
+ * decides some of its proposals.
  */
 export async function createProposal(
   db: Database,
   view: NotesView,
   credential: Credential,
   input: z.infer<typeof proposeSchema>,
-  now = Date.now(),
+  {
+    maxPending = DEFAULT_MAX_PENDING_PROPOSALS,
+    now = Date.now(),
+  }: ProposeOptions = {},
 ): Promise<Proposal> {
   const path = normalizeNotePath(input.path);
   // A note the caller may not see does not exist for it (ADR-0012).
@@ -83,23 +106,64 @@ export async function createProposal(
       "Note revision differs. Read the note again and propose against its current hash, or null for a new note.",
     );
   }
+  // Count and insert under one write lock, so two concurrent proposals
+  // cannot both pass the cap. The owner is not capped: the cap protects the
+  // owner from agents, and the owner's own imports (`sb model import`) may
+  // propose a whole folder at once.
+  return db.transaction(
+    (tx) => {
+      const pending = isOwner(credential)
+        ? 0
+        : (tx
+            .select({ total: count() })
+            .from(proposals)
+            .where(pendingOf(credential.roleId))
+            .get()?.total ?? 0);
+      if (pending >= maxPending) {
+        throw conflict(
+          `This role already has ${pending} ${PENDING_CAP_MESSAGE}. Ask the user to decide them with sb inbox before proposing more.`,
+        );
+      }
+      return tx
+        .insert(proposals)
+        .values({
+          id: randomUUID(),
+          kind: model.note?.kind ?? "note",
+          path,
+          markdown: input.markdown,
+          baseRevision: input.expectedHash,
+          status: "pending",
+          actor: credential.roleId,
+          authorName: credential.gitAuthor.name,
+          authorEmail: credential.gitAuthor.email,
+          source: input.source ?? null,
+          createdAt: now,
+        })
+        .returning()
+        .get();
+    },
+    { behavior: "immediate" },
+  );
+}
+
+/**
+ * Roles whose pending proposals reached `maxPending`, for `/status`. Derived
+ * on every read, so a decision frees the slot without any status update.
+ */
+export function rolesAtProposalCap(
+  db: Database,
+  maxPending = DEFAULT_MAX_PENDING_PROPOSALS,
+): string[] {
   return db
-    .insert(proposals)
-    .values({
-      id: randomUUID(),
-      kind: model.note?.kind ?? "note",
-      path,
-      markdown: input.markdown,
-      baseRevision: input.expectedHash,
-      status: "pending",
-      actor: credential.roleId,
-      authorName: credential.gitAuthor.name,
-      authorEmail: credential.gitAuthor.email,
-      source: input.source ?? null,
-      createdAt: now,
-    })
-    .returning()
-    .get();
+    .select({ actor: proposals.actor })
+    .from(proposals)
+    .where(eq(proposals.status, "pending"))
+    .groupBy(proposals.actor)
+    .having(gte(count(), maxPending))
+    .orderBy(asc(proposals.actor))
+    .all()
+    .map(({ actor }) => actor)
+    .filter((roleId) => !isOwner({ roleId }));
 }
 
 export function listProposals(
