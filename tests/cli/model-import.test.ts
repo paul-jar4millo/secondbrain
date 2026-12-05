@@ -196,7 +196,11 @@ it("skips notes that exist and items the owner rejected", async () => {
     row.path.includes("prefer-small"),
   );
   if (!proposal) throw new Error("No proposal");
-  rejectProposal(runtime.db, { id: proposal.id, reason: "Synthetic" }, "owner");
+  rejectProposal(
+    runtime.db,
+    { id: proposal.id, reason: "Synthetic" },
+    { by: "owner", via: "cli" },
+  );
 
   const second = await run(["model", "import", sources]);
   expect(second.code).toBe(0);
