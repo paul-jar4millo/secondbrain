@@ -73,8 +73,9 @@ Three boundaries matter most:
 ## STRIDE for the v0.1 surfaces
 
 Status: `done` means the control exists and has tests; `partial` means part
-of it does; `in review` means it is in an open pull request; `open` means it
-is not built. A version means it is planned there.
+of it does; `fixed in #N` means a threat found in this review was closed by
+that pull request; `in review` means the control is in an open pull request;
+`open` means it is not built. A version means it is planned there.
 
 | ID | Threat | Category | Mitigation | Status |
 | --- | --- | --- | --- | --- |
@@ -100,7 +101,7 @@ is not built. A version means it is planned there.
 | T20 | A forged or reused `Proposal-Id` trailer marks a pending proposal applied without its content landing | Tampering, repudiation | Agents cannot set commit messages through MCP, and proposal IDs are random UUIDs; but the proposing agent knows its ID, and any commit on the branch with that trailer counts, for example one pushed to the remote (T18). To build: accept a trailer only on a commit by the server's committer identity that changes the proposal's path to exactly the proposed text. | open (#62 follow-up) |
 | T21 | An agent floods the inbox until the owner approves without reading (approval fatigue) | Elevation of privilege | Every proposal needs a decision, and the inbox shows a diff per proposal (#63). To build: a cap on pending proposals per role, so a runaway agent stops at a limit instead of burying the owner. | open |
 | T22 | The search index exposes note text outside the vault: SQLite files and their backups hold every note, deleted note text may stay in free pages and the WAL, and BM25 ranking uses statistics from notes the caller cannot see | Information disclosure | Hidden notes never appear in results (tested). The index is derived and rebuilt at each start (#130). Treat the data volume and its backups like the vault itself. The ranking side channel is accepted (see below). | done (filter), accepted (side channel) |
-| T23 | The `sb mcp` proxy sends its role token in clear text, because `SB_MCP_URL` may be plain `http:` to another host | Information disclosure, spoofing | The token comes from a file that must be a regular file with a valid token; the proxy warns when other users can read it, refuses redirects, and never reads the owner's token file (T13). To build: refuse `http:` unless the host is loopback. | partial |
+| T23 | `sb` or the `sb mcp` proxy sends its token in clear text, because `SB_MCP_URL` may be plain `http:` to another host | Information disclosure, spoofing | `sb` and `sb mcp` refuse `http:` unless the host is loopback (`localhost`, `127.0.0.0/8`, `::1`); `https:` is allowed everywhere (tested). The token comes from a file that must be a regular file with a valid token; the CLI warns when other users can read it, refuses redirects, and the proxy never reads the owner's token file (T13). | fixed in #134 |
 | T24 | A leaked role token stays valid indefinitely | Spoofing | Revocation means removing the roster entry and restarting the server. Token expiry, live roster reload and `sb token revoke` are decided in [ADR-0017](adr/0017-harden-credential-roster.md). | open (ADR-0017) |
 
 ## Agentic risks (OWASP ASI)
