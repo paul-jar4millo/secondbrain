@@ -132,6 +132,26 @@ export class NotesGit {
     }
   }
 
+  /** Runs a read-only Git command and returns its raw stdout bytes. */
+  async runBuffer(args: string[]): Promise<Buffer> {
+    try {
+      const { stdout } = await exec("git", ["--literal-pathspecs", ...args], {
+        cwd: this.root,
+        env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+        timeout: this.timeoutMs,
+        killSignal: "SIGKILL",
+        maxBuffer: 64 * 1024 * 1024,
+        encoding: "buffer",
+      });
+      return stdout;
+    } catch (error) {
+      if (error instanceof Error && "killed" in error && error.killed) {
+        throw new GitTimeoutError({ cause: error });
+      }
+      throw error;
+    }
+  }
+
   async head(): Promise<string> {
     return (await this.run(["rev-parse", "--verify", "HEAD"])).trimEnd();
   }

@@ -65,7 +65,7 @@ test.each([
           .prepare("SELECT count(*) FROM __drizzle_migrations")
           .pluck()
           .get(),
-      ).toBe(12);
+      ).toBe(13);
       expect(db.$client.pragma("foreign_keys", { simple: true })).toBe(1);
       expect(getProject(db, { id: 1 })).toMatchObject({ title: "Parent" });
       expect(getTask(db, { id: 1 })).toMatchObject({

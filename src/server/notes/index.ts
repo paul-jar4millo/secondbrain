@@ -60,6 +60,8 @@ export interface WriteOptions {
   message?: string;
   /** Paths outside the filter fail as not found. */
   visible?: NoteFilter;
+  /** Visible paths that take proposals instead of writes. */
+  proposeOnly?: NoteFilter;
 }
 
 /** Store operations bound to one caller's note filter. */
@@ -164,6 +166,28 @@ export class RevisionConflictError extends Error {
   }
 }
 
+/** The caller may change this note only by proposing it (ADR-0012). */
+export class ProposalRequiredError extends Error {
+  constructor() {
+    super(
+      "This note takes proposals: send the change with memory_propose for the owner to approve",
+    );
+    this.name = "ProposalRequiredError";
+  }
+}
+
+/** The commit trailer that ties an applied proposal to its commit (#62). */
+export const PROPOSAL_TRAILER = "Proposal-Id";
+
+/** What a genuine commit for a proposal must contain and who wrote it. */
+export interface ProposalTarget {
+  id: string;
+  path: string;
+  /** The content revision the commit must leave at `path`. */
+  revision: string;
+  author: GitIdentity;
+}
+
 export class SyncPausedError extends Error {
   constructor() {
     super(
@@ -215,6 +239,7 @@ class SyncPersistenceError extends Error {}
 
 export class NotesStore {
   readonly #root: string;
+  readonly #committer: GitIdentity;
   readonly #git: NotesGit;
   readonly #remote: GitRemote | undefined;
   readonly #db: Database | undefined;
@@ -239,6 +264,7 @@ export class NotesStore {
 
   constructor(config: NotesStoreConfig) {
     this.#root = resolve(config.root);
+    this.#committer = { ...config.committer };
     this.#remote = config.remote && { ...config.remote };
     this.#db = config.db;
     this.#git = new NotesGit(
@@ -280,15 +306,87 @@ export class NotesStore {
    * so no tool can list, read, search or write a note without the caller's
    * filter. The unfiltered methods below are for trusted code and tests.
    */
-  view(visible: NoteFilter): NotesView {
+  view(visible: NoteFilter, proposeOnly: NoteFilter = () => false): NotesView {
     return {
       list: (prefix) => this.list(prefix, visible),
       read: (path) => this.read(path, visible),
       readAll: () => this.readAll(visible),
       search: (query, limit) => this.search(query, limit, visible),
       writeWithCommit: (path, content, options) =>
-        this.writeWithCommit(path, content, { ...options, visible }),
+        this.writeWithCommit(path, content, {
+          ...options,
+          visible,
+          proposeOnly,
+        }),
     };
+  }
+
+  /**
+   * Finds the commits that applied `proposals`, newest first. Git history is
+   * the outbox: a commit that landed before its row was marked applied is
+   * found here. A trailer alone proves nothing, since anyone who can push to
+   * the remote can write one (threat model T20). A commit counts only when
+   * the server committed it, the proposer authored it, and its tree holds
+   * the proposed content at the proposal's path. Commits that name a wanted
+   * proposal but fail these checks are returned as `suspicious`.
+   */
+  findProposalCommits(proposals: readonly ProposalTarget[]): Promise<{
+    applied: Map<string, string>;
+    suspicious: string[];
+  }> {
+    const wanted = new Map(proposals.map((target) => [target.id, target]));
+    const empty = { applied: new Map<string, string>(), suspicious: [] };
+    if (wanted.size === 0) return Promise.resolve(empty);
+    return this.#withLock(async () => {
+      await this.#git.assertNoOperation();
+      const output = await this.#git.run([
+        "log",
+        "-E",
+        `--grep=^${PROPOSAL_TRAILER}: `,
+        `--format=%H%x1f%an%x1f%ae%x1f%cn%x1f%ce%x1f%(trailers:key=${PROPOSAL_TRAILER},valueonly=true,separator=%x2C)`,
+      ]);
+      const applied = new Map<string, string>();
+      const suspicious: string[] = [];
+      for (const line of output.split("\n")) {
+        const [
+          oid,
+          authorName,
+          authorEmail,
+          committerName,
+          committerEmail,
+          values = "",
+        ] = line.split("\x1f");
+        if (!oid) continue;
+        for (const id of values.split(",").map((value) => value.trim())) {
+          const target = wanted.get(id);
+          if (!target || applied.has(id)) continue;
+          const genuine =
+            committerName === this.#committer.name &&
+            committerEmail === this.#committer.email &&
+            authorName === target.author.name &&
+            authorEmail === target.author.email &&
+            (await this.#revisionAt(oid, target.path)) === target.revision;
+          // Newest first: the first genuine commit for an id wins.
+          if (genuine) applied.set(id, oid);
+          else suspicious.push(oid);
+        }
+      }
+      return { applied, suspicious: [...new Set(suspicious)] };
+    });
+  }
+
+  /** The revision of `path` in commit `oid`, or null when it is absent. */
+  async #revisionAt(oid: string, path: string): Promise<string | null> {
+    try {
+      const bytes = await this.#git.runBuffer([
+        "cat-file",
+        "blob",
+        `${oid}:${path}`,
+      ]);
+      return revisionOf(bytes);
+    } catch {
+      return null;
+    }
   }
 
   list(prefix = "", visible: NoteFilter = everyNote): Promise<string[]> {
@@ -339,6 +437,7 @@ export class NotesStore {
     return this.#syncBeforeFirstWrite(async () => {
       const path = normalizeNotePath(input);
       if (!(options.visible ?? everyNote)(path)) throw hiddenNote();
+      if (options.proposeOnly?.(path)) throw new ProposalRequiredError();
       const bytes = Buffer.from(content, "utf8");
       const commitOid = await this.#mutate(
         path,

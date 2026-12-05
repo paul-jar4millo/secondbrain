@@ -1,5 +1,6 @@
 import { type CommandTable, commandsByModule } from "../cli/commands.js";
 import { createFinanceTools } from "../mcp/finance.js";
+import { createProposalTools } from "../mcp/proposals.js";
 import {
   createNoteTools,
   createProjectTools,
@@ -64,6 +65,7 @@ export const builtInModules: readonly Module[] = [
   builtIn("finance", ["finance:read", "finance:write"], ({ db }) =>
     createFinanceTools(db),
   ),
+  builtIn("proposals", ["memory:propose"], createProposalTools),
 ];
 
 /** The enabled modules; `undefined` enables every module. */

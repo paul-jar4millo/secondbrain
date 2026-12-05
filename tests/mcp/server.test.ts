@@ -209,6 +209,7 @@ it("negotiates the protocol and enforces composable scopes on discovery and call
     "finance_close_account",
     "finance_movements",
     "finance_record_movement",
+    "memory_propose",
   ]);
   // Clients decide what needs confirmation from these hints.
   const hints = Object.fromEntries(

@@ -403,6 +403,8 @@ export const commandsByModule: Readonly<Record<ModuleId, CommandTable>> = {
   projects: projectCommands,
   tasks: taskCommands,
   finance: financeCommands,
+  // `sb inbox` (#63) lands here.
+  proposals: {},
 };
 
 /** The commands of the enabled modules, in help order. */

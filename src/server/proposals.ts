@@ -1,0 +1,250 @@
+/**
+ * Proposals (#62): agents propose changes to notes, and only the owner
+ * applies them. Approve and reject are core functions for the owner's path
+ * (`sb inbox`, #63); no MCP tool calls them, for any token (audit F3).
+ */
+import { createHash, randomUUID } from "node:crypto";
+import { and, asc, eq } from "drizzle-orm";
+import { z } from "zod";
+import type { Credential } from "./auth/credentials.js";
+import type { Database } from "./data/db.js";
+import {
+  type ProposalStatus,
+  proposalStatuses,
+  proposals,
+} from "./data/schema/proposals.js";
+import { DataError } from "./data/shared.js";
+import { parseModelNote } from "./model/notes.js";
+import {
+  type NotesStore,
+  type NotesView,
+  PROPOSAL_TRAILER,
+  type ProposalTarget,
+  RevisionConflictError,
+} from "./notes/index.js";
+import { isMissing, normalizeNotePath } from "./notes/paths.js";
+
+export type Proposal = typeof proposals.$inferSelect;
+
+/** `decided_by` of a proposal found applied in Git history at boot. */
+export const RECONCILER = "reconcile";
+
+export const proposeSchema = z.strictObject({
+  path: z.string().min(1).max(4096),
+  markdown: z.string(),
+  expectedHash: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .nullable(),
+  source: z.string().trim().min(1).max(500).optional(),
+});
+
+export const rejectSchema = z.strictObject({
+  id: z.string().min(1).max(64),
+  reason: z.string().trim().min(1).max(1000),
+});
+
+function conflict(message: string): DataError {
+  return new DataError("CONFLICT", message);
+}
+
+/**
+ * Records a proposal from an agent. The base revision is checked now, so an
+ * agent learns at once that it worked from a stale note, and again when the
+ * owner approves.
+ */
+export async function createProposal(
+  db: Database,
+  view: NotesView,
+  credential: Credential,
+  input: z.infer<typeof proposeSchema>,
+  now = Date.now(),
+): Promise<Proposal> {
+  const path = normalizeNotePath(input.path);
+  // A note the caller may not see does not exist for it (ADR-0012).
+  if (!credential.notesVisible(path))
+    throw new DataError("NOT_FOUND", "Note was not found");
+  const model = parseModelNote(input.markdown);
+  if (!model.ok) {
+    throw new DataError(
+      "VALIDATION_ERROR",
+      `Invalid decision or principle front matter:\n${model.issues}`,
+    );
+  }
+  const current = await view.read(path).catch((error: unknown) => {
+    if (isMissing(error)) return null;
+    throw error;
+  });
+  if ((current?.revision ?? null) !== input.expectedHash) {
+    throw conflict(
+      "Note revision differs. Read the note again and propose against its current hash, or null for a new note.",
+    );
+  }
+  return db
+    .insert(proposals)
+    .values({
+      id: randomUUID(),
+      kind: model.note?.kind ?? "note",
+      path,
+      markdown: input.markdown,
+      baseRevision: input.expectedHash,
+      status: "pending",
+      actor: credential.roleId,
+      authorName: credential.gitAuthor.name,
+      authorEmail: credential.gitAuthor.email,
+      source: input.source ?? null,
+      createdAt: now,
+    })
+    .returning()
+    .get();
+}
+
+export function listProposals(
+  db: Database,
+  status: ProposalStatus = "pending",
+): Proposal[] {
+  z.enum(proposalStatuses).parse(status);
+  return db
+    .select()
+    .from(proposals)
+    .where(eq(proposals.status, status))
+    .orderBy(asc(proposals.createdAt), asc(proposals.id))
+    .all();
+}
+
+function getProposal(db: Database, id: string): Proposal {
+  const row = db.select().from(proposals).where(eq(proposals.id, id)).get();
+  if (!row) throw new DataError("NOT_FOUND", "Proposal was not found");
+  return row;
+}
+
+/** Moves a pending row to applied; the row update is the last step. */
+function markApplied(
+  db: Database,
+  id: string,
+  commitOid: string | null,
+  decidedBy: string,
+  now: number,
+): Proposal | undefined {
+  return db
+    .update(proposals)
+    .set({ status: "applied", commitOid, decidedAt: now, decidedBy })
+    .where(and(eq(proposals.id, id), eq(proposals.status, "pending")))
+    .returning()
+    .get();
+}
+
+/** What a genuine commit for this proposal must look like (T20). */
+function target(row: Proposal): ProposalTarget {
+  return {
+    id: row.id,
+    path: row.path,
+    revision: revisionOf(row.markdown),
+    author: { name: row.authorName, email: row.authorEmail },
+  };
+}
+
+function revisionOf(markdown: string): string {
+  return createHash("sha256")
+    .update(Buffer.from(markdown, "utf8"))
+    .digest("hex");
+}
+
+export type ProposalNotes = Pick<
+  NotesStore,
+  "writeWithCommit" | "findProposalCommits"
+>;
+
+/**
+ * Applies a proposal for the owner. Git and SQLite share no transaction, so
+ * the order is fixed (audit F8): check the base revision and commit the note
+ * with a `Proposal-Id` trailer (one step under the store lock), then mark the
+ * row applied. A crash in between leaves a commit that `reconcileProposals`
+ * finds on the next boot; a retry finds it too and does not write again.
+ */
+export async function approveProposal(
+  db: Database,
+  notes: ProposalNotes,
+  id: string,
+  decidedBy: string,
+  now = Date.now(),
+): Promise<Proposal> {
+  const row = getProposal(db, id);
+  if (row.status === "applied") return row;
+  if (row.status === "rejected")
+    throw conflict("The proposal was rejected and cannot be applied");
+
+  // A forged trailer is ignored here and cannot block the real write.
+  const landed = (await notes.findProposalCommits([target(row)])).applied.get(
+    id,
+  );
+  if (landed !== undefined) {
+    return markApplied(db, id, landed, decidedBy, now) ?? getProposal(db, id);
+  }
+  let commitOid: string | null;
+  try {
+    ({ commitOid } = await notes.writeWithCommit(row.path, row.markdown, {
+      author: { name: row.authorName, email: row.authorEmail },
+      expectedRevision: row.baseRevision,
+      message: [
+        `Apply proposal to ${row.path}`,
+        "",
+        `${PROPOSAL_TRAILER}: ${id}`,
+        `Approved-By: ${decidedBy}`,
+      ].join("\n"),
+    }));
+  } catch (error) {
+    if (error instanceof RevisionConflictError) {
+      throw conflict(
+        "The note changed after this proposal was made. Reject it, or ask for a new proposal against the current note.",
+      );
+    }
+    throw error;
+  }
+  return markApplied(db, id, commitOid, decidedBy, now) ?? getProposal(db, id);
+}
+
+/** Rejects a pending proposal. The row stays, with the reason, for audit. */
+export function rejectProposal(
+  db: Database,
+  input: z.infer<typeof rejectSchema>,
+  decidedBy: string,
+  now = Date.now(),
+): Proposal {
+  const { id, reason } = rejectSchema.parse(input);
+  const row = db
+    .update(proposals)
+    .set({ status: "rejected", reason, decidedAt: now, decidedBy })
+    .where(and(eq(proposals.id, id), eq(proposals.status, "pending")))
+    .returning()
+    .get();
+  if (row) return row;
+  const existing = getProposal(db, id);
+  throw conflict(`The proposal is already ${existing.status}`);
+}
+
+/**
+ * Marks pending proposals applied when Git history already holds their
+ * commit: the crash window between commit and row update (outbox pattern,
+ * with Git history as the outbox). Returns how many rows it fixed and the
+ * commits whose `Proposal-Id` trailer did not match (threat model T20).
+ */
+export async function reconcileProposals(
+  db: Database,
+  notes: Pick<NotesStore, "findProposalCommits">,
+  now = Date.now(),
+): Promise<{ fixed: number; suspicious: string[] }> {
+  const pending = db
+    .select()
+    .from(proposals)
+    .where(eq(proposals.status, "pending"))
+    .all();
+  const { applied, suspicious } = await notes.findProposalCommits(
+    pending.map(target),
+  );
+  let fixed = 0;
+  for (const [id, oid] of applied) {
+    if (markApplied(db, id, oid, RECONCILER, now)) fixed += 1;
+  }
+  return { fixed, suspicious };
+}

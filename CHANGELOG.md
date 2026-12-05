@@ -11,6 +11,17 @@ fixes (see [docs/engineering-practices.md](docs/engineering-practices.md#5-relea
 
 ### Added
 
+- Proposals (#62): agents propose a new or changed note with
+  `memory_propose` (scope `memory:propose`), and nothing changes until the
+  owner approves it. A credential's `notesPropose` prefixes make folders
+  propose-only, so `notes_write` there returns `FORBIDDEN`. No MCP tool
+  approves or rejects, for any token. Approval commits the note with a
+  `Proposal-Id` trailer and refuses a stale base with `CONFLICT`; the boot
+  reconciles a crash between the commit and the row update. Rejected
+  proposals keep their reason. A `Proposal-Id` trailer counts only on a
+  commit the server made with the proposed content; others are ignored and
+  reported as `suspicious_trailer`. Migration `0012` adds `proposals`.
+
 - Ranked notes search: `notes_search` reads a SQLite FTS5 index and orders
   notes by BM25 relevance. The index is derived from the checkout (ADR-0001):
   rebuilt at every start, updated after each write and sync, and created at
