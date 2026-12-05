@@ -1,6 +1,12 @@
-import { createProposal, proposeSchema } from "../server/proposals.js";
+import {
+  createProposal,
+  findBySourceSchema,
+  findProposalsBySource,
+  proposeSchema,
+} from "../server/proposals.js";
 import {
   notesView,
+  read,
   type ToolDependencies,
   type ToolMap,
   tool,
@@ -33,6 +39,17 @@ export function createProposalTools({ db, notes }: ToolDependencies): ToolMap {
             path: row.path,
           };
         },
+      ),
+      // Read-only and limited to the caller's own rows, so `sb model import`
+      // can skip what it already proposed without the owner's inbox (#64).
+      memory_proposals_find: tool(
+        "memory:propose",
+        read,
+        "Find proposals your token already made with one of the given source values, in any status. Use it before proposing again from the same source, so a repeated import creates no duplicates.",
+        findBySourceSchema,
+        ({ sources }, credential) => ({
+          proposals: findProposalsBySource(db, credential.roleId, sources),
+        }),
       ),
     }),
   );

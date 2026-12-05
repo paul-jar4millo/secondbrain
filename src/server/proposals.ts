@@ -4,7 +4,7 @@
  * (`sb inbox`, #63); no MCP tool calls them, for any token (audit F3).
  */
 import { createHash, randomUUID } from "node:crypto";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { type Credential, isOwner } from "./auth/credentials.js";
 import type { Database } from "./data/db.js";
@@ -318,4 +318,33 @@ export async function reconcileProposals(
     if (markApplied(db, id, oid, decider, now)) fixed += 1;
   }
   return { fixed, suspicious };
+}
+
+export const findBySourceSchema = z.strictObject({
+  sources: z.array(z.string().trim().min(1).max(500)).min(1).max(200),
+});
+
+/**
+ * The caller's own proposals with one of these sources, in any status, so a
+ * repeated import skips what it already proposed (#64). Only rows the same
+ * role created are returned: a token learns nothing about other proposals.
+ */
+export function findProposalsBySource(
+  db: Database,
+  actor: string,
+  sources: readonly string[],
+): Pick<Proposal, "id" | "source" | "status" | "path">[] {
+  return db
+    .select({
+      id: proposals.id,
+      source: proposals.source,
+      status: proposals.status,
+      path: proposals.path,
+    })
+    .from(proposals)
+    .where(
+      and(eq(proposals.actor, actor), inArray(proposals.source, [...sources])),
+    )
+    .orderBy(asc(proposals.createdAt), asc(proposals.id))
+    .all();
 }

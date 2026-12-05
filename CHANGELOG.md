@@ -20,6 +20,16 @@ fixes (see [docs/engineering-practices.md](docs/engineering-practices.md#5-relea
   An approved proposal makes the proposing agent's day a used day.
   Migration `0013` adds the decision columns.
 
+- `sb model import <path...>` ([CLI](docs/cli.md#import-decisions-and-rules-sb-model-import)):
+  proposes a decision or principle for each MADR ADR, rule list item
+  (`AGENTS.md`, `CLAUDE.md`) and Claude-style memory file, through
+  `memory_propose` only. Superseded ADRs import as `superseded`, with their
+  reasons and rejected options. Re-runs skip items already proposed and notes
+  that exist. `--folder` sets the target folder and `--dry-run` prints the
+  plan.
+- `memory_proposals_find` (`memory:propose`, read-only): the caller's own
+  proposals with given `source` values, so an import can skip them.
+
 - Proposals (#62): agents propose a new or changed note with
   `memory_propose` (scope `memory:propose`), and nothing changes until the
   owner approves it. A credential's `notesPropose` prefixes make folders
