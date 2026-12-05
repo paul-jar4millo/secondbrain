@@ -55,6 +55,12 @@ function conflict(message: string): DataError {
   return new DataError("CONFLICT", message);
 }
 
+/**
+ * The words of the cap error that `sb model import` matches to tell it from
+ * a `CONFLICT` about an existing note.
+ */
+export const PENDING_CAP_MESSAGE = "pending proposals, the most allowed";
+
 export interface ProposeOptions {
   /** Pending proposals one role may have; the next one is refused. */
   maxPending?: number;
@@ -101,18 +107,21 @@ export async function createProposal(
     );
   }
   // Count and insert under one write lock, so two concurrent proposals
-  // cannot both pass the cap.
+  // cannot both pass the cap. The owner is not capped: the cap protects the
+  // owner from agents, and the owner's own imports (`sb model import`) may
+  // propose a whole folder at once.
   return db.transaction(
     (tx) => {
-      const pending =
-        tx
-          .select({ total: count() })
-          .from(proposals)
-          .where(pendingOf(credential.roleId))
-          .get()?.total ?? 0;
+      const pending = isOwner(credential)
+        ? 0
+        : (tx
+            .select({ total: count() })
+            .from(proposals)
+            .where(pendingOf(credential.roleId))
+            .get()?.total ?? 0);
       if (pending >= maxPending) {
         throw conflict(
-          `This role already has ${pending} pending proposals, the most allowed. Ask the user to decide them with sb inbox before proposing more.`,
+          `This role already has ${pending} ${PENDING_CAP_MESSAGE}. Ask the user to decide them with sb inbox before proposing more.`,
         );
       }
       return tx
@@ -153,7 +162,8 @@ export function rolesAtProposalCap(
     .having(gte(count(), maxPending))
     .orderBy(asc(proposals.actor))
     .all()
-    .map(({ actor }) => actor);
+    .map(({ actor }) => actor)
+    .filter((roleId) => !isOwner({ roleId }));
 }
 
 export function listProposals(

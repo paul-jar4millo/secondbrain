@@ -148,6 +148,13 @@ it("refuses a proposal past the role's cap and creates no row", async () => {
   expect((await propose(writingToken, 1)).isError).toBe(false);
 });
 
+it("does not cap the owner, whose imports may propose a whole folder", async () => {
+  for (let n = 1; n <= MAX + 1; n++)
+    expect((await propose(ownerToken, n)).isError).toBe(false);
+  expect(pendingOf("owner")).toHaveLength(MAX + 1);
+  expect((await status()).components.proposals).toBeUndefined();
+});
+
 it("frees a slot when the owner rejects or approves a proposal", async () => {
   for (let n = 1; n <= MAX; n++) await propose(codingToken, n);
   const [first, second] = pendingOf("coding");

@@ -16,6 +16,7 @@ import {
   type ImportCandidate,
   planImport,
 } from "../server/model/import.js";
+import { PENDING_CAP_MESSAGE } from "../server/proposals.js";
 import type { CliIO } from "./connection.js";
 import { terminalMessage } from "./output.js";
 
@@ -169,7 +170,12 @@ async function propose(
       outcome.proposed.push({ path, source, id: row.id });
     } catch (error) {
       const code = errorCode(error);
-      if (code === "CONFLICT") {
+      const message = (error as Error).message;
+      if (code === "CONFLICT" && message.includes(PENDING_CAP_MESSAGE)) {
+        // The token's role is at its pending cap (#137); a re-run after
+        // the owner decides proposes the rest.
+        outcome.failed.push({ path, source, reason: message });
+      } else if (code === "CONFLICT") {
         outcome.skipped.push({ path, source, reason: "note exists" });
       } else if (code !== undefined && ITEM_ERRORS.has(code)) {
         outcome.failed.push({ path, source, reason: (error as Error).message });
