@@ -21,6 +21,7 @@ export const scopes = [
   "finance:read",
   "finance:write",
   "checkin:write",
+  "memory:propose",
 ] as const;
 
 /**
@@ -60,6 +61,11 @@ export interface Credential {
   readonly gitAuthor: Readonly<GitIdentity>;
   /** Whether this credential may see a note path (ADR-0012). */
   readonly notesVisible: NoteFilter;
+  /**
+   * Visible paths this credential may change only through a proposal the
+   * owner approves (ADR-0012 `propose`). Absent: no such paths.
+   */
+  readonly notesProposeOnly?: NoteFilter;
 }
 
 /**
@@ -120,6 +126,7 @@ const roster = z
         gitAuthor: identity,
         notesInclude: z.array(notePrefix).max(100).optional(),
         notesExclude: z.array(notePrefix).max(100).optional(),
+        notesPropose: z.array(notePrefix).max(100).optional(),
         token: z
           .string()
           .min(32, "must have at least 32 characters")
@@ -186,6 +193,7 @@ export function parseCredentials(
     tokenSha256,
     notesInclude = [],
     notesExclude = [],
+    notesPropose = [],
   } of parsed.data) {
     const hash =
       token === undefined
@@ -219,7 +227,11 @@ export function parseCredentials(
       );
     }
     if (roleId === "owner") {
-      if (notesInclude.length > 0 || notesExclude.length > 0) {
+      if (
+        notesInclude.length > 0 ||
+        notesExclude.length > 0 ||
+        notesPropose.length > 0
+      ) {
         throw new ConfigError(
           "Invalid SB_MCP_CREDENTIALS_FILE: the owner credential cannot have note path rules",
         );
@@ -245,6 +257,10 @@ export function parseCredentials(
         scopes: allowedScopes,
         gitAuthor,
         notesVisible: noteFilter(notesInclude, notesExclude),
+        ...(notesPropose.length > 0 && {
+          notesProposeOnly: (path: string) =>
+            notesPropose.some((prefix) => matchesPrefix(path, prefix)),
+        }),
       },
       hash,
     });

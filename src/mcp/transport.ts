@@ -13,6 +13,7 @@ import {
   CheckoutError,
   GitTimeoutError,
   InvalidNotePathError,
+  ProposalRequiredError,
   RevisionConflictError,
   SyncPausedError,
 } from "../server/notes/index.js";
@@ -83,6 +84,9 @@ function mapError(
       "CONFLICT",
       "Note revision differs. Read the note again before retrying.",
     );
+  }
+  if (error instanceof ProposalRequiredError) {
+    return toolError("FORBIDDEN", error.message);
   }
   if (error instanceof SyncPausedError) {
     return toolError("SYNC_PAUSED", error.message);
