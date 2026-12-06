@@ -52,8 +52,9 @@ flowchart LR
   decisions and principles that apply to it, not your finances.
 - **It runs where you are.** A local install on your own computer, or a server install if you want one.
 
-Built today: the MCP server, notes, tasks, finance and the agent skill. The session brief and proposals
-are planned for v0.1; the local install for v1.0.
+Built today: the MCP server, notes, tasks, finance, the agent skill and the
+session brief. Proposals, `sb inbox` and `sb model import` are merged and ship
+in v0.1.1; the local install comes in v1.0.
 
 ## Tech stack
 
