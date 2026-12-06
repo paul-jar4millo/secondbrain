@@ -249,8 +249,8 @@ runner code is on the tag `archive/server-runner`
 ([ADR-0011](adr/0011-remove-server-run-agents.md)). At the v0.4 close, decide whether to
 plan them, hand them to another tool, or drop them.
 
-Not planned: a 3D interface (see the [postmortem](previous-version-postmortem.md)), a Bun runtime trial, remote MCP with OAuth 2.1 (only if
-a client that cannot use a token or an SSH bridge becomes necessary).
+Not planned: a 3D interface (see the [postmortem](previous-version-postmortem.md)), a Bun runtime trial, remote MCP with OAuth 2.1: hosted clients use a
+static role token over a public edge ([ADR-0019](adr/0019-public-edge-for-hosted-clients.md)), and OAuth comes only if a needed client accepts nothing else.
 
 ## 5. Capacity
 

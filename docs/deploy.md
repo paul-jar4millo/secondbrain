@@ -123,6 +123,39 @@ The server listens on `127.0.0.1` only
 - **VPN or tunnel.** Treat it like a reverse proxy: it must serve HTTPS to the
   browser, and the server still authenticates every request.
 
+### Hosted clients (Claude web and mobile)
+
+Hosted chat apps reach MCP servers from the provider's cloud, not from your
+device, so a tunnel or VPN to your computer is not enough: the server needs a
+public HTTPS address ([ADR-0019](adr/0019-public-edge-for-hosted-clients.md)).
+Whatever edge you use:
+
+- Publish only the `/mcp` path. Keep `/healthz`, `/status` and the inbox
+  routes private.
+- Create a role just for the hosted client (for example `hosted-chat`) with a
+  new random token, `notes:read` and a `notesInclude` allowlist. Never give it
+  `notes:write`, approval, check-in or finance scopes. From v0.1.1, add
+  `memory:propose` with `notesPropose` on the model folders; v0.1.0 refuses
+  to start with that scope. Use the token nowhere else.
+- `SB_ALLOWED_HOSTS` replaces the default list: keep `localhost,127.0.0.1`
+  and add the public hostname, or `sb` on the host stops working. Add the
+  connector's `Origin` to `SB_MCP_ALLOWED_ORIGINS` if it sends one.
+- In the client, add a custom connector with the URL `https://<public-host>/mcp`
+  and the header `Authorization: Bearer <token>`. Never put the token in the
+  URL. Add it from the web or desktop app; the phone app then uses it.
+
+Example with Tailscale Funnel on the Docker host (not yet tested; check
+`tailscale funnel --help` for how `--set-path` maps the path):
+
+```sh
+tailscale funnel --bg --set-path /mcp http://127.0.0.1:8787/mcp
+tailscale funnel status
+```
+
+Check from outside your network that `https://<name>.<tailnet>.ts.net/mcp`
+answers `401` without a token and that `/healthz` is not published. To revoke
+the token, remove the role from the roster and restart the server.
+
 ## Protecting the notes remote
 
 The server checks every change an agent makes through MCP, but it accepts

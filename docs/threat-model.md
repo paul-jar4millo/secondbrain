@@ -47,10 +47,12 @@ flowchart LR
   subgraph Z2["Internet"]
     M["Model provider"]
     G["Git remote"]
+    H["Hosted MCP client (Claude web and mobile)"]
   end
   P -- "session cookie (HTTPS outside localhost)" --> E --> S
   PC -- "MCP + owner token" --> E
   A -- "stdio" --> X -- "MCP + role token" --> E
+  H -- "MCP + hosted-chat token, public HTTPS (ADR-0019)" --> E
   S --> DB
   S --> N
   A -- "prompts with what it read, and the brief" --> M
@@ -91,7 +93,7 @@ risks. A version means it is planned there.
 | T8 | The brief sends life data to every agent's model provider | Information disclosure | Changed: the brief now arrives at connect time in `initialize` instructions ([ADR-0014](adr/0014-brief-in-mcp-instructions.md)), so it reaches the provider of every session, not only those that call `brief_get`. It is built only from what the token may read (T1, T12), holds one-line statements within about 400 tokens, and has no domain filter of its own (T17). | partial |
 | T9 | An imported instruction file or ADR carries an injected instruction that becomes a decision | Tampering | `sb model import` creates proposals only, through `memory_propose`; each note records its file in `imported-from` and the proposal's `source`, and nothing is written without approval (tested). A re-run skips items already proposed, matched by source path and content hash through `memory_proposals_find`. The owner still has to read imported text before approving (T19). | done (#138) |
 | T10 | No record of who changed what | Repudiation | Notes: the acting role is the commit author. Proposals keep actor, decider, timestamps and a rejection reason, and the applied commit has the agent as author and an `Approved-By` trailer (#62). Where an approval came from (`cli`) is recorded in `decided_via` (#136). SQLite rows of other tables record no actor yet (audit F9); full audit log in v0.2. | done (notes, proposals), v0.2 |
-| T11 | Someone who can reach the server, through an edge the deployer added, calls it | Spoofing | The server binds to `127.0.0.1`; every request needs a bearer token; Host and Origin allowlists ([ADR-0009](adr/0009-localhost-first-exposure.md)). Web sessions and CSRF defences come with the v0.4 web app. | done (MCP), v0.4 (web) |
+| T11 | Someone who can reach the server, through an edge the deployer added, calls it | Spoofing | The server binds to `127.0.0.1`; every request needs a bearer token; Host and Origin allowlists ([ADR-0009](adr/0009-localhost-first-exposure.md)). Changed: with a public edge for hosted clients ([ADR-0019](adr/0019-public-edge-for-hosted-clients.md)) anyone on the internet reaches `/mcp`, so the token is the only barrier; the edge publishes `/mcp` only. Web sessions and CSRF defences come with the v0.4 web app. | done (MCP), v0.4 (web) |
 | T12 | The brief in `initialize` instructions carries notes the token may not read | Information disclosure | The brief is built only through the credential's notes view; tools and the brief share one filter, and the type checker rejects unfiltered access from tools (#109). A token without `notes:read` gets no brief (tested). | done |
 | T13 | The stdio proxy is configured with the owner token, giving an agent approval rights | Elevation of privilege | `sb mcp` requires `--token-file` and never reads the CLI's `SB_MCP_TOKEN_FILE`, which holds the owner token (tested); approval is not an MCP tool, so even a misconfigured proxy cannot approve ([ADR-0018](adr/0018-stdio-proxy.md)). | done |
 | T14 | An agent with `notes:write` writes an active decision or principle, which every later session receives in its `initialize` instructions (persistent prompt injection) | Tampering | Only the owner can create, change or retire an active model note through the server; agents may write `draft` or `pending` ones (tested). Model folders can also be propose-only (T3). The Git path skips this check (T18). | done |
@@ -105,6 +107,8 @@ risks. A version means it is planned there.
 | T22 | The search index exposes note text outside the vault: SQLite files and their backups hold every note, deleted note text may stay in free pages and the WAL, and BM25 ranking uses statistics from notes the caller cannot see | Information disclosure | Hidden notes never appear in results (tested). The index is derived and rebuilt at each start (#130). Treat the data volume and its backups like the vault itself. The ranking side channel is accepted (see below). | done (filter), accepted (side channel) |
 | T23 | `sb` or the `sb mcp` proxy sends its token in clear text, because `SB_MCP_URL` may be plain `http:` to another host | Information disclosure, spoofing | `sb` and `sb mcp` refuse `http:` unless the host is loopback (`localhost`, `127.0.0.0/8`, `::1`); `https:` is allowed everywhere (tested). The token comes from a file that must be a regular file with a valid token; the CLI warns when other users can read it, refuses redirects, and the proxy never reads the owner's token file (T13). | fixed in #134 |
 | T24 | A leaked role token stays valid indefinitely | Spoofing | Revocation means removing the roster entry and restarting the server. Token expiry, live roster reload and `sb token revoke` are decided in [ADR-0017](adr/0017-harden-credential-roster.md). | open (ADR-0017) |
+| T25 | The hosted-client token leaks from the client provider, which stores it in a way it does not document | Spoofing, information disclosure | The `hosted-chat` role reads only the notes chat needs, has no `notes:write`, finance, approval or check-in scope, and at most proposes model notes (T2, T3); its token is used nowhere else, so revoking it affects nothing else ([ADR-0019](adr/0019-public-edge-for-hosted-clients.md)). Revocation still needs a restart (T24). | open (ADR-0019) |
+| T26 | The public endpoint draws scanning, token guessing or request floods | Denial of service, spoofing | Tokens are random and long, so guessing fails; the edge publishes `/mcp` only, so `/healthz`, `/status` and the inbox routes stay private; the 1 MiB body limit and request timeouts apply. No per-IP rate limit: Funnel cannot filter by source. | open (ADR-0019) |
 
 ## Agentic risks (OWASP ASI)
 
