@@ -53,8 +53,8 @@ flowchart LR
 - **It runs where you are.** A local install on your own computer, or a server install if you want one.
 
 Built today: the MCP server, notes, tasks, finance, the agent skill and the
-session brief. Proposals, `sb inbox` and `sb model import` are merged and ship
-in v0.1.1; the local install comes in v1.0.
+session brief. Proposals, `sb inbox` and `sb model import` arrived in
+v0.1.1; the local install comes in v1.0.
 
 ## Tech stack
 

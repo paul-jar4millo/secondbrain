@@ -505,8 +505,8 @@ covers it. Check this table when a release adds a table or a store.
 | Notes sync state (`notes_sync_state`): a pause survives restarts | `sb-data` | v0.0 | None |
 | Usage metric and weekly check-ins (`usage_events`, `checkins`) | `sb-data`, migration `0011` | v0.1.0 | None |
 | Applied migrations (`__drizzle_migrations`) | `sb-data` | v0.0 | None |
-| Notes search index (`notes_fts` and its FTS5 shadow tables): a copy of the notes' text | `sb-data`, created at runtime, no migration | Unreleased | Derived: rebuilt from the checkout at every start, so losing it loses nothing; it still holds note text, so protect the backup like the notes |
-| Proposals and their decisions (`proposals`) | `sb-data`, migrations `0012` and `0013` | Unreleased (v0.1.1) | None |
+| Notes search index (`notes_fts` and its FTS5 shadow tables): a copy of the notes' text | `sb-data`, created at runtime, no migration | v0.1.1 | Derived: rebuilt from the checkout at every start, so losing it loses nothing; it still holds note text, so protect the backup like the notes |
+| Proposals and their decisions (`proposals`) | `sb-data`, migrations `0012` and `0013` | v0.1.1 | None |
 | Conversations and measurements | `sb-data`, when added | Later | None |
 | Settings and credential roster | `.env`, `credentials.json`, `git-credentials` on the host | v0.0 | Your secret store, **not** the volume backup |
 
