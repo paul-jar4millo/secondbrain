@@ -9,6 +9,11 @@ fixes (see [docs/engineering-practices.md](docs/engineering-practices.md#5-relea
 
 ## [Unreleased]
 
+### Added
+
+- MCP tools have human titles ("List notes", "Record a finance movement"),
+  sent as `title` and `annotations.title`, so clients show readable names.
+
 ## [0.1.1] - 2026-12-05
 
 ### Added

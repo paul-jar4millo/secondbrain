@@ -89,8 +89,14 @@ export function write(hints: {
   });
 }
 
+/**
+ * One MCP tool. `title` is the human name clients show ("List notes"); it is
+ * sent as the tool's `title` and, for clients on the 2025-03-26 protocol, as
+ * `annotations.title`.
+ */
 export function tool<Input>(
   scope: Scope,
+  title: string,
   annotations: ToolAnnotations,
   description: string,
   schema: z.ZodType<Input>,
@@ -104,7 +110,8 @@ export function tool<Input>(
   );
   return {
     scope,
-    annotations,
+    title,
+    annotations: Object.freeze({ ...annotations, title }),
     description,
     inputSchema,
     execute: (input: unknown, credential: Credential) =>
@@ -146,6 +153,7 @@ export function createNoteTools({
     Object.entries({
       notes_list: tool(
         "notes:read",
+        "List notes",
         read,
         "List note paths under a folder prefix, in path order, one page at a time. Pass nextCursor back to get the next page. Notes your token may not see are left out.",
         notesListSchema,
@@ -169,6 +177,7 @@ export function createNoteTools({
       ),
       notes_read: tool(
         "notes:read",
+        "Read a note",
         read,
         "Read one Markdown note by path. Returns its content and hash; pass the hash to notes_write as expectedHash to edit it. A note your token may not see returns NOT_FOUND.",
         notesReadSchema,
@@ -184,6 +193,7 @@ export function createNoteTools({
       ),
       notes_search: tool(
         "notes:read",
+        "Search notes",
         read,
         "Find notes that contain every word of the query, best matches first. Words also match as prefixes and ignore case and accents. Returns paths and short excerpts; read a note with notes_read for its full content.",
         notesSearchSchema,
@@ -198,6 +208,7 @@ export function createNoteTools({
       ),
       notes_write: tool(
         "notes:write",
+        "Write a note",
         write({ destructive: true, idempotent: true }),
         "Create or replace a note and commit it with your role as author. Pass the hash from notes_read as expectedHash, or null to create a new note. On CONFLICT, read the note again, merge your change, and retry. A note with type: decision or type: principle must have status, tags, updated (YYYY-MM-DD) and a one-line decision or principle, or the write fails with VALIDATION_ERROR naming the field. Only the user can make such a note active; write yours with status: draft.",
         notesWriteSchema,
@@ -249,6 +260,7 @@ export function createNoteTools({
       ),
       brief_get: tool(
         "notes:read",
+        "Get the user's model",
         read,
         "Get the user's model: the principles they follow and the decisions they made, newest first, each with its note path. Filter by tags or by a text query; read a note with notes_read to see its reasons. Also lists model notes with invalid front matter, which are left out.",
         briefGetSchema,
@@ -287,6 +299,7 @@ export function createProjectTools({ db }: ToolDependencies): ToolMap {
     Object.entries({
       projects_list: tool(
         "projects:read",
+        "List projects",
         read,
         "List projects, optionally filtered by status, one page at a time. Pass nextCursor back to get the next page.",
         listProjectsSchema,
@@ -294,6 +307,7 @@ export function createProjectTools({ db }: ToolDependencies): ToolMap {
       ),
       projects_get: tool(
         "projects:read",
+        "Get a project",
         read,
         "Get one project by ID, including its current revision for projects_update.",
         getProjectSchema,
@@ -301,6 +315,7 @@ export function createProjectTools({ db }: ToolDependencies): ToolMap {
       ),
       projects_create: tool(
         "projects:write",
+        "Create a project",
         write({ destructive: false, idempotent: false }),
         "Create a project. Each call creates a new one, so do not retry a call that may have succeeded; list projects first.",
         createProjectSchema,
@@ -308,6 +323,7 @@ export function createProjectTools({ db }: ToolDependencies): ToolMap {
       ),
       projects_update: tool(
         "projects:write",
+        "Update a project",
         write({ destructive: true, idempotent: true }),
         "Update a project. Pass its current revision from projects_get or projects_list; on CONFLICT, get it again and retry.",
         updateProjectSchema,
@@ -322,6 +338,7 @@ export function createTaskTools({ db }: ToolDependencies): ToolMap {
     Object.entries({
       tasks_list: tool(
         "tasks:read",
+        "List tasks",
         read,
         "List tasks, optionally filtered, one page at a time. Pass nextCursor back to get the next page.",
         listTasksSchema,
@@ -329,6 +346,7 @@ export function createTaskTools({ db }: ToolDependencies): ToolMap {
       ),
       tasks_get: tool(
         "tasks:read",
+        "Get a task",
         read,
         "Get one task by ID, including its current revision for tasks_update.",
         getTaskSchema,
@@ -336,6 +354,7 @@ export function createTaskTools({ db }: ToolDependencies): ToolMap {
       ),
       tasks_create: tool(
         "tasks:write",
+        "Create a task",
         write({ destructive: false, idempotent: false }),
         "Create a task. Each call creates a new one, so do not retry a call that may have succeeded; list tasks first.",
         createTaskSchema,
@@ -343,6 +362,7 @@ export function createTaskTools({ db }: ToolDependencies): ToolMap {
       ),
       tasks_update: tool(
         "tasks:write",
+        "Update a task",
         write({ destructive: true, idempotent: true }),
         "Update a task, for example to complete it. Pass its current revision from tasks_get or tasks_list; on CONFLICT, get it again and retry.",
         updateTaskSchema,
@@ -362,6 +382,7 @@ export function createStatusTools({
     Object.entries({
       status_get: tool(
         "status:read",
+        "Get service status",
         read,
         "Get service health: notes sync, storage and version. Call it when another tool fails with UNAVAILABLE or SYNC_PAUSED.",
         noArguments,
@@ -369,6 +390,7 @@ export function createStatusTools({
       ),
       checkin_record: tool(
         "checkin:write",
+        "Record the weekly check-in",
         write({ destructive: false, idempotent: false }),
         'Record the owner\'s weekly answer to "did my agents decide my way?", from 1 (not at all) to 5 (always). Owner only; never call it on your own initiative.',
         checkinSchema,
@@ -376,6 +398,7 @@ export function createStatusTools({
       ),
       notes_sync_resume: tool(
         "notes:sync",
+        "Resume notes sync",
         write({ destructive: false, idempotent: true }),
         "Retry notes sync after the owner resolved a Git conflict, and return service status. Owner only.",
         noArguments,

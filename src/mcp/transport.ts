@@ -171,9 +171,9 @@ export async function handleMcp(
   );
   server.setRequestHandler(ListToolsRequestSchema, () => ({
     tools: [...tools].flatMap(
-      ([name, { scope, annotations, description, inputSchema }]) =>
+      ([name, { scope, title, annotations, description, inputSchema }]) =>
         credential.scopes.has(scope)
-          ? [{ name, description, inputSchema, annotations }]
+          ? [{ name, title, description, inputSchema, annotations }]
           : [],
     ),
   }));

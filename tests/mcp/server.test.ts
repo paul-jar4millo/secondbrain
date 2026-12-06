@@ -212,12 +212,23 @@ it("negotiates the protocol and enforces composable scopes on discovery and call
     "memory_propose",
     "memory_proposals_find",
   ]);
+  const listed = (await owner.listTools()).tools;
+  // Clients show a human name, so every tool has its own title, sent both
+  // as `title` and as `annotations.title` for older clients.
+  const titles = listed.map(({ title }) => title);
+  expect(titles.every((title) => typeof title === "string" && title)).toBe(
+    true,
+  );
+  expect(new Set(titles).size).toBe(titles.length);
+  for (const { title, annotations } of listed) {
+    expect(annotations?.title).toBe(title);
+  }
+  expect(listed.find(({ name }) => name === "notes_list")?.title).toBe(
+    "List notes",
+  );
   // Clients decide what needs confirmation from these hints.
   const hints = Object.fromEntries(
-    (await owner.listTools()).tools.map(({ name, annotations }) => [
-      name,
-      annotations,
-    ]),
+    listed.map(({ name, annotations }) => [name, annotations]),
   );
   for (const name of [
     "notes_read",
@@ -225,7 +236,11 @@ it("negotiates the protocol and enforces composable scopes on discovery and call
     "status_get",
     "finance_accounts",
   ]) {
-    expect(hints[name]).toEqual({ readOnlyHint: true, openWorldHint: false });
+    expect(hints[name]).toMatchObject({
+      readOnlyHint: true,
+      openWorldHint: false,
+    });
+    expect(hints[name]).not.toHaveProperty("destructiveHint");
   }
   expect(hints.notes_write).toMatchObject({
     readOnlyHint: false,
