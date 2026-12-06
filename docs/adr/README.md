@@ -40,6 +40,7 @@ why a path was left, and their numbers stay valid references.
 | [0016](0016-in-process-modules.md) | Add domains as in-process modules enabled in configuration | Accepted |
 | [0017](0017-harden-credential-roster.md) | Harden the credential roster instead of adopting OAuth | Accepted |
 | [0018](0018-stdio-proxy.md) | Reach the server over stdio through a versioned sb mcp proxy | Accepted |
+| [0019](0019-public-edge-for-hosted-clients.md) | Reach hosted MCP clients through a public HTTPS edge with a static role token | Proposed |
 
 ### Superseded or deferred
 
