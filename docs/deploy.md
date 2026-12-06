@@ -144,16 +144,13 @@ Whatever edge you use:
   and the header `Authorization: Bearer <token>`. Never put the token in the
   URL. Add it from the web or desktop app; the phone app then uses it.
 
-Example with Tailscale Funnel on the Docker host (not yet tested; check
-`tailscale funnel --help` for how `--set-path` maps the path):
+Any edge that serves HTTPS on a public name and can publish a single path
+works: a reverse proxy with a port forward, a tunnel service, or a small
+server in front. If it can filter by source IP, allow only the provider's
+published egress range as a second layer.
 
-```sh
-tailscale funnel --bg --set-path /mcp http://127.0.0.1:8787/mcp
-tailscale funnel status
-```
-
-Check from outside your network that `https://<name>.<tailnet>.ts.net/mcp`
-answers `401` without a token and that `/healthz` is not published. To revoke
+Check from outside your network that `https://<public-host>/mcp` answers
+`401` without a token and that `/healthz` is not reachable. To revoke
 the token, remove the role from the roster and restart the server.
 
 ## Protecting the notes remote
