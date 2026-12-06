@@ -69,6 +69,9 @@ needs the user's confirmation: reads have `readOnlyHint`; writes state
 `destructiveHint` (it can replace or end existing data) and `idempotentHint`
 (a retry with the same revision or idempotency key has no further effect).
 They are hints for clients; the server enforces scopes and path rules.
+Each tool also has a human `title` ("List notes"), sent as the tool's
+`title` and as `annotations.title` for older clients, so a client can show
+readable names next to the read-only and write groups.
 
 <!-- tools:start -->
 | Tool | Scope | What it does |
