@@ -21,15 +21,14 @@ options considered, and the consequences. Format: [MADR](https://adr.github.io/m
 
 ## Index
 
+Superseded and deferred ADRs are kept, never deleted: they record
+why a path was left, and their numbers stay valid references.
+
+### Accepted or proposed
+
 | ADR | Decision | Status |
 | --- | --- | --- |
 | [0001](0001-hybrid-storage.md) | Notes in Git, structured data in SQLite | Accepted |
-| [0002](0002-agents-over-acp.md) | Run agents through ACP, Claude Code first | Superseded by ADR-0011 |
-| [0003](0003-private-pwa-over-tailnet.md) | Own PWA on the tailnet instead of remote MCP connectors | Superseded by ADR-0009 |
-| [0004](0004-policy-engine.md) | Govern agent actions with per-role policies: auto, propose, deny | Superseded by ADR-0012 |
-| [0005](0005-web-stack.md) | Web stack: React, Vite, PWA plugin, assistant-ui; server stays on Node 24 | Deferred to v0.4 |
-| [0006](0006-governance-layer-not-notes-app.md) | Build the agent governance layer, not a notes app | Superseded by ADR-0008 |
-| [0007](0007-chat-session-lifecycle.md) | Keep long-lived ACP chat sessions with session/resume and SQLite replay fallback | Superseded by ADR-0011 |
 | [0008](0008-model-of-you.md) | Position SecondBrain as a model of the owner that every agent can ask | Accepted |
 | [0009](0009-localhost-first-exposure.md) | Bind to localhost and leave network exposure to the deployer | Accepted |
 | [0010](0010-provider-neutral-agents.md) | Keep the core provider-neutral, with optional per-agent adapters | Accepted; sandbox part superseded by ADR-0011 |
@@ -41,6 +40,17 @@ options considered, and the consequences. Format: [MADR](https://adr.github.io/m
 | [0016](0016-in-process-modules.md) | Add domains as in-process modules enabled in configuration | Accepted |
 | [0017](0017-harden-credential-roster.md) | Harden the credential roster instead of adopting OAuth | Accepted |
 | [0018](0018-stdio-proxy.md) | Reach the server over stdio through a versioned sb mcp proxy | Accepted |
+
+### Superseded or deferred
+
+| ADR | Decision | Status |
+| --- | --- | --- |
+| [0002](0002-agents-over-acp.md) | Run agents through ACP, Claude Code first | Superseded by ADR-0011 |
+| [0003](0003-private-pwa-over-tailnet.md) | Own PWA on the tailnet instead of remote MCP connectors | Superseded by ADR-0009 |
+| [0004](0004-policy-engine.md) | Govern agent actions with per-role policies: auto, propose, deny | Superseded by ADR-0012 |
+| [0005](0005-web-stack.md) | Web stack: React, Vite, PWA plugin, assistant-ui; server stays on Node 24 | Deferred to v0.4 |
+| [0006](0006-governance-layer-not-notes-app.md) | Build the agent governance layer, not a notes app | Superseded by ADR-0008 |
+| [0007](0007-chat-session-lifecycle.md) | Keep long-lived ACP chat sessions with session/resume and SQLite replay fallback | Superseded by ADR-0011 |
 
 ## Template
 

@@ -124,7 +124,7 @@ the next one starts.
 
 - v0.1.0: Decision and principle notes with a schema, including a status: active, superseded or revisited (#61).
 - v0.1.0: Session brief: a short brief per credential in the MCP `initialize` instructions, plus `brief_get` and memory search for detail (#66, [ADR-0014](adr/0014-brief-in-mcp-instructions.md)).
-- v0.1.0: `sb mcp` stdio proxy that forwards the whole protocol, so the brief reaches stdio clients and host-specific bridges go away (#113, [ADR-0018](adr/0018-stdio-proxy.md)). The current host bridge drops `initialize`, so without it the brief would not arrive.
+- v0.1.0: `sb mcp` stdio proxy that forwards the whole protocol, so the brief reaches stdio clients and host-specific bridges go away (#113, [ADR-0018](adr/0018-stdio-proxy.md)). It replaced a host bridge that dropped `initialize`, so the brief did not arrive.
 - v0.1.0: Real usage metric and weekly `sb checkin` score (#67), so adoption is measured from the first slice.
 - v0.1.1: Proposals, `memory_propose`, and approve or reject with a revision check (#62).
 - v0.1.1: `sb inbox` to approve or reject proposals; approval is never an MCP tool (#63). In-session approval through MCP elicitation comes later as a fast path.
