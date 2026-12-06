@@ -9,6 +9,8 @@ fixes (see [docs/engineering-practices.md](docs/engineering-practices.md#5-relea
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-05
+
 ### Added
 
 - `sb inbox` (#63): the owner lists proposals with a diff against the
@@ -225,7 +227,8 @@ Baseline release: what runs in production since 2026-11-24.
 - Roadmap, C4 architecture, ADRs 0001 to 0005, threat model and engineering
   practices documentation.
 
-[Unreleased]: https://github.com/paul-jar4millo/secondbrain/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/paul-jar4millo/secondbrain/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/paul-jar4millo/secondbrain/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/paul-jar4millo/secondbrain/compare/v0.0.2...v0.1.0
 [0.0.2]: https://github.com/paul-jar4millo/secondbrain/compare/v0.0.1...v0.0.2
 [0.0.1]: https://github.com/paul-jar4millo/secondbrain/releases/tag/v0.0.1
