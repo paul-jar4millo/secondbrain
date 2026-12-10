@@ -696,11 +696,17 @@ describe("NotesStore", () => {
       return fetch.call(this, remote);
     });
     const sync = store.syncOnce();
-    const started = Date.now();
+    let syncSettled = false;
+    void sync.finally(() => {
+      syncSettled = true;
+    });
+    // The fetch cannot finish before release(), so these complete only if
+    // they do not wait on it. No wall-clock limit: spawning Git is slow on
+    // Windows, and a timing threshold there fails without any regression.
     expect((await store.read("fast.md")).content).toBe("Local\n");
     expect(await store.list()).toContain("fast.md");
     await store.write("during.md", "Written during the fetch\n", { author });
-    expect(Date.now() - started).toBeLessThan(500);
+    expect(syncSettled).toBe(false);
     release();
     expect((await sync).status).toBe("ok");
     expect(await git(other, "ls-remote", "origin", "main")).toContain(
