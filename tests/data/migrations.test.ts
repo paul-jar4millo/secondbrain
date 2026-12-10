@@ -65,7 +65,7 @@ test.each([
           .prepare("SELECT count(*) FROM __drizzle_migrations")
           .pluck()
           .get(),
-      ).toBe(14);
+      ).toBe(15);
       expect(db.$client.pragma("foreign_keys", { simple: true })).toBe(1);
       expect(getProject(db, { id: 1 })).toMatchObject({ title: "Parent" });
       expect(getTask(db, { id: 1 })).toMatchObject({
@@ -139,6 +139,39 @@ test("keeps proposals and usage events through 0013", () => {
     expect(
       db.$client.prepare("SELECT count(*) FROM usage_events").pluck().get(),
     ).toBe(2);
+  } finally {
+    db.$client.close();
+  }
+});
+
+test("keeps proposals through 0014 and ties from_path to move proposals", () => {
+  const filename = join(directory, "old-0013.sqlite");
+  const old = openDatabase(filename, {
+    migrationsFolder: migrationsThrough(14),
+  });
+  old.$client.exec(`
+    INSERT INTO proposals (id, kind, path, markdown, status, actor,
+      author_name, author_email, created_at)
+      VALUES ('p1', 'note', 'a.md', 'Text', 'pending', 'coding',
+        'Agent', 'agent@example.invalid', 1);
+  `);
+  old.$client.close();
+
+  const db = openDatabase(filename);
+  try {
+    expect(db.$client.prepare("SELECT * FROM proposals").get()).toMatchObject({
+      id: "p1",
+      kind: "note",
+      from_path: null,
+    });
+    const insert = db.$client.prepare(`
+      INSERT INTO proposals (id, kind, path, from_path, markdown, status,
+        actor, author_name, author_email, created_at)
+        VALUES (?, ?, 'b.md', ?, 'Text', 'pending', 'coding', 'Agent',
+          'agent@example.invalid', 1)`);
+    insert.run("p2", "move", "a.md");
+    expect(() => insert.run("p3", "move", null)).toThrow();
+    expect(() => insert.run("p4", "note", "a.md")).toThrow();
   } finally {
     db.$client.close();
   }

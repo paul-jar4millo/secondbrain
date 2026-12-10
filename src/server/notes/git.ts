@@ -221,9 +221,9 @@ export class NotesGit {
     return files === `${path}\0`;
   }
 
-  /** Records that `path` is about to change while HEAD is `head`. */
-  async beginWrite(path: string, head: string): Promise<void> {
-    await writeFile(this.#pendingFile(), JSON.stringify({ path, head }));
+  /** Records that `paths` are about to change while HEAD is `head`. */
+  async beginWrite(paths: readonly string[], head: string): Promise<void> {
+    await writeFile(this.#pendingFile(), JSON.stringify({ paths, head }));
   }
 
   async endWrite(): Promise<void> {
@@ -244,24 +244,30 @@ export class NotesGit {
     );
     if (pending === null) return;
     try {
-      const { path, head } = JSON.parse(pending) as {
-        path: string;
+      // `path` is the format before moves (ADR-0020) wrote `paths`.
+      const record = JSON.parse(pending) as {
+        path?: string;
+        paths?: string[];
         head: string;
       };
-      if ((await this.head()) !== head) {
-        await this.run(["reset", "-q", "--", path]);
-      } else if (await this.run(["ls-tree", "-z", "HEAD", "--", path])) {
-        await this.run(["checkout", "HEAD", "--", path]);
-      } else {
-        await this.run([
-          "rm",
-          "-q",
-          "--cached",
-          "--ignore-unmatch",
-          "--",
-          path,
-        ]);
-        await rm(join(this.root, path), { force: true });
+      const paths = record.paths ?? (record.path ? [record.path] : []);
+      const landed = (await this.head()) !== record.head;
+      for (const path of paths) {
+        if (landed) {
+          await this.run(["reset", "-q", "--", path]);
+        } else if (await this.run(["ls-tree", "-z", "HEAD", "--", path])) {
+          await this.run(["checkout", "HEAD", "--", path]);
+        } else {
+          await this.run([
+            "rm",
+            "-q",
+            "--cached",
+            "--ignore-unmatch",
+            "--",
+            path,
+          ]);
+          await rm(join(this.root, path), { force: true });
+        }
       }
       await this.endWrite();
     } catch (error) {

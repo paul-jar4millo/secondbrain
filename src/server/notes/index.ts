@@ -1,6 +1,6 @@
 /** Stores Markdown notes in a Git working copy and synchronizes its branch. */
 import { createHash } from "node:crypto";
-import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import type { Database } from "../data/db.js";
 import {
@@ -101,6 +101,13 @@ export type ScopedNotes = Pick<
   NotesStore,
   "view" | "resume" | "conflictingPaths"
 >;
+
+export interface MoveOptions {
+  author: GitIdentity;
+  /** The source's revision; the move fails if it changed. */
+  expectedRevision: string;
+  message?: string;
+}
 
 export interface DeleteOptions {
   author: GitIdentity;
@@ -208,6 +215,8 @@ export interface ProposalTarget {
   path: string;
   /** The content revision the commit must leave at `path`. */
   revision: string;
+  /** For a move: the source, which the commit must have removed. */
+  fromPath?: string | null;
   author: GitIdentity;
 }
 
@@ -401,7 +410,9 @@ export class NotesStore {
             committerEmail === this.#committer.email &&
             authorName === target.author.name &&
             authorEmail === target.author.email &&
-            (await this.#revisionAt(oid, target.path)) === target.revision;
+            (await this.#revisionAt(oid, target.path)) === target.revision &&
+            (!target.fromPath ||
+              (await this.#revisionAt(oid, target.fromPath)) === null);
           // Newest first: the first genuine commit for an id wins.
           // The server wrote these trailers itself, so they can be trusted.
           if (genuine)
@@ -538,6 +549,83 @@ export class NotesStore {
       );
       await this.#index?.refresh();
       return { ...noteFrom(path, bytes), commitOid };
+    });
+  }
+
+  /**
+   * Moves a note in one commit that changes nothing else, so Git's rename
+   * detection keeps its history (`git log --follow`, ADR-0020). For trusted
+   * code only: approval of a move proposal. Fails with RevisionConflictError
+   * when the source changed or the destination exists.
+   */
+  move(
+    fromInput: string,
+    toInput: string,
+    options: MoveOptions,
+  ): Promise<{ commitOid: string }> {
+    return this.#syncBeforeFirstWrite(async () => {
+      const from = normalizeNotePath(fromInput);
+      const to = normalizeNotePath(toInput);
+      if (from.toLowerCase() === to.toLowerCase())
+        throw new InvalidNotePathError(to);
+      if (this.#state.status === "conflict") throw new SyncPausedError();
+      const source = await noteFilename(this.#root, from);
+      const target = await noteFilename(this.#root, to);
+      await this.#ready();
+      const previous = await readFile(source).catch((error: unknown) => {
+        if (isMissing(error)) return null;
+        throw error;
+      });
+      if (previous !== null && !(await this.#git.isTracked(from)))
+        throw new InvalidNotePathError(from);
+      const revision = previous === null ? null : revisionOf(previous);
+      if (revision !== options.expectedRevision)
+        throw new RevisionConflictError(
+          from,
+          options.expectedRevision,
+          revision,
+        );
+      const existing = await readFile(target).catch((error: unknown) => {
+        if (isMissing(error)) return null;
+        throw error;
+      });
+      if (existing !== null)
+        throw new RevisionConflictError(to, null, revisionOf(existing));
+
+      const head = await this.#git.head();
+      await this.#git.beginWrite([from, to], head);
+      try {
+        await mkdir(dirname(target), { recursive: true });
+        await rename(source, target);
+        await this.#git.run(["add", "--", from, to]);
+        await this.#git.run(
+          [
+            "commit",
+            "--no-gpg-sign",
+            "-m",
+            options.message ?? `Move note ${from} to ${to}`,
+          ],
+          options.author,
+        );
+      } catch (error) {
+        try {
+          await this.#git.recover();
+        } catch (recoveryError) {
+          if (recoveryError instanceof CheckoutError)
+            this.#block(recoveryError);
+          throw new AggregateError(
+            [error, recoveryError],
+            `Could not restore ${from} after a failed move`,
+          );
+        }
+        const landed = await this.#git.head();
+        if (landed === head) throw error;
+        await this.#index?.refresh();
+        return { commitOid: landed };
+      }
+      await this.#git.endWrite();
+      await this.#index?.refresh();
+      return { commitOid: await this.#git.head() };
     });
   }
 
@@ -1096,7 +1184,7 @@ export class NotesStore {
     if (next !== null && previous?.equals(next)) return null;
 
     const head = await this.#git.head();
-    await this.#git.beginWrite(path, head);
+    await this.#git.beginWrite([path], head);
     try {
       if (next === null) {
         await unlink(filename);

@@ -8,13 +8,13 @@ import {
 } from "drizzle-orm/sqlite-core";
 import { nonblankTextCheck, textCheck, timestampCheck } from "./constraints.js";
 
-export const proposalKinds = ["decision", "principle", "note"] as const;
+export const proposalKinds = ["decision", "principle", "note", "move"] as const;
 export const proposalStatuses = ["pending", "applied", "rejected"] as const;
 
 export type ProposalStatus = (typeof proposalStatuses)[number];
 
 /**
- * A change to a note that an agent proposed and only the owner can apply
+ * A change to a note, or a move of one (ADR-0020), that an agent proposed and only the owner can apply
  * (#62). Rows are never deleted: a rejected proposal keeps its reason for
  * audit. The note itself lives in Git; `commit_oid` links an applied row to
  * the commit whose `Proposal-Id` trailer names it.
@@ -25,7 +25,10 @@ export const proposals = sqliteTable(
     /** Random UUID: it stays unique even if the database is restored. */
     id: text().primaryKey(),
     kind: text({ enum: proposalKinds }).notNull(),
+    /** Where the note is now: the path to change, or the destination of a move. */
     path: text().notNull(),
+    /** The source of a `move` (ADR-0020); null for every other kind. */
+    fromPath: text("from_path"),
     markdown: text().notNull(),
     /** The owner's edited text, saved before the approval commit (#63). */
     appliedMarkdown: text("applied_markdown"),
@@ -50,7 +53,11 @@ export const proposals = sqliteTable(
   (table) => [
     check(
       "proposals_kind",
-      sql`${table.kind} IN ('decision', 'principle', 'note')`,
+      sql`${table.kind} IN ('decision', 'principle', 'note', 'move')`,
+    ),
+    check(
+      "proposals_from_path",
+      sql`(${table.kind} = 'move') = (${table.fromPath} IS NOT NULL AND ${nonblankTextCheck(table.fromPath)})`,
     ),
     check(
       "proposals_status",

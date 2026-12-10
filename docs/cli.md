@@ -88,6 +88,11 @@ proposal marked `STALE` was made against an older version of the note;
 approving it fails with `CONFLICT`, so reject it or ask the agent for a new
 one. A rejected proposal stays in the inbox history with its reason.
 
+A move (`notes_move`) shows as `move  <from> -> <to>` with no diff: the
+content does not change. Approving it commits one rename, so the note keeps
+its history. The new folder's path rules apply from then on, so review a
+move like a permission change. A move cannot be approved with `--file`.
+
 ## Import decisions and rules: `sb model import`
 
 ```sh

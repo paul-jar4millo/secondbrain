@@ -41,6 +41,7 @@ why a path was left, and their numbers stay valid references.
 | [0017](0017-harden-credential-roster.md) | Harden the credential roster instead of adopting OAuth | Accepted |
 | [0018](0018-stdio-proxy.md) | Reach the server over stdio through a versioned sb mcp proxy | Accepted |
 | [0019](0019-public-edge-for-hosted-clients.md) | Support hosted MCP clients through a public HTTPS edge with a narrow static token | Proposed |
+| [0020](0020-propose-note-moves.md) | Move notes only through proposals, as one Git rename | Proposed |
 
 ### Superseded or deferred
 

@@ -64,16 +64,22 @@ function iso(at: number | null) {
   return at === null ? null : new Date(at).toISOString();
 }
 
-/** A proposal with the note it would change, for a readable diff. */
+/**
+ * A proposal with the note it would change, for a readable diff. For a move
+ * (ADR-0020) that is the source, whose revision the move was made against.
+ */
 async function present(notes: InboxNotes, row: Proposal) {
-  const current = await notes.read(row.path).catch((error: unknown) => {
-    if (isMissing(error)) return null;
-    throw error;
-  });
+  const current = await notes
+    .read(row.fromPath ?? row.path)
+    .catch((error: unknown) => {
+      if (isMissing(error)) return null;
+      throw error;
+    });
   return {
     id: row.id,
     kind: row.kind,
     path: row.path,
+    fromPath: row.fromPath,
     status: row.status,
     actor: row.actor,
     source: row.source,

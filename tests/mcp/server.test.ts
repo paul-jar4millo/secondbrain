@@ -211,6 +211,7 @@ it("negotiates the protocol and enforces composable scopes on discovery and call
     "finance_movements",
     "finance_record_movement",
     "memory_propose",
+    "notes_move",
     "memory_proposals_find",
   ]);
   const listed = (await owner.listTools()).tools;
@@ -263,6 +264,11 @@ it("negotiates the protocol and enforces composable scopes on discovery and call
     idempotentHint: true,
   });
   expect(hints.finance_close_account).toMatchObject({ destructiveHint: true });
+  // A move only proposes; the owner applies it outside MCP (ADR-0020).
+  expect(hints.notes_move).toMatchObject({
+    destructiveHint: false,
+    idempotentHint: false,
+  });
   expect((await reader.listTools()).tools.map(({ name }) => name)).toEqual([
     "notes_list",
     "notes_read",

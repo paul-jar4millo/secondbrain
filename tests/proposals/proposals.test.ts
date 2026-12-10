@@ -315,6 +315,7 @@ it("reconciles a crash between the commit and the row update on boot", async () 
   // The process dies after Git committed and before SQLite was updated.
   const crashing = {
     findProposalCommits: notes.findProposalCommits.bind(notes),
+    move: notes.move.bind(notes),
     writeWithCommit: async (
       ...args: Parameters<NotesStore["writeWithCommit"]>
     ) => {
