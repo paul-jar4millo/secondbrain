@@ -80,6 +80,7 @@ readable names next to the read-only and write groups.
 | `notes_read` | `notes:read` | Read a note and its hash; note path rules apply |
 | `notes_search` | `notes:read` | Ranked search (SQLite FTS5, BM25) for notes containing every query word, as prefixes, ignoring case and accents; note path rules apply before the limit |
 | `notes_write` | `notes:write` | Write a note with its current hash; note path rules apply |
+| `notes_append` | `notes:write` | Add text to the end of a note, or create it, without a hash; note path rules apply |
 | `brief_get` | `notes:read` | The user's decisions and principles, filtered by tags or a query; lists invalid model notes |
 | `notes_sync_resume` | `notes:sync` | Retry notes sync after a conflict; owner only |
 | `projects_list` | `projects:read` | List projects |
@@ -125,10 +126,11 @@ path prefixes ([ADR-0012](adr/0012-path-effects.md)):
   covers `02-domains/health/x.md`, not `02-domains/healthcare/x.md`.
 - With `notesInclude`, the credential sees only those prefixes. A path in
   `notesExclude` is hidden even when it is also included.
-- A hidden note behaves like a missing one: `notes_read` and `notes_write`
-  return `NOT_FOUND`, and `notes_list` and `notes_search` leave it out.
+- A hidden note behaves like a missing one: `notes_read`, `notes_write` and
+  `notes_append` return `NOT_FOUND`, and `notes_list` and `notes_search` leave it out.
 - `notesPropose` lists prefixes the credential may change only through
-  `memory_propose`: `notes_write` there returns `FORBIDDEN`. List the model
+  `memory_propose`: `notes_write` and `notes_append` there return
+  `FORBIDDEN`. List the model
   folders here for agent tokens, such as `01-core/`, so no agent writes a
   decision or principle without the owner's approval.
 - The `owner` credential cannot have rules; it always sees every note.

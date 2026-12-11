@@ -47,6 +47,7 @@ import {
 import { BRIEF_GET_CHARS, loadModel } from "./brief.js";
 import {
   briefGetSchema,
+  notesAppendSchema,
   notesListSchema,
   notesReadSchema,
   notesSearchSchema,
@@ -139,6 +140,38 @@ export function notesView(
   return configuredNotes(notes).view(notesVisible, notesProposeOnly);
 }
 
+/**
+ * Strict on write: an invalid decision or principle never reaches the vault
+ * through the server. Only the owner changes the model (ADR-0008): an active
+ * decision or principle reaches every session's instructions, so an agent may
+ * not create, change or retire one. Drafts are allowed. `current` is the note
+ * before the change, or `null` for a new note.
+ */
+function checkModelChange(
+  markdown: string,
+  current: string | null,
+  credential: Credential,
+): void {
+  const model = parseModelNote(markdown);
+  if (!model.ok) {
+    throw new DataError(
+      "VALIDATION_ERROR",
+      `Invalid decision or principle front matter:\n${model.issues}`,
+    );
+  }
+  if (isOwner(credential)) return;
+  const before = current === null ? null : parseModelNote(current);
+  if (
+    model.note?.status === "active" ||
+    (before?.ok && before.note?.status === "active")
+  ) {
+    throw new DataError(
+      "FORBIDDEN",
+      "Only the owner can create, change or retire an active decision or principle. Write it with status: draft for the owner to review.",
+    );
+  }
+}
+
 /** Notes and the model of the owner: decisions and principles (core). */
 export function createNoteTools({
   notes,
@@ -213,44 +246,43 @@ export function createNoteTools({
         "Create or replace a note and commit it with your role as author. Pass the hash from notes_read as expectedHash, or null to create a new note. On CONFLICT, read the note again, merge your change, and retry. A note with type: decision or type: principle must have status, tags, updated (YYYY-MM-DD) and a one-line decision or principle, or the write fails with VALIDATION_ERROR naming the field. Only the user can make such a note active; write yours with status: draft.",
         notesWriteSchema,
         async ({ path, markdown, expectedHash }, credential) => {
-          // Strict on write: an invalid decision or principle never reaches
-          // the vault through the server.
-          const model = parseModelNote(markdown);
-          if (!model.ok) {
-            throw new DataError(
-              "VALIDATION_ERROR",
-              `Invalid decision or principle front matter:\n${model.issues}`,
-            );
-          }
-          // Only the owner changes the model (ADR-0008): an active decision
-          // or principle reaches every session's instructions, so an agent
-          // may not create, change or retire one. Drafts are allowed.
-          if (!isOwner(credential)) {
-            const current = await notesFor(credential)
-              .read(path)
-              .then(({ content }) => parseModelNote(content))
-              .catch((error: unknown) => {
-                // A new note has no current version; any other failure
-                // must stop the write (fail closed).
-                if ((error as { code?: unknown })?.code === "ENOENT")
-                  return null;
-                throw error;
-              });
-            if (
-              model.note?.status === "active" ||
-              (current?.ok && current.note?.status === "active")
-            ) {
-              throw new DataError(
-                "FORBIDDEN",
-                "Only the owner can create, change or retire an active decision or principle. Write it with status: draft for the owner to review.",
-              );
-            }
-          }
+          const current = isOwner(credential)
+            ? null
+            : await notesFor(credential)
+                .read(path)
+                .then(({ content }) => content)
+                .catch((error: unknown) => {
+                  // A new note has no current version; any other failure
+                  // must stop the write (fail closed).
+                  if ((error as { code?: unknown })?.code === "ENOENT")
+                    return null;
+                  throw error;
+                });
+          checkModelChange(markdown, current, credential);
           const note = await notesFor(credential).writeWithCommit(
             path,
             markdown,
             { author: credential.gitAuthor, expectedRevision: expectedHash },
           );
+          return {
+            path: note.path,
+            hash: note.revision,
+            commitOid: note.commitOid,
+          };
+        },
+      ),
+      notes_append: tool(
+        "notes:write",
+        "Append to a note",
+        write({ destructive: false, idempotent: false }),
+        "Add text to the end of a note, or create the note, and commit it with your role as author. Send only the new text: no hash is needed, the server adds it to the latest version, and a newline is added first if the note lacks one. Use it for logs and lists that only grow, instead of rewriting the whole note with notes_write. Each call adds the text again, so do not retry a call that succeeded. Rules for decision and principle notes are the same as for notes_write.",
+        notesAppendSchema,
+        async ({ path, text }, credential) => {
+          const note = await notesFor(credential).appendWithCommit(path, text, {
+            author: credential.gitAuthor,
+            check: (next, previous) =>
+              checkModelChange(next, previous, credential),
+          });
           return {
             path: note.path,
             hash: note.revision,
