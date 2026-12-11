@@ -256,6 +256,15 @@ docker compose up -d
   `notesPropose` rules ([note path rules](mcp.md#note-path-rules)), so they
   propose decisions instead of writing them.
 
+### Upgrading to v0.1.3
+
+- Back up `sb-data` first: migration `0014` adds the `move` proposal kind
+  and the `from_path` column, for `notes_move`.
+- Nothing changes in the roster: agents with `memory:propose` get
+  `notes_move`.
+- To roll back to v0.1.2, reject pending moves with `sb inbox` first; v0.1.2
+  runs on the new schema but cannot approve a move.
+
 ## Rollback
 
 Set `SB_IMAGE` back to the previous version and run `docker compose up -d`.
@@ -506,7 +515,7 @@ covers it. Check this table when a release adds a table or a store.
 | Usage metric and weekly check-ins (`usage_events`, `checkins`) | `sb-data`, migration `0011` | v0.1.0 | None |
 | Applied migrations (`__drizzle_migrations`) | `sb-data` | v0.0 | None |
 | Notes search index (`notes_fts` and its FTS5 shadow tables): a copy of the notes' text | `sb-data`, created at runtime, no migration | v0.1.1 | Derived: rebuilt from the checkout at every start, so losing it loses nothing; it still holds note text, so protect the backup like the notes |
-| Proposals and their decisions (`proposals`) | `sb-data`, migrations `0012` and `0013` | v0.1.1 | None |
+| Proposals and their decisions (`proposals`) | `sb-data`, migrations `0012`, `0013` and `0014` | v0.1.1 (moves: v0.1.3) | None |
 | Conversations and measurements | `sb-data`, when added | Later | None |
 | Settings and credential roster | `.env`, `credentials.json`, `git-credentials` on the host | v0.0 | Your secret store, **not** the volume backup |
 
