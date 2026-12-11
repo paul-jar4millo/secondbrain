@@ -76,6 +76,19 @@ export interface NotesView {
     content: string,
     options: Omit<WriteOptions, "visible">,
   ): Promise<Note & { commitOid: string | null }>;
+  appendWithCommit(
+    path: string,
+    text: string,
+    options: Omit<AppendOptions, "visible">,
+  ): Promise<Note & { commitOid: string | null }>;
+}
+
+export interface AppendOptions extends Omit<WriteOptions, "expectedRevision"> {
+  /**
+   * Runs under the write lock with the note as it will be and as it was
+   * (`null` for a new note); throw to stop the append.
+   */
+  check?: (next: string, previous: string | null) => void | Promise<void>;
 }
 
 /**
@@ -328,6 +341,12 @@ export class NotesStore {
           visible,
           proposeOnly,
         }),
+      appendWithCommit: (path, text, options) =>
+        this.appendWithCommit(path, text, {
+          ...options,
+          visible,
+          proposeOnly,
+        }),
     };
   }
 
@@ -467,6 +486,55 @@ export class NotesStore {
         bytes,
         options,
         options.message ?? `Update note ${path}`,
+      );
+      await this.#index?.refresh();
+      return { ...noteFrom(path, bytes), commitOid };
+    });
+  }
+
+  /**
+   * Adds `text` to the end of a note, or creates it, in one commit. The
+   * server reads and writes under one lock, so callers send only the new
+   * text and no hash: two appends never overwrite each other. A missing
+   * final newline is added before the text.
+   */
+  appendWithCommit(
+    input: string,
+    text: string,
+    options: AppendOptions,
+  ): Promise<Note & { commitOid: string | null }> {
+    return this.#syncBeforeFirstWrite(async () => {
+      const path = normalizeNotePath(input);
+      if (!(options.visible ?? everyNote)(path)) throw hiddenNote();
+      if (options.proposeOnly?.(path)) throw new ProposalRequiredError();
+      if (this.#state.status === "conflict") throw new SyncPausedError();
+      const filename = await noteFilename(this.#root, path);
+      const previous = await readFile(filename).catch((error: unknown) => {
+        if (isMissing(error)) return null;
+        throw error;
+      });
+      const separator =
+        previous === null || previous.length === 0 || previous.at(-1) === 0x0a
+          ? ""
+          : "\n";
+      const bytes = Buffer.concat([
+        previous ?? Buffer.alloc(0),
+        Buffer.from(separator + text, "utf8"),
+      ]);
+      await options.check?.(
+        bytes.toString("utf8"),
+        previous?.toString("utf8") ?? null,
+      );
+      // #mutate checks that the checkout is clean and the file is still the
+      // one read above, so the append never lands on a dirty base.
+      const commitOid = await this.#mutate(
+        path,
+        bytes,
+        {
+          ...options,
+          expectedRevision: previous === null ? null : revisionOf(previous),
+        },
+        options.message ?? `Append to note ${path}`,
       );
       await this.#index?.refresh();
       return { ...noteFrom(path, bytes), commitOid };

@@ -188,6 +188,7 @@ it("negotiates the protocol and enforces composable scopes on discovery and call
     "notes_read",
     "notes_search",
     "notes_write",
+    "notes_append",
     "brief_get",
     "projects_list",
     "projects_get",
@@ -246,6 +247,12 @@ it("negotiates the protocol and enforces composable scopes on discovery and call
     readOnlyHint: false,
     destructiveHint: true,
     idempotentHint: true,
+  });
+  // A repeated append adds the text twice, so it is not idempotent.
+  expect(hints.notes_append).toMatchObject({
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: false,
   });
   expect(hints.tasks_create).toMatchObject({
     destructiveHint: false,
@@ -968,6 +975,104 @@ const modelNote = (
   extra = "",
 ) =>
   `---\ntype: ${type}\nstatus: active\ntags: [database]\nupdated: 2026-12-03\n${type}: ${statement}\n${extra}---\n\n## Why\n- Synthetic reason\n`;
+
+it("appends to a note without a hash and keeps concurrent appends", async () => {
+  await start();
+  const client = await connect();
+  // A missing final newline is added before the text.
+  await call(client, "notes_write", {
+    path: "logs/english.md",
+    markdown: "| Wrong | Right |\n| --- | --- |",
+    expectedHash: null,
+  });
+  const appended = await call(client, "notes_append", {
+    path: "logs/english.md",
+    text: "| a problem usage | a usage problem |\n",
+  });
+  const expected =
+    "| Wrong | Right |\n| --- | --- |\n| a problem usage | a usage problem |\n";
+  expect(appended).toEqual({
+    path: "logs/english.md",
+    hash: sha256(expected),
+    commitOid: git(notes, "rev-parse", "HEAD"),
+  });
+  expect(git(notes, "show", "-s", "--format=%s")).toBe(
+    "Append to note logs/english.md",
+  );
+
+  // Appends never overwrite each other: both rows land, one commit each.
+  const before = git(notes, "rev-parse", "HEAD");
+  await Promise.all([
+    call(client, "notes_append", { path: "logs/english.md", text: "one\n" }),
+    call(client, "notes_append", { path: "logs/english.md", text: "two\n" }),
+  ]);
+  const markdown = String(
+    (await call(client, "notes_read", { path: "logs/english.md" })).markdown,
+  );
+  expect(markdown.startsWith(expected)).toBe(true);
+  expect(markdown.slice(expected.length).split("\n").sort()).toEqual([
+    "",
+    "one",
+    "two",
+  ]);
+  expect(git(notes, "rev-list", "--count", `${before}..HEAD`)).toBe("2");
+
+  // A missing note is created.
+  expect(
+    await call(client, "notes_append", { path: "logs/new.md", text: "First" }),
+  ).toMatchObject({ hash: sha256("First") });
+  await expectToolError(
+    client,
+    "notes_append",
+    { path: "logs/new.md", text: "" },
+    "VALIDATION_ERROR",
+  );
+});
+
+it("applies the model rules to appends", async () => {
+  await writeFile(
+    credentialsFile,
+    JSON.stringify([
+      { roleId: "owner", token: ownerToken, scopes, gitAuthor },
+      {
+        roleId: "agent",
+        token: readerToken,
+        scopes: ["notes:read", "notes:write"],
+        gitAuthor,
+      },
+    ]),
+  );
+  await start();
+  const owner = await connect();
+  const agent = await connect(readerToken);
+  await call(owner, "notes_write", {
+    path: "owned.md",
+    markdown: modelNote("decision", "Use SQLite"),
+    expectedHash: null,
+  });
+  const before = git(notes, "rev-parse", "HEAD");
+  // An agent may not change an active decision, even at its end.
+  await expectToolError(
+    agent,
+    "notes_append",
+    { path: "owned.md", text: "- Planted reason\n" },
+    "FORBIDDEN",
+  );
+  // A note that starts with invalid model front matter stays invalid.
+  await expectToolError(
+    owner,
+    "notes_append",
+    { path: "broken.md", text: "---\ntype: decision\n---\n" },
+    "VALIDATION_ERROR",
+  );
+  expect(git(notes, "rev-parse", "HEAD")).toBe(before);
+  // The owner may.
+  await call(owner, "notes_append", {
+    path: "owned.md",
+    text: "- Synthetic second reason\n",
+  });
+  expect(git(notes, "rev-parse", "HEAD")).not.toBe(before);
+});
 
 it("sends a brief built through the credential's view at connect time", async () => {
   await writeFile(

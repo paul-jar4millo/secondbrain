@@ -27,3 +27,8 @@ export const notesWriteSchema = z.strictObject({
   markdown: z.string(),
   expectedHash: noteHash.nullable(),
 });
+
+export const notesAppendSchema = z.strictObject({
+  path: notePath,
+  text: z.string().min(1),
+});

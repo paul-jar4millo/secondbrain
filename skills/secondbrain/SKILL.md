@@ -38,6 +38,10 @@ working around it.
 - Find context with `notes_list`, `notes_search`, then `notes_read`.
 - `notes_read` returns a content hash. Pass it to `notes_write` as
   `expectedHash`; pass `null` to create a note.
+- To add to a log or list that only grows, call `notes_append` with just the
+  new text. It needs no hash and no `notes_read` first, so it costs the size
+  of the new text, not of the whole note. Do not retry an append that
+  succeeded: each call adds the text again.
 - On a hash conflict, read the note again, merge your change into the new
   version, and write once more. Never overwrite blindly.
 - Every write becomes a Git commit authored by your role, so keep each write

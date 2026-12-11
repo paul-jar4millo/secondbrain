@@ -13,6 +13,9 @@ fixes (see [docs/engineering-practices.md](docs/engineering-practices.md#5-relea
 
 - MCP tools have human titles ("List notes", "Record a finance movement"),
   sent as `title` and `annotations.title`, so clients show readable names.
+- `notes_append` adds text to the end of a note, or creates it, in one
+  commit. Agents send only the new text and no hash, so a growing log no
+  longer costs a full rewrite with `notes_write` each time.
 
 ## [0.1.1] - 2026-12-05
 
