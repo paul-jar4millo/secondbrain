@@ -9,6 +9,20 @@ fixes (see [docs/engineering-practices.md](docs/engineering-practices.md#5-relea
 
 ## [Unreleased]
 
+### Added
+
+- `notes_move` (`memory:propose`, [ADR-0020](docs/adr/0020-propose-note-moves.md)):
+  agents propose moving, renaming or archiving a note. The owner approves it
+  with `sb inbox`, which shows `from -> to`; approval commits one rename
+  with unchanged content, so `git log --follow` keeps the history. Hidden
+  destinations are checked only at approval, case-only renames are refused,
+  and a failed commit restores both paths. Migration `0014` adds the `move`
+  kind and `from_path`; 0.1.2 still runs on it, but cannot approve a
+  pending move, so reject those before rolling back.
+- The SecondBrain skill describes how to create a vault module (index note
+  and registration in the home, conventions and schema notes) as a set of
+  proposals.
+
 ## [0.1.2] - 2026-12-11
 
 ### Added

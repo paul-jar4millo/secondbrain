@@ -37,6 +37,8 @@ interface InboxProposal {
   id: string;
   kind: string;
   path: string;
+  /** The source of a move; the note keeps its content (ADR-0020). */
+  fromPath?: string | null;
   status: string;
   actor: string;
   source: string | null;
@@ -158,14 +160,31 @@ async function resolve(
   );
 }
 
+/** Hidden-content warnings and the diff of a proposed note change. */
+function renderChange(item: InboxProposal): string[] {
+  const lines = hiddenContent(item.markdown).map(
+    (warning) => `  HIDDEN CONTENT: ${warning}`,
+  );
+  const diff = unifiedDiff(
+    item.current ? reveal(item.current.markdown) : null,
+    reveal(item.markdown),
+    item.path,
+  );
+  lines.push(diff ? diff.trimEnd() : "  (no change to the current note)");
+  return lines;
+}
+
 /**
  * One proposal for the owner. The text is shown raw, with invisible
  * characters made visible and hidden markup flagged (threat model T19);
  * `full` adds the whole proposed text, not only the diff.
  */
 function render(item: InboxProposal, full = false): string {
+  const target = item.fromPath
+    ? `${reveal(item.fromPath)} -> ${reveal(item.path)}`
+    : reveal(item.path);
   const lines = [
-    `${short(item.id)}  ${item.kind}  ${reveal(item.path)}  (${item.status})`,
+    `${short(item.id)}  ${item.kind}  ${target}  (${item.status})`,
     `  proposed by ${item.actor} at ${item.createdAt}`,
   ];
   if (item.source) {
@@ -179,15 +198,14 @@ function render(item: InboxProposal, full = false): string {
         "  STALE: the note changed after this proposal; approving fails. Reject it or ask for a new one.",
       );
     }
-    for (const warning of hiddenContent(item.markdown)) {
-      lines.push(`  HIDDEN CONTENT: ${warning}`);
+    if (item.fromPath) {
+      lines.push(
+        "  MOVE: the content stays the same and keeps its history; links to the old path are not updated.",
+        "  The new folder's rules decide who can read and write it from now on.",
+      );
+    } else {
+      lines.push(...renderChange(item));
     }
-    const diff = unifiedDiff(
-      item.current ? reveal(item.current.markdown) : null,
-      reveal(item.markdown),
-      item.path,
-    );
-    lines.push(diff ? diff.trimEnd() : "  (no change to the current note)");
   } else {
     lines.push(
       `  ${item.status} by ${item.decidedBy ?? "-"}${item.decidedVia ? ` via ${item.decidedVia}` : ""} at ${item.decidedAt ?? "-"}`,
@@ -308,7 +326,7 @@ export async function runInbox(argv: string[], io: CliIO): Promise<0> {
     )) as InboxProposal;
     write(
       item,
-      `Applied ${short(item.id)} to ${item.path}${item.commitOid ? ` (commit ${item.commitOid.slice(0, 12)})` : " (no change)"}.`,
+      `Applied ${short(item.id)} to ${item.fromPath ? `${item.fromPath} -> ` : ""}${item.path}${item.commitOid ? ` (commit ${item.commitOid.slice(0, 12)})` : " (no change)"}.`,
     );
   } else {
     const item = (await request("POST", `${path}/reject`, {

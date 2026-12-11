@@ -46,6 +46,13 @@ export const proposeSchema = z.strictObject({
   source: z.string().trim().min(1).max(500).optional(),
 });
 
+export const moveSchema = z.strictObject({
+  from: z.string().min(1).max(4096),
+  to: z.string().min(1).max(4096),
+  expectedHash: z.string().regex(/^[0-9a-f]{64}$/),
+  source: z.string().trim().min(1).max(500).optional(),
+});
+
 export const rejectSchema = z.strictObject({
   id: z.string().min(1).max(64),
   reason: z.string().trim().min(1).max(1000),
@@ -106,10 +113,89 @@ export async function createProposal(
       "Note revision differs. Read the note again and propose against its current hash, or null for a new note.",
     );
   }
-  // Count and insert under one write lock, so two concurrent proposals
-  // cannot both pass the cap. The owner is not capped: the cap protects the
-  // owner from agents, and the owner's own imports (`sb model import`) may
-  // propose a whole folder at once.
+  return insertCapped(db, credential, maxPending, {
+    kind: model.note?.kind ?? "note",
+    path,
+    markdown: input.markdown,
+    baseRevision: input.expectedHash,
+    source: input.source ?? null,
+    createdAt: now,
+  });
+}
+
+/**
+ * Records a proposal to move or rename a note (ADR-0020). The row keeps the
+ * source's content and revision, so approval and T20 checks work as for a
+ * write. A destination the caller can see must be free; one it cannot see
+ * is checked only at approval, so the answer never reveals a hidden note.
+ */
+export async function createMoveProposal(
+  db: Database,
+  view: NotesView,
+  credential: Credential,
+  input: z.infer<typeof moveSchema>,
+  {
+    maxPending = DEFAULT_MAX_PENDING_PROPOSALS,
+    now = Date.now(),
+  }: ProposeOptions = {},
+): Promise<Proposal> {
+  const from = normalizeNotePath(input.from);
+  const to = normalizeNotePath(input.to);
+  if (from.toLowerCase() === to.toLowerCase()) {
+    throw new DataError(
+      "VALIDATION_ERROR",
+      "The destination must differ from the source by more than letter case.",
+    );
+  }
+  // view.read fails as NOT_FOUND for a source the caller may not see.
+  const current = await view.read(from);
+  if (current.revision !== input.expectedHash) {
+    throw conflict(
+      "Note revision differs. Read the note again and propose against its current hash.",
+    );
+  }
+  if (credential.notesVisible(to)) {
+    const taken = await view.read(to).then(
+      () => true,
+      (error: unknown) => {
+        if (isMissing(error)) return false;
+        throw error;
+      },
+    );
+    if (taken) throw conflict("A note already exists at the destination.");
+  }
+  return insertCapped(db, credential, maxPending, {
+    kind: "move",
+    path: to,
+    fromPath: from,
+    markdown: current.content,
+    baseRevision: current.revision,
+    source: input.source ?? null,
+    createdAt: now,
+  });
+}
+
+/**
+ * Count and insert under one write lock, so two concurrent proposals cannot
+ * both pass the cap. The owner is not capped: the cap protects the owner
+ * from agents, and the owner's own imports (`sb model import`) may propose a
+ * whole folder at once.
+ */
+function insertCapped(
+  db: Database,
+  credential: Credential,
+  maxPending: number,
+  values: Pick<
+    typeof proposals.$inferInsert,
+    | "kind"
+    | "path"
+    | "fromPath"
+    | "markdown"
+    | "baseRevision"
+    | "source"
+    | "createdAt"
+  >,
+): Proposal {
   return db.transaction(
     (tx) => {
       const pending = isOwner(credential)
@@ -127,17 +213,12 @@ export async function createProposal(
       return tx
         .insert(proposals)
         .values({
+          ...values,
           id: randomUUID(),
-          kind: model.note?.kind ?? "note",
-          path,
-          markdown: input.markdown,
-          baseRevision: input.expectedHash,
           status: "pending",
           actor: credential.roleId,
           authorName: credential.gitAuthor.name,
           authorEmail: credential.gitAuthor.email,
-          source: input.source ?? null,
-          createdAt: now,
         })
         .returning()
         .get();
@@ -242,6 +323,7 @@ function target(row: Proposal): ProposalTarget {
     id: row.id,
     path: row.path,
     revision: revisionOf(appliedText(row)),
+    fromPath: row.fromPath,
     author: { name: row.authorName, email: row.authorEmail },
   };
 }
@@ -254,7 +336,7 @@ function revisionOf(markdown: string): string {
 
 export type ProposalNotes = Pick<
   NotesStore,
-  "writeWithCommit" | "findProposalCommits"
+  "writeWithCommit" | "findProposalCommits" | "move"
 >;
 
 /**
@@ -280,6 +362,12 @@ export async function approveProposal(
   if (row.status === "applied") return row;
   if (row.status === "rejected")
     throw conflict("The proposal was rejected and cannot be applied");
+  if (row.kind === "move" && markdown !== undefined) {
+    throw new DataError(
+      "VALIDATION_ERROR",
+      "A move cannot be edited on approval; reject it and ask for a new one.",
+    );
+  }
   if (markdown !== undefined) {
     const model = parseModelNote(markdown);
     if (!model.ok) {
@@ -307,23 +395,36 @@ export async function approveProposal(
         .get() ?? getProposal(db, id);
     if (row.status !== "pending") return row;
   }
+  const author = { name: row.authorName, email: row.authorEmail };
+  const trailers = [
+    "",
+    `${PROPOSAL_TRAILER}: ${id}`,
+    `${APPROVED_BY_TRAILER}: ${decider.by}`,
+    ...(decider.via ? [`${APPROVED_VIA_TRAILER}: ${decider.via}`] : []),
+  ];
   let commitOid: string | null;
   try {
-    ({ commitOid } = await notes.writeWithCommit(row.path, appliedText(row), {
-      author: { name: row.authorName, email: row.authorEmail },
-      expectedRevision: row.baseRevision,
-      message: [
-        `Apply proposal to ${row.path}`,
-        "",
-        `${PROPOSAL_TRAILER}: ${id}`,
-        `${APPROVED_BY_TRAILER}: ${decider.by}`,
-        ...(decider.via ? [`${APPROVED_VIA_TRAILER}: ${decider.via}`] : []),
-      ].join("\n"),
-    }));
+    if (row.fromPath !== null && row.baseRevision !== null) {
+      ({ commitOid } = await notes.move(row.fromPath, row.path, {
+        author,
+        expectedRevision: row.baseRevision,
+        message: [`Move ${row.fromPath} to ${row.path}`, ...trailers].join(
+          "\n",
+        ),
+      }));
+    } else {
+      ({ commitOid } = await notes.writeWithCommit(row.path, appliedText(row), {
+        author,
+        expectedRevision: row.baseRevision,
+        message: [`Apply proposal to ${row.path}`, ...trailers].join("\n"),
+      }));
+    }
   } catch (error) {
     if (error instanceof RevisionConflictError) {
       throw conflict(
-        "The note changed after this proposal was made. Reject it, or ask for a new proposal against the current note.",
+        row.kind === "move"
+          ? "The note changed, or a note now exists at the destination. Reject the move, or ask for a new one."
+          : "The note changed after this proposal was made. Reject it, or ask for a new proposal against the current note.",
       );
     }
     throw error;

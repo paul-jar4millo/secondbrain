@@ -103,6 +103,7 @@ readable names next to the read-only and write groups.
 | `finance_archive_active_record` | `finance:write` | Archive an active record |
 | `finance_settle_pending` | `finance:write` | Post a pending movement |
 | `memory_propose` | `memory:propose` | Propose a new or changed note for the owner to approve; note path rules apply |
+| `notes_move` | `memory:propose` | Propose moving, renaming or archiving a note; applied as one Git rename ([ADR-0020](adr/0020-propose-note-moves.md)) |
 | `memory_proposals_find` | `memory:propose` | Read-only: the caller's own proposals with given `source` values, in any status |
 <!-- tools:end -->
 
@@ -162,6 +163,24 @@ committed by the server's identity, authored by the proposer, and leaving
 the proposed content at its path. Any other commit naming a pending
 proposal is ignored and reported as `suspicious_trailer`.
 Rejecting keeps the row, with the owner's reason, for audit.
+
+### Moves
+
+`notes_move` proposes moving or renaming a note (`from`, `to`,
+`expectedHash` of the source, optional `source`); archiving is a move to the
+vault's archive folder. It is a proposal like any other: same scope, pending
+cap and inbox. The row has kind `move`, `from_path` set to the source and
+`path` to the destination, and keeps the source's content and hash.
+Approving runs one commit that only renames the file, so `git log --follow`
+keeps the note's history; the owner cannot edit a move on approval, and
+links to the old path are not rewritten. The source must be visible to the
+caller and unchanged. A destination the caller can see must be free; a
+destination it cannot see (an archive folder hidden from agents) is checked
+only at approval, so the tool never reveals a hidden note. A rename that
+changes only letter case is refused. A move commit counts as applied (T20)
+only if it also removed the source. Moving a note changes which path rules
+apply to it, so the owner reviews it like a permission change
+([ADR-0012](adr/0012-path-effects.md)).
 
 `memory_proposals_find` takes up to 200 `source` values and returns the
 proposals the calling role made with them, in any status (id, source,

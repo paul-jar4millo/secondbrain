@@ -1,7 +1,9 @@
 import {
+  createMoveProposal,
   createProposal,
   findBySourceSchema,
   findProposalsBySource,
+  moveSchema,
   proposeSchema,
 } from "../server/proposals.js";
 import {
@@ -43,6 +45,29 @@ export function createProposalTools({
             status: row.status,
             kind: row.kind,
             path: row.path,
+          };
+        },
+      ),
+      notes_move: tool(
+        "memory:propose",
+        "Propose a note move",
+        write({ destructive: false, idempotent: false }),
+        "Propose moving or renaming a note, for the user to approve; nothing changes until they do. The move is one Git commit with the content unchanged, so the note keeps its history; links to the old path are not updated. To archive a note, move it to the vault's archive folder (see the vault's conventions note). Pass the hash from notes_read as expectedHash. Fails with CONFLICT if the note changed or a note you can see already exists at the destination, and VALIDATION_ERROR if only letter case changes. Moving a note can change who may read it, so say why in source.",
+        moveSchema,
+        async (input, credential) => {
+          const row = await createMoveProposal(
+            db,
+            notesView(notes, credential),
+            credential,
+            input,
+            { maxPending: maxPendingProposals },
+          );
+          return {
+            id: row.id,
+            status: row.status,
+            kind: row.kind,
+            path: row.path,
+            fromPath: row.fromPath,
           };
         },
       ),

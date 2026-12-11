@@ -46,6 +46,19 @@ working around it.
   version, and write once more. Never overwrite blindly.
 - Every write becomes a Git commit authored by your role, so keep each write
   one coherent change.
+- To move, rename or archive a note, use `notes_move` with the hash from
+  `notes_read`. It only proposes; the user approves it with `sb inbox`. Say
+  in `source` why, since the new folder may change who can read the note.
+  Archive by moving to the vault's archive folder named in its conventions
+  note. Links to the old path are not updated: propose fixes to the notes
+  that link to it.
+- To create a vault module (a new domain folder) when the user asks: read
+  the vault's home note, conventions note and front matter schema, and an
+  existing module index as a model. Then propose, with `memory_propose` and
+  one shared `source`: the module's index note with the domain front matter;
+  the edit that lists it in the home note; and the edits that add it to the
+  conventions and front matter schema notes. Move existing notes into it
+  with `notes_move`. Tell the user how many proposals are waiting.
 - If sync is paused after a conflict, tell the user. Only the owner should
   call `notes_sync_resume`.
 

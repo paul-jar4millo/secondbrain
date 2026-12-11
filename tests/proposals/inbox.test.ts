@@ -197,6 +197,43 @@ it("approves from the CLI, recording who and from where", async () => {
   );
 });
 
+it("shows a move as source and destination, and approves it as a rename", async () => {
+  const { notes } = live();
+  const note = await notes.write(path, decision("Use SQLite"), {
+    author: gitAuthor,
+    expectedRevision: null,
+  });
+  const to = "01-core/decisions/sqlite.md";
+  const client = new Client({ name: "inbox-test", version: "1" });
+  clients.push(client);
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(url), {
+      requestInit: { headers: { authorization: `Bearer ${agentToken}` } },
+    }),
+  );
+  const result = await client.callTool({
+    name: "notes_move",
+    arguments: { from: path, to, expectedHash: note.revision },
+  });
+  const { id } = result.structuredContent as { id: string };
+
+  const listed = await sb(["inbox"]);
+  expect(listed.stdout).toContain(`${id.slice(0, 8)}  move  ${path} -> ${to}`);
+  expect(listed.stdout).toContain("MOVE: the content stays the same");
+  expect(listed.stdout).not.toContain("---");
+  expect(
+    JSON.parse((await sb(["--json", "inbox"])).stdout).items,
+  ).toMatchObject([{ id, fromPath: path, path: to, stale: false }]);
+
+  const approved = await sb(["inbox", "approve", id]);
+  expect(approved.stdout).toContain(
+    `Applied ${id.slice(0, 8)} to ${path} -> ${to}`,
+  );
+  expect(git(notesDir, "diff", "-M", "--name-status", "HEAD~1", "HEAD")).toBe(
+    `R100\t${path}\t${to}`,
+  );
+});
+
 it("applies the owner's edited version and keeps the proposal text", async () => {
   const proposed = decision("Use SQLite for one-user apps");
   const id = await propose(proposed);
@@ -220,6 +257,7 @@ it("reconciles a crashed edited approval from Git", async () => {
   const { db, notes } = live();
   const crashing = {
     findProposalCommits: notes.findProposalCommits.bind(notes),
+    move: notes.move.bind(notes),
     writeWithCommit: async (
       ...args: Parameters<NotesStore["writeWithCommit"]>
     ) => {
