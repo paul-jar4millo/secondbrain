@@ -78,8 +78,8 @@ proposals.
 - Bad: links to the old path or file name break. Rewriting wikilinks is out
   of scope; the owner or a later proposal fixes them.
 - Bad: a new module is four or more proposals, approved one by one.
-- Rollback: migration 0014 works with v0.1.1 code, which only inserts
-  `note`, `decision` and `principle` rows with no `from_path`. v0.1.1 shows
+- Rollback: migration 0014 works with v0.1.2 code, which only inserts
+  `note`, `decision` and `principle` rows with no `from_path`. v0.1.2 shows
   a pending move as a stale new note at the destination and refuses to
   approve it (the base hash is the source's), so nothing is copied; reject
   pending moves before rolling back.
