@@ -29,7 +29,7 @@ of each version, not in this file.
 | Principle | In practice |
 | --- | --- |
 | Daily use is the only measure of success | Every version has an adoption exit criterion. |
-| The owner stays in control | No decision or principle becomes active without the owner's approval, and neither does any change in the folders the operator lists in `notesPropose` (`01-core` is recommended). Agents save ordinary notes directly; Git keeps every version. |
+| The owner stays in control | No decision or principle becomes active, and nothing changes in the folders listed in `notesPropose` (`01-core` is recommended), without the owner's approval. Agents save ordinary notes directly; Git keeps every version. |
 | Each agent sees only what its task needs | Notes carry domain tags; health and finance stay out of a coding session unless asked. |
 | Don't rebuild a commodity | Session memory comes from tools built for it, note editing from any Markdown editor, chat from apps that already speak MCP. |
 | Runs where you are | A local install (one command on your own computer) and a server install (Docker) are both supported; the local install ships in v1.0. |

@@ -585,6 +585,7 @@ it("counts days with an agent lookup on /status, not served briefs or the owner"
     usedDays: { last7: 0, last14: 0 },
     briefDays: { last7: 1, last14: 1 },
     checkin: null,
+    brief: { included: 0, omitted: 0 },
   });
 
   // An unfiltered brief_get is what a session-start hook fetches: logged
@@ -597,6 +598,50 @@ it("counts days with an agent lookup on /status, not served briefs or the owner"
   await call(reader, "notes_search", { query: "fixture" });
   await call(reader, "notes_read", { path: "shared.md" });
   expect((await usage()).usedDays).toEqual({ last7: 1, last14: 1 });
+});
+
+it("tells the owner how many notes the session brief holds", async () => {
+  const server = await start();
+  const owner = await connect();
+  const status = async () =>
+    (
+      await server.inject({ url: "/status", headers: bearer(ownerToken) })
+    ).json();
+  // An empty brief is shown, but it is not a health problem.
+  expect(await status()).toMatchObject({
+    overall: "ok",
+    usage: { brief: { included: 0, omitted: 0 } },
+  });
+
+  for (let i = 0; i < 12; i += 1) {
+    await call(owner, "notes_write", {
+      path: `decision-${i}.md`,
+      markdown: modelNote("decision", `Choice ${i} ${"x".repeat(200)}`),
+      expectedHash: null,
+    });
+  }
+  const { brief } = (await status()).usage;
+  expect(brief.included).toBeGreaterThan(0);
+  expect(brief.omitted).toBeGreaterThan(0);
+  expect(brief.included + brief.omitted).toBe(12);
+  expect(await call(owner, "status_get")).toMatchObject({ usage: { brief } });
+
+  // Health still answers while a sync holds the notes, which is no failure.
+  const readAll = vi.spyOn(NotesStore.prototype, "readAll");
+  readAll.mockReturnValueOnce(new Promise(() => {}));
+  const busy = await status();
+  expect(busy.usage).toHaveProperty("usedDays");
+  expect(busy.usage).not.toHaveProperty("brief");
+  expect(busy.overall).toBe("ok");
+
+  // A failed read shows on /status, not only in a log.
+  readAll.mockRejectedValue(new Error("synthetic failure"));
+  const failed = await status();
+  expect(failed.usage).not.toHaveProperty("brief");
+  expect(failed.components.model).toMatchObject({
+    state: "degraded",
+    code: "brief_failed",
+  });
 });
 
 it("records the weekly check-in through an owner-only tool", async () => {
@@ -1109,6 +1154,7 @@ it("sends a brief built through the credential's view at connect time", async ()
 
   const reader = await connect(readerToken);
   const instructions = reader.getInstructions() ?? "";
+  expect(instructions).toContain("without waiting to be asked");
   expect(instructions).toContain("brief_get");
   expect(instructions).toContain("- Prefer boring technology");
   expect(instructions).not.toContain("health");

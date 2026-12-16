@@ -183,6 +183,7 @@ it("records the weekly check-in by asking, or from --score, and shows it in stat
   const status = (await run(["status"])).stdout;
   expect(status).toContain("Usage (days in UTC):");
   expect(status).toMatch(/Agents used the memory: \d+ of the last 7 days/);
+  expect(status).toMatch(/Session brief: +EMPTY: agents start without/);
   expect(status).toMatch(/Weekly check-in: +5\/5 on \d{4}-\d{2}-\d{2}$/m);
   expect(await json(["status"])).toMatchObject({
     usage: { checkin: { score: 5 } },

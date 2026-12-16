@@ -11,7 +11,11 @@ import {
 } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { VERSION } from "../index.js";
-import { instructionsFor } from "../mcp/brief.js";
+import {
+  INSTRUCTIONS_BRIEF_CHARS,
+  instructionsFor,
+  loadModel,
+} from "../mcp/brief.js";
 import type { ToolDependencies } from "../mcp/tools.js";
 import { handleMcp, jsonRpcError } from "../mcp/transport.js";
 import { enabledModules, moduleTools } from "../modules/index.js";
@@ -24,6 +28,7 @@ import {
 import { hostName, type ServerConfig } from "./config.js";
 import { type InboxNotes, registerInboxRoutes } from "./inbox-routes.js";
 import { createLogger } from "./logger.js";
+import { renderBrief } from "./model/brief.js";
 import { PROPOSALS_COMPONENT, rolesAtProposalCap } from "./proposals.js";
 import {
   NOTES_COMPONENT,
@@ -36,6 +41,8 @@ export const DEFAULT_BODY_LIMIT = 1_048_576;
 export const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 export const DEFAULT_CONNECTION_TIMEOUT_MS = 10_000;
 export const DEFAULT_KEEP_ALIVE_TIMEOUT_MS = 5_000;
+/** How long /status waits for the notes, which a running sync locks. */
+const BRIEF_COUNT_TIMEOUT_MS = 1_000;
 
 export const healthResponseSchema = z.object({
   status: z.literal("ok"),
@@ -59,6 +66,10 @@ export const usageSummarySchema = z.object({
   usedDays: windowSchema,
   briefDays: windowSchema,
   checkin: z.object({ score: z.number().int(), at: z.string() }).nullable(),
+  /** Notes in the session brief and active ones that did not fit. */
+  brief: z
+    .object({ included: z.number().int(), omitted: z.number().int() })
+    .optional(),
 });
 
 export const statusResponseSchema = z.object({
@@ -173,6 +184,39 @@ export function buildApp(options: BuildAppOptions) {
   }
 
   /**
+   * How full the session brief is, so the owner notices an empty one. It is
+   * not a health problem: a new install has no decisions yet. Left out when
+   * the notes cannot be read, which degrades `model`, or when a sync holds
+   * them for too long: health must answer exactly then.
+   */
+  async function briefNow(caller: Credential) {
+    const notes = options.mcp?.notes;
+    if (!notes) return undefined;
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const model = await Promise.race([
+        loadModel(notes.view(caller.notesVisible), caller, registry),
+        new Promise<undefined>((resolve) => {
+          timer = setTimeout(() => resolve(undefined), BRIEF_COUNT_TIMEOUT_MS);
+        }),
+      ]);
+      if (!model) return undefined;
+      const { included, omitted } = renderBrief(model, {
+        maxChars: INSTRUCTIONS_BRIEF_CHARS,
+      });
+      return { included, omitted };
+    } catch (error) {
+      app.log.warn(
+        { errorType: (error as Error)?.name },
+        "Could not count the notes in the session brief",
+      );
+      return undefined;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
    * Roles at their pending proposal cap (#137), derived on every read so a
    * decision clears it at once. The owner must decide proposals before those
    * agents can propose again, so it degrades `proposals` unless that already
@@ -210,8 +254,9 @@ export function buildApp(options: BuildAppOptions) {
    * Health for any `status:read` caller; the usage metric and the weekly
    * score only for the owner, whose agents are the ones being measured.
    */
-  function getStatus(caller: Credential) {
+  async function getStatus(caller: Credential) {
     const summary = isOwner(caller) ? usageNow() : undefined;
+    const brief = summary && (await briefNow(caller));
     const snapshot = registry.snapshot();
     // Note paths can be private, so they go only to the credential that can
     // resolve the conflict; monitors and agents see the count alone.
@@ -227,7 +272,7 @@ export function buildApp(options: BuildAppOptions) {
     addProposalCap(snapshot);
     return {
       ...snapshot,
-      ...(summary && { usage: summary }),
+      ...(summary && { usage: { ...summary, ...(brief && { brief }) } }),
       version,
       uptime: Math.max(0, (Date.now() - startedAt) / 1000),
     };

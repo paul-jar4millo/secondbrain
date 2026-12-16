@@ -59,7 +59,7 @@ export interface ToolDependencies {
   notes: ScopedNotes | undefined;
   getStatus: (
     caller: Credential,
-  ) => StatusSnapshot & { version: string; uptime: number };
+  ) => Promise<StatusSnapshot & { version: string; uptime: number }>;
   registry?: StatusRegistry;
   /** Logs agent lookups for the usage metric (#67). */
   usage?: UsageRecorder;
@@ -418,7 +418,7 @@ export function createStatusTools({
         read,
         "Get service health: notes sync, storage and version. Call it when another tool fails with UNAVAILABLE or SYNC_PAUSED.",
         noArguments,
-        (_input, credential) => ({ ...getStatus(credential) }),
+        async (_input, credential) => ({ ...(await getStatus(credential)) }),
       ),
       checkin_record: tool(
         "checkin:write",
@@ -436,7 +436,7 @@ export function createStatusTools({
         noArguments,
         async (_input, credential) => {
           await configuredNotes(notes).resume();
-          return { ...getStatus(credential) };
+          return { ...(await getStatus(credential)) };
         },
       ),
     }),
