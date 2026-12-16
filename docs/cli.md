@@ -70,6 +70,7 @@ changes until you decide in the inbox. It needs the owner token with the
 
 ```sh
 sb inbox                                  # pending proposals, each with a diff
+sb inbox review                           # decide them one by one
 sb inbox show 3f2a                        # one proposal, any status
 sb inbox approve 3f2a                     # apply it as proposed
 sb inbox approve 3f2a --file ./edited.md  # apply your edited version
@@ -82,6 +83,14 @@ direction-changing characters appear as `<U+XXXX>`, and a `HIDDEN CONTENT`
 line flags HTML comments, HTML tags and link definitions that a rendered
 note would hide. `sb inbox show` prints the whole proposed text. The
 `source` line is the agent's own claim; nothing checks it.
+
+`sb inbox review` shows each pending proposal with its diff and asks whether
+to approve, reject (with a reason), skip or quit. A `STALE` one can only be
+rejected or skipped. If the input ends, nothing more is decided. It exits `1`
+when a decision was refused, for example because the note changed meanwhile.
+There is no "approve all" on purpose: approving without reading would remove
+the protection ([threat model](threat-model.md), T21). It reads
+one answer per line, so it also works over SSH without a terminal.
 
 An ID can be shortened to a unique prefix of 4 or more characters. A
 proposal marked `STALE` was made against an older version of the note;

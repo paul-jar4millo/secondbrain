@@ -126,7 +126,11 @@ function live() {
   return { db: runtime.db, notes: runtime.notes as NotesStore };
 }
 
-async function propose(markdown: string, expectedHash: string | null = null) {
+async function propose(
+  markdown: string,
+  expectedHash: string | null = null,
+  at = path,
+) {
   const client = new Client({ name: "inbox-test", version: "1" });
   clients.push(client);
   await client.connect(
@@ -136,20 +140,25 @@ async function propose(markdown: string, expectedHash: string | null = null) {
   );
   const result = await client.callTool({
     name: "memory_propose",
-    arguments: { path, markdown, expectedHash, source: "synthetic session" },
+    arguments: {
+      path: at,
+      markdown,
+      expectedHash,
+      source: "synthetic session",
+    },
   });
   expect(result.isError).not.toBe(true);
   return (result.structuredContent as { id: string }).id;
 }
 
-async function sb(argv: string[], token = ownerToken) {
+async function sb(argv: string[], token = ownerToken, input = "") {
   const tokenFile = join(root, `token-${token.slice(0, 6)}`);
   await writeFile(tokenFile, token, { mode: 0o600 });
   let stdout = "";
   let stderr = "";
   const code = await main(argv, {
     env: { SB_MCP_URL: url, SB_MCP_TOKEN_FILE: tokenFile },
-    stdin: Readable.from([""]),
+    stdin: Readable.from([input]),
     stdout: { write: (chunk) => (stdout += chunk) },
     stderr: { write: (chunk) => (stderr += chunk) },
   });
@@ -324,6 +333,97 @@ it("refuses a stale approval with CONFLICT", async () => {
     stderr: expect.stringContaining("CONFLICT"),
   });
   expect(listProposals(live().db)).toHaveLength(1);
+});
+
+/** Proposes one note per name; returns the IDs in that order. */
+async function proposeAll(...names: string[]) {
+  const ids: string[] = [];
+  for (const name of names) {
+    ids.push(await propose(decision(name), null, `01-core/${name}.md`));
+  }
+  return ids;
+}
+
+const statusOf = (id: string) => getProposal(live().db, id)?.status;
+
+it("reviews pending proposals one by one", async () => {
+  const ids = await proposeAll("one", "two", "three", "four");
+  // The inbox decides the order, so map answers to what is shown.
+  const order = JSON.parse((await sb(["--json", "inbox"])).stdout).items.map(
+    ({ id }: { id: string }) => id,
+  ) as string[];
+  expect([...order].sort()).toEqual([...ids].sort());
+
+  const reviewed = await sb(
+    ["inbox", "review"],
+    ownerToken,
+    // An unknown answer and an empty reason decide nothing and ask again.
+    "a\nyes\n\nr\n\nr\nNot my decision\ns\nq\n",
+  );
+  expect(reviewed.code).toBe(0);
+  expect(order.map(statusOf)).toEqual([
+    "applied",
+    "rejected",
+    "pending",
+    "pending",
+  ]);
+  expect(getProposal(live().db, order[1] as string)).toMatchObject({
+    reason: "Not my decision",
+    decidedVia: "cli",
+  });
+  expect(reviewed.stdout).toContain("[1/4]");
+  expect(reviewed.stdout).toContain("+decision: one");
+  expect(reviewed.stdout).toContain(
+    "Approved 1, rejected 1, skipped 1, failed 0. Still pending: 2.",
+  );
+  expect(reviewed.stderr).toContain("[a]pprove, [r]eject, [s]kip or [q]uit?");
+  expect(reviewed.stderr).toContain("A rejection needs a reason");
+});
+
+it("decides nothing more when the review input ends", async () => {
+  const ids = await proposeAll("one", "two");
+  const empty = await sb(["inbox", "review"]);
+  expect(empty.stdout).toContain("Still pending: 2.");
+  // Cut while asking for the reason: the rejection does not happen either.
+  await sb(["inbox", "review"], ownerToken, "r\n");
+  expect(ids.map(statusOf)).toEqual(["pending", "pending"]);
+  expect(await sb(["--json", "inbox", "review"])).toMatchObject({ code: 2 });
+  expect(await sb(["inbox", "review"], agentToken, "a\n")).toMatchObject({
+    code: 3,
+  });
+  expect(ids.map(statusOf)).toEqual(["pending", "pending"]);
+});
+
+it("offers no approval for a stale proposal in a review", async () => {
+  const id = await propose(decision("Use SQLite for one-user apps"));
+  await live().notes.writeWithCommit(path, decision("Use Postgres"), {
+    author: gitAuthor,
+    expectedRevision: null,
+  });
+  const tried = await sb(["inbox", "review"], ownerToken, "a\ns\n");
+  expect(tried.stdout).toContain("STALE");
+  expect(tried.stderr).not.toContain("[a]pprove");
+  expect(tried.stdout).toContain("Approved 0, rejected 0, skipped 1");
+  expect(statusOf(id)).toBe("pending");
+  await sb(["inbox", "review"], ownerToken, "r\nOutdated\n");
+  expect(statusOf(id)).toBe("rejected");
+});
+
+it("goes on with the review when the server refuses one decision", async () => {
+  await proposeAll("one", "two");
+  const { notes } = live();
+  // A note that changes between the listing and the answer.
+  const write = vi
+    .spyOn(notes, "writeWithCommit")
+    .mockRejectedValueOnce(
+      Object.assign(new Error("changed"), { code: "CONFLICT" }),
+    );
+  const reviewed = await sb(["inbox", "review"], ownerToken, "a\na\n");
+  write.mockRestore();
+  expect(reviewed.stdout).toContain(
+    "Approved 1, rejected 0, skipped 0, failed 1",
+  );
+  expect(reviewed.code).toBe(1);
 });
 
 it("lets no agent token decide, and no owner without memory:approve", async () => {

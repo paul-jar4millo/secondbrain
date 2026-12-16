@@ -4,6 +4,7 @@
  * the owner-only `memory:approve` scope.
  */
 import { readFile } from "node:fs/promises";
+import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { type CliIO, endpointFrom, readToken } from "./connection.js";
 import { unifiedDiff } from "./diff.js";
@@ -13,11 +14,13 @@ import { hiddenContent, reveal } from "./reveal.js";
 export const INBOX_USAGE = [
   "Usage:",
   "  sb inbox [--status <pending|applied|rejected>]",
+  "  sb inbox review",
   "  sb inbox show <id>",
   "  sb inbox approve <id> [--file <edited.md>]",
   "  sb inbox reject <id> --reason <text>",
   "",
-  "Lists proposals with a diff against the current note. <id> is the full",
+  "Lists proposals with a diff against the current note. review shows the",
+  "pending ones one by one and asks what to do with each. <id> is the full",
   "ID or a unique prefix of at least 4 characters. approve --file applies",
   "your edited version instead of the proposed text. Needs the owner token",
   "with the memory:approve scope (SB_MCP_URL, SB_MCP_TOKEN_FILE).",
@@ -225,6 +228,88 @@ function render(item: InboxProposal, full = false): string {
   return lines.join("\n");
 }
 
+/**
+ * `sb inbox review`: one pass over the pending proposals, one decision each.
+ * There is deliberately no "approve all": approving without reading would
+ * defeat the gate (threat model T21). When the input ends, nothing more is
+ * decided. Prompts go to stderr, like `sb checkin`.
+ */
+async function review(request: Request, io: CliIO): Promise<0 | 1> {
+  const items = await list(request, "pending");
+  const say = (text: string) => io.stdout.write(`${terminalMessage(text)}\n`);
+  if (items.length === 0) {
+    say("No pending proposals.");
+    return 0;
+  }
+  const prompt = createInterface({ input: io.stdin, terminal: false });
+  // Keeps lines that arrive while a request is running.
+  const lines = prompt[Symbol.asyncIterator]();
+  /** The trimmed answer, or undefined when the input ended. */
+  const ask = async (question: string): Promise<string | undefined> => {
+    io.stderr.write(`${question}\n> `);
+    const { value, done } = await lines.next();
+    return done ? undefined : value.trim();
+  };
+  const count = { approved: 0, rejected: 0, skipped: 0, failed: 0 };
+
+  /** Asks until the proposal is settled; false ends the review. */
+  const settle = async (item: InboxProposal): Promise<boolean> => {
+    const path = `proposals/${encodeURIComponent(item.id)}`;
+    const choices = item.stale
+      ? "[r]eject, [s]kip or [q]uit?"
+      : "[a]pprove, [r]eject, [s]kip or [q]uit?";
+    for (;;) {
+      const answer = (await ask(choices))?.toLowerCase();
+      if (answer === undefined || answer === "q" || answer === "quit")
+        return false;
+      if (answer === "s" || answer === "skip") {
+        count.skipped += 1;
+        return true;
+      }
+      if (!item.stale && (answer === "a" || answer === "approve")) {
+        await request("POST", `${path}/approve`, {});
+        count.approved += 1;
+        say(`Applied ${short(item.id)}.`);
+        return true;
+      }
+      if (answer === "r" || answer === "reject") {
+        const reason = await ask("Why? (the reason is kept with the proposal)");
+        if (reason === undefined) return false;
+        if (!reason) {
+          io.stderr.write("A rejection needs a reason. Nothing was decided.\n");
+          continue;
+        }
+        await request("POST", `${path}/reject`, { reason });
+        count.rejected += 1;
+        say(`Rejected ${short(item.id)}.`);
+        return true;
+      }
+    }
+  };
+
+  try {
+    for (const [index, item] of items.entries()) {
+      say(`\n[${index + 1}/${items.length}] ${render(item)}\n`);
+      try {
+        if (!(await settle(item))) break;
+      } catch (error) {
+        // One refused decision (such as a note that just changed) does not
+        // end the review; a lost connection or a bad token does.
+        if (!(error instanceof InboxError) || error.exitCode !== 1) throw error;
+        count.failed += 1;
+        io.stderr.write(`${terminalMessage(error.message)}\n`);
+      }
+    }
+  } finally {
+    prompt.close();
+    const decided = count.approved + count.rejected;
+    say(
+      `\nApproved ${count.approved}, rejected ${count.rejected}, skipped ${count.skipped}, failed ${count.failed}. Still pending: ${items.length - decided}.`,
+    );
+  }
+  return count.failed > 0 ? 1 : 0;
+}
+
 function parse(argv: string[]) {
   try {
     return parseArgs({
@@ -244,7 +329,7 @@ function parse(argv: string[]) {
 }
 
 /** Runs `sb inbox`; `argv` starts after `inbox`. Returns the exit code. */
-export async function runInbox(argv: string[], io: CliIO): Promise<0> {
+export async function runInbox(argv: string[], io: CliIO): Promise<0 | 1> {
   const { values, positionals } = parse(argv);
   if (values.help) {
     io.stdout.write(INBOX_USAGE);
@@ -253,13 +338,14 @@ export async function runInbox(argv: string[], io: CliIO): Promise<0> {
   const [action = "list", id, ...extra] = positionals;
   const allowed: Record<string, string[]> = {
     list: ["status"],
+    review: [],
     show: [],
     approve: ["file"],
     reject: ["reason"],
   };
   const flags = allowed[action];
   if (!flags) throw new InboxError(2, `Unknown inbox action ${action}.`);
-  const needsId = action !== "list";
+  const needsId = action !== "list" && action !== "review";
   if (extra.length > 0 || needsId !== (id !== undefined)) {
     throw new InboxError(2, INBOX_USAGE.trimEnd());
   }
@@ -270,6 +356,9 @@ export async function runInbox(argv: string[], io: CliIO): Promise<0> {
         `Unexpected option --${flag} for inbox ${action}.`,
       );
     }
+  }
+  if (action === "review" && values.json) {
+    throw new InboxError(2, "inbox review is interactive; omit --json.");
   }
   const status = values.status ?? "pending";
   if (!(statuses as readonly string[]).includes(status)) {
@@ -288,6 +377,7 @@ export async function runInbox(argv: string[], io: CliIO): Promise<0> {
   }
 
   const request = await client(io);
+  if (action === "review") return review(request, io);
   const write = (data: unknown, text: string) =>
     io.stdout.write(
       values.json ? `${JSON.stringify(data)}\n` : `${terminalMessage(text)}\n`,
@@ -304,6 +394,7 @@ export async function runInbox(argv: string[], io: CliIO): Promise<0> {
             ...(status === "pending"
               ? [
                   "",
+                  "Review one by one: sb inbox review",
                   "Approve: sb inbox approve <id> [--file <edited.md>]",
                   "Reject:  sb inbox reject <id> --reason <text>",
                 ]
