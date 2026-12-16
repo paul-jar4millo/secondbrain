@@ -13,10 +13,10 @@ your choices again. Session-memory tools remember what your agents did in a
 repository. They don't remember how you decide.
 
 SecondBrain keeps a model of you: your decisions and why you made them, your
-principles, your goals, and what you know. It lives in plain Markdown notes
+principles and your goals. It lives in plain Markdown notes
 you own and can open in any editor, Obsidian included. Claude Code, Codex,
-Gemini and other agents read it over MCP. They can propose changes, but
-nothing enters the model until you approve it
+Gemini and other agents read it over MCP. They save ordinary notes directly,
+but no decision or principle becomes active until you approve it
 ([ADR-0008](docs/adr/0008-model-of-you.md)).
 
 ## Status
@@ -35,19 +35,19 @@ progress is tracked in [milestones](https://github.com/paul-jar4millo/secondbrai
 flowchart LR
   subgraph S["SecondBrain: model of you"]
     N[("Notes in Git<br/>decisions · principles · goals")]
-    G["Derived graph"]
     D[("SQLite<br/>tasks · finance")]
-    N --> G
   end
   A["Your agents<br/>Claude Code · Codex · Gemini…"] -- "session-start brief<br/>MCP search" --> S
   A -- "memory_propose" --> P["You approve<br/>sb inbox"]
   P --> S
 ```
 
-- **Your notes are the source.** The graph is built from them and can be
-  rebuilt at any time; the Markdown stays readable without SecondBrain.
+- **Your notes are the source.** The search index is built from them and can
+  be rebuilt at any time; the Markdown stays readable without SecondBrain.
 - **Agents ask, you change.** Agents read the model over MCP with a scoped
-  token. Every change arrives as a proposal you approve.
+  token. A change to an active decision or principle, or to a folder you
+  protect, arrives as a proposal you approve; ordinary notes are saved as Git
+  commits.
 - **Each agent sees only what it needs.** A coding session gets the
   decisions and principles that apply to it, not your finances.
 - **It runs where you are.** A local install on your own computer, or a server install if you want one.

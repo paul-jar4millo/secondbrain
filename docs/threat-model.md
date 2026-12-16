@@ -6,7 +6,7 @@ v0.1 built: path rules per credential, the session brief in MCP
 and weekly check-in, built-in modules, conflict paths on `/status`, and the
 SQLite FTS5 search index, memory proposals (#62), approval through
 `sb inbox` (#136), `sb model import` (#138) and the pending proposal cap
-(#139). The web app is v0.4.
+(#139). The web app (v0.4) is paused.
 A full repository-level analysis with the `threat-model-analyst` skill
 (STRIDE-A, data-flow diagrams, CVSS-rated findings) is a v0.2 exit
 criterion and is refreshed before v1.0.
@@ -133,6 +133,7 @@ The other ASI entries are reviewed in the full v0.2 analysis.
 | Finance, tasks and projects are checked per scope, not per record | ADR-0012 keeps path effects to notes; finance writes are idempotent and reversible. | An agent needs finance access narrower than read or write. |
 | Search ranking reflects notes the caller cannot see (T22) | BM25 uses statistics from the whole index, so a careful caller could infer that hidden notes contain a word. The signal is weak and needs many queries; separate indexes per credential would cost far more. | Notes are shared with a token that should not learn anything about hidden ones. |
 | Commits from the notes remote change the model without server checks (T18) | The owner edits notes in any Markdown editor and pushes, which is a legitimate path, so the server cannot reject remote commits; and Git author identities are not authenticated, so it cannot tell the owner's commits from others. Protecting push access to the remote is the operator's control ([deploy](deploy.md#protecting-the-notes-remote)). | v0.2: model notes changed outside the server reach the brief only with a commit signed by a trusted key. |
+| An agent with `notes:write` saves a wrong or injected ordinary note directly, in any folder its token may write | Approving every note made the owner review routine text, which invites approval without reading (T21). The note can reach later sessions through `notes_read` and `notes_search`, but not the brief: an active decision or principle is refused in every folder (T14), and paths in `notesPropose` still need approval (T3). The strongest path is the vault's root `AGENTS.md` and `Home.md`, which the skill tells agents to read first and follow, so the recommended `notesPropose` lists both. Each write is one Git commit authored by the role, so it can be found and reverted. | A wrong note goes unnoticed and misleads a later session, or the v0.2 injection evals show a harmful chain through ordinary notes. |
 | Single host, no high availability | Personal system; RTO of 2 hours is acceptable. | Downtime blocks daily use. |
 
 ## Still to analyse
@@ -142,7 +143,6 @@ is built.
 
 | Change | New threat | Planned mitigation |
 | --- | --- | --- |
-| In-session approval through MCP elicitation (#117) | An agent or client fakes the owner's answer to an elicitation, turning approval into something an agent can trigger | Decided only when #117 is designed; until then approval stays in `sb inbox` (T2) |
 | Local install (v1.0); the server is optional | The memory sits on the owner's computer that can be lost or stolen, or that other local processes can read | Bind to loopback only; keep data under the user's profile; document disk encryption; give the server mode its own boundary review |
 | Import from a session-memory tool (v0.2 Could) | Session memory is untrusted input; a captured page or file can carry an indirect prompt injection | The import only creates proposals that the owner approves; it never writes directly; proposals show their source |
 | Optional per-agent adapters (hooks, packaged plugins) | Plugins become a supply-chain surface: a tampered plugin or hook runs code inside the user's agent | Plugins ship from this repository only, pinned by version; hooks stay minimal and readable; releases are signed (v1.0 provenance) |
