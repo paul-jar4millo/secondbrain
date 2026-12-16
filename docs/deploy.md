@@ -268,12 +268,14 @@ docker compose up -d
 ### Upgrading to v0.1.4
 
 - No migration. Agents are now told to save ordinary notes directly and to
-  propose only decisions, principles and what the server refuses.
+  propose only decisions, active principles and what the server refuses.
 - For that to work, the agent's roster entry needs `notes:write`, and its
   `notesPropose` must list only the folders you want to approve:
-  `["01-core", "99-meta"]` is the recommended start
+  `["01-core", "99-meta", "AGENTS.md", "Home.md"]` is the recommended start
   ([note path rules](mcp.md#note-path-rules)). Leave `notesExclude` as it is.
   Back up the roster file and restart the server after the change.
+- Update every copy of the [skill](../skills/secondbrain/SKILL.md) your agents
+  read. Upgrading the server changes only the tool descriptions.
 
 ## Rollback
 

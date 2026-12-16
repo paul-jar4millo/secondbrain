@@ -167,7 +167,7 @@ function checkModelChange(
   ) {
     throw new DataError(
       "FORBIDDEN",
-      "Only the owner can create, change or retire an active decision or principle. Write it with status: draft for the owner to review.",
+      "Only the owner can create, change or retire an active decision or principle. Send it with memory_propose for the owner to approve, or write it with status: draft.",
     );
   }
 }

@@ -38,7 +38,7 @@ working around it.
   `notes_write` or `notes_append`. Do not propose it or ask for approval.
 - Use `memory_propose` only for decisions and active principles, or when you
   have no `notes_write` tool, or when a write fails with `FORBIDDEN` (some
-  folders accept only proposals).
+  folders accept only proposals). Moves are always proposals.
 - Find context with `notes_list`, `notes_search`, then `notes_read`.
 - `notes_read` returns a content hash. Pass it to `notes_write` as
   `expectedHash`; pass `null` to create a note.
@@ -54,8 +54,8 @@ working around it.
   `notes_read`. It only proposes; the user approves it with `sb inbox`. Say
   in `source` why, since the new folder may change who can read the note.
   Archive by moving to the vault's archive folder named in its conventions
-  note. Links to the old path are not updated: propose fixes to the notes
-  that link to it.
+  note. Links to the old path are not updated: once the move is approved, fix
+  the notes that link to it.
 - To create a vault module (a new domain folder) when the user asks: read
   the vault's home note, conventions note and front matter schema, and an
   existing module index as a model. Then write the module's index note with

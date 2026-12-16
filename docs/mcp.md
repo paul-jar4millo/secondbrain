@@ -134,13 +134,14 @@ path prefixes ([ADR-0012](adr/0012-path-effects.md)):
   `FORBIDDEN`. Recommended for agent tokens that also hold `notes:write`:
 
   ```json
-  "notesPropose": ["01-core", "99-meta"]
+  "notesPropose": ["01-core", "99-meta", "AGENTS.md", "Home.md"]
   ```
 
   That protects the owner's profile and the vault's own rules, and leaves
   every other folder open to direct writes, so "note this down" works without
-  an approval. A prefix can also name one file: add `AGENTS.md` if agents read
-  their rules from the vault root.
+  an approval. A prefix can also name one file: `AGENTS.md` and `Home.md` are
+  listed because the skill tells agents to read them first and follow them, so
+  one bad edit there would steer every later session.
 - Active decisions and principles do not depend on this list: no agent can
   create, change or retire one directly, in any folder
   ([model](model-of-you.md#who-can-change-the-model)).
