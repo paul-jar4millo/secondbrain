@@ -284,6 +284,16 @@ docker compose up -d
   principles agents receive. If it says `EMPTY`, approve some with `sb inbox`
   or write them yourself ([model of you](model-of-you.md)).
 
+### Upgrading to v0.1.6
+
+- No migration and no roster change.
+- **Breaking for the CLI only:** `sb notes list`, `read`, `search` and
+  `write`, and every `sb project`, `sb task` and `sb finance` command are
+  gone. A script that used them must call the MCP tools, as
+  `deploy/compose-smoke.sh` does with `curl`. Agents need no change.
+- Decide pending proposals with `sb inbox review`. If you run `sb` through a
+  wrapper, it must pass standard input on ([CLI](cli.md)).
+
 ## Rollback
 
 Set `SB_IMAGE` back to the previous version and run `docker compose up -d`.
