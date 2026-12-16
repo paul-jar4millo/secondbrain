@@ -277,6 +277,13 @@ docker compose up -d
 - Update every copy of the [skill](../skills/secondbrain/SKILL.md) your agents
   read. Upgrading the server changes only the tool descriptions.
 
+### Upgrading to v0.1.5
+
+- No migration and no roster change.
+- Run `sb status`: the `Session brief` line says how many decisions and
+  principles agents receive. If it says `EMPTY`, approve some with `sb inbox`
+  or write them yourself ([model of you](model-of-you.md)).
+
 ## Rollback
 
 Set `SB_IMAGE` back to the previous version and run `docker compose up -d`.
