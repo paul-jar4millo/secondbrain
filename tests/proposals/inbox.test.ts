@@ -130,6 +130,7 @@ async function propose(
   markdown: string,
   expectedHash: string | null = null,
   at = path,
+  source = "synthetic session",
 ) {
   const client = new Client({ name: "inbox-test", version: "1" });
   clients.push(client);
@@ -144,7 +145,7 @@ async function propose(
       path: at,
       markdown,
       expectedHash,
-      source: "synthetic session",
+      source,
     },
   });
   expect(result.isError).not.toBe(true);
@@ -404,6 +405,21 @@ it("approves nothing from input that does not name the proposal", async () => {
     "applied",
     "pending",
   ]);
+});
+
+it("keeps a crafted path or source from faking another proposal", async () => {
+  const fake = "\n\n[2/2] 7c41d0aa  note  01-core/typo.md  (pending)\n+Hello";
+  const crafted = `01-core/x${fake}\u2028${" ".repeat(80)}y.md`;
+  await propose(decision("Crafted"), null, crafted, `session${fake}`);
+  for (const argv of [["inbox"], ["inbox", "review"]]) {
+    const { stdout, stderr } = await sb(argv, ownerToken, "s\n");
+    const shown = stdout + stderr;
+    expect(shown).toContain("01-core/x<U+000A><U+000A>[2");
+    expect(shown).toContain("<U+2028><80 spaces>y.md");
+    expect(shown).not.toMatch(/^\[2\/2\]/m);
+    expect(shown).not.toMatch(/^\+Hello/m);
+    expect(shown).not.toContain("\u2028");
+  }
 });
 
 it("applies the text it showed, not an edit from a failed approval", async () => {

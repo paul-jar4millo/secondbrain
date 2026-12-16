@@ -10,6 +10,9 @@ const htmlComment = /<!--[\s\S]*?(?:-->|$)/g;
 const htmlTag = /<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?\/?>/g;
 const linkDefinition = /^ {0,3}\[[^\]]+\]:\s*\S+/gm;
 
+const codePoint = (character: string) =>
+  `<U+${character.codePointAt(0)?.toString(16).toUpperCase().padStart(4, "0")}>`;
+
 /** Shows each invisible character as `<U+XXXX>`, keeping newlines and tabs. */
 export function reveal(text: string): string {
   return text
@@ -17,8 +20,18 @@ export function reveal(text: string): string {
     .replace(invisible, (character) =>
       character === "\n" || character === "\t"
         ? character
-        : `<U+${character.codePointAt(0)?.toString(16).toUpperCase().padStart(4, "0")}>`,
+        : codePoint(character),
     );
+}
+
+/**
+ * Shows a path or another one-line value on one line: line breaks, tabs and
+ * runs of spaces become visible, so it cannot fake more lines of the inbox.
+ */
+export function revealLine(text: string): string {
+  return text
+    .replace(/[\p{Cc}\p{Cf}\p{Bidi_Control}]|[^\S ]/gu, codePoint)
+    .replace(/ {2,}/g, ({ length }) => `<${length} spaces>`);
 }
 
 /** Warnings about content that a rendered view, or the terminal, would hide. */

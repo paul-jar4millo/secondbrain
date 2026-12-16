@@ -9,7 +9,7 @@ import { parseArgs } from "node:util";
 import { type CliIO, endpointFrom, readToken } from "./connection.js";
 import { unifiedDiff } from "./diff.js";
 import { terminalMessage } from "./output.js";
-import { hiddenContent, reveal } from "./reveal.js";
+import { hiddenContent, reveal, revealLine } from "./reveal.js";
 
 export const INBOX_USAGE = [
   "Usage:",
@@ -171,7 +171,7 @@ function renderChange(item: InboxProposal): string[] {
   const diff = unifiedDiff(
     item.current ? reveal(item.current.markdown) : null,
     reveal(item.markdown),
-    item.path,
+    revealLine(item.path),
   );
   lines.push(diff ? diff.trimEnd() : "  (no change to the current note)");
   return lines;
@@ -184,16 +184,16 @@ function renderChange(item: InboxProposal): string[] {
  */
 function render(item: InboxProposal, full = false): string {
   const target = item.fromPath
-    ? `${reveal(item.fromPath)} -> ${reveal(item.path)}`
-    : reveal(item.path);
+    ? `${revealLine(item.fromPath)} -> ${revealLine(item.path)}`
+    : revealLine(item.path);
   const lines = [
     `${short(item.id)}  ${item.kind}  ${target}  (${item.status})`,
     `  proposed by ${item.actor} at ${item.createdAt}`,
   ];
   if (item.source) {
-    // One line, so a source cannot fake a second proposal or a diff.
-    const source = reveal(item.source).replace(/\s+/g, " ");
-    lines.push(`  source (claimed by agent, unverified): ${source}`);
+    lines.push(
+      `  source (claimed by agent, unverified): ${revealLine(item.source)}`,
+    );
   }
   if (item.status === "pending") {
     if (item.stale) {
@@ -258,7 +258,7 @@ async function review(request: Request, io: CliIO): Promise<0 | 1> {
   const settle = async (item: InboxProposal): Promise<boolean> => {
     const path = `proposals/${encodeURIComponent(item.id)}`;
     const choices = terminalMessage(
-      `${reveal(item.path)}: ${item.stale ? "" : `"a ${item.id.slice(0, 4)}" to approve, `}[r]eject, [s]kip or [q]uit?`,
+      `${revealLine(item.path)}: ${item.stale ? "" : `"a ${item.id.slice(0, 4)}" to approve, `}[r]eject, [s]kip or [q]uit?`,
     );
     for (;;) {
       const answer = (await ask(choices))?.toLowerCase();
@@ -426,7 +426,7 @@ export async function runInbox(argv: string[], io: CliIO): Promise<0 | 1> {
     )) as InboxProposal;
     write(
       item,
-      `Applied ${short(item.id)} to ${item.fromPath ? `${item.fromPath} -> ` : ""}${item.path}${item.commitOid ? ` (commit ${item.commitOid.slice(0, 12)})` : " (no change)"}.`,
+      `Applied ${short(item.id)} to ${item.fromPath ? `${revealLine(item.fromPath)} -> ` : ""}${revealLine(item.path)}${item.commitOid ? ` (commit ${item.commitOid.slice(0, 12)})` : " (no change)"}.`,
     );
   } else {
     const item = (await request("POST", `${path}/reject`, {
