@@ -1,6 +1,6 @@
 # Roadmap
 
-Status: **Accepted** · Last review: 2026-12-03 · Next review: at every
+Status: **Accepted** · Last review: 2026-12-16 · Next review: at every
 version close, and at least monthly.
 
 SecondBrain is a model of its owner that every agent can consult
@@ -15,24 +15,25 @@ of each version, not in this file.
 > A model of you that every AI agent can ask, and only you can change.
 
 1. **A model of you, not a log of sessions.** Decisions and their reasons,
-   principles, goals and priorities, and what the owner knows. Session memory
-   is left to tools built for it.
+   principles, goals and priorities. Session memory is left to tools built
+   for it.
 2. **Inside the agents you already use.** Any agent that speaks MCP, with no
    provider first ([ADR-0010](adr/0010-provider-neutral-agents.md)). A session
    starts with a short brief about the owner; a search tool gives more on demand.
-3. **Only you change it.** Agents propose memories; the owner approves them.
-   Each agent sees only the domains its task needs.
+3. **Only you change it.** Agents propose decisions and principles; the owner
+   approves them. Ordinary notes are saved directly. Each agent sees only the
+   domains its task needs.
 
 ### Principles
 
 | Principle | In practice |
 | --- | --- |
 | Daily use is the only measure of success | Every version has an adoption exit criterion. |
-| The owner stays in control | Nothing enters the model without the owner's approval. |
+| The owner stays in control | No decision or principle becomes active, and nothing in `01-core` changes, without the owner's approval. Agents save ordinary notes directly; Git keeps every version. |
 | Each agent sees only what its task needs | Notes carry domain tags; health and finance stay out of a coding session unless asked. |
 | Don't rebuild a commodity | Session memory comes from tools built for it, note editing from any Markdown editor, chat from apps that already speak MCP. |
 | Runs where you are | A local install (one command on your own computer) and a server install (Docker) are both supported; the local install ships in v1.0. |
-| One home per datum | Notes in Git are the source; the decision graph is derived and can be rebuilt; structured data in SQLite. |
+| One home per datum | Notes in Git are the source; the search index is derived and can be rebuilt; structured data in SQLite. |
 | Boring technology where possible | New dependencies need a reason in the pull request. |
 
 ### How we know it works
@@ -42,7 +43,7 @@ of each version, not in this file.
   (`sb checkin`). A served brief alone does not count, because a hook can
   serve one on every session.
 - **Guardrails** (must not get worse):
-  - zero memories written without the owner's approval;
+  - zero active decisions or principles, and zero changes in `01-core`, written by an agent without the owner's approval;
   - zero lost or corrupted notes (Git sync conflicts stop sync and show on `/status`);
   - no memory outside an agent's domains reaches its prompt (from v0.2);
   - restore from backup verified at least once per quarter.
@@ -70,10 +71,9 @@ Released as **v0.0.1** and running on a home server since 2026-11-24:
 flowchart LR
   B["v0.0.1<br/>Baseline<br/><i>running</i>"] --> V1
   V1["v0.1<br/>My agents know how I decide<br/><b>NOW</b>"] --> V2
-  V2["v0.2<br/>Agents weigh trade-offs my way<br/><b>NEXT</b>"] --> V3
-  V3["v0.3<br/>It knows what I know<br/><b>LATER</b>"] --> V4
-  V4["v0.4<br/>The web app: curate my model<br/><b>LATER</b>"] --> V10
+  V2["v0.2<br/>Agents weigh trade-offs my way<br/><b>NEXT</b>"] --> V10
   V10["v1.0<br/>Public release<br/><b>LATER</b>"]
+  V4["v0.4<br/>The web app: curate my model<br/><b>PAUSED</b>"]
   classDef now fill:#1f6feb,color:#fff,stroke:#1f6feb
   classDef next fill:#8250df,color:#fff,stroke:#8250df
   classDef later fill:#6e7781,color:#fff,stroke:#6e7781
@@ -81,16 +81,18 @@ flowchart LR
   class B done
   class V1 now
   class V2 next
-  class V3,V4,V10 later
+  class V4,V10 later
 ```
 
 | Version | Outcome for the owner | Horizon | Size |
 | --- | --- | --- | --- |
-| v0.1 | Every coding session starts with my decisions and principles, and agents propose new ones that I approve. Ships in three slices (v0.1.0–v0.1.2). | Now | L (~40–50 h) |
+| v0.1 | Every coding session starts with my decisions and principles, and agents propose new ones that I approve. Ordinary notes are saved without asking me. Ships in slices (v0.1.0–v0.1.6). | Now | L (~40–50 h, plus the closing slices) |
 | v0.2 | Agents know my goals and priorities, see only the domains their task needs, and every read and write is recorded. | Next | M (~35–45 h) |
-| v0.3 | The model knows what I understand and what I am still learning, checked with short questions. | Later | M (~35–45 h) |
-| v0.4 | I see and curate my model from any device. | Later | M (~40–50 h) |
+| v0.4 | I see and curate my model from any device. | Paused | M (~40–50 h) |
 | v1.0 | Anyone can run it in minutes, read why it is built this way, and trust it. | Later | M (~30–40 h) |
+
+There is no v0.3: its scope was dropped on 2026-12-16 (see
+[Dropped](#dropped-on-2026-12-16)), and v0.4 keeps its number.
 
 Sizes are effort estimates, not deadlines. When something is added to a
 version, something else moves to the next one.
@@ -108,7 +110,7 @@ already knows the decisions and principles that apply. When the owner makes a
 new decision in a session, the agent proposes it, and the owner approves it
 with `sb inbox` ([ADR-0014](adr/0014-brief-in-mcp-instructions.md)).
 
-**Slices.** v0.1 ships as three releases, ordered by need. The read loop
+**Slices.** v0.1 ships as small releases, ordered by need. The read loop
 (agents read the owner's decisions) comes first because it is useful on its
 own; the write loop (agents propose, the owner approves) only pays off once
 agents read what was approved. Each slice is tagged, deployed and used before
@@ -119,6 +121,12 @@ the next one starts.
 | v0.1.0 · Agents read my decisions | start any MCP session with their decisions and principles already in context | #61, #66, `sb mcp` (#113), usage metric and `sb checkin` (#67), about 15 decisions written by hand | ~15–20 h |
 | v0.1.1 · Agents propose, I approve | grow the model without editing files | #62 with the #68 module extraction, #63, threat model for proposals (#44) | ~12–15 h |
 | v0.1.2 · Scale and proof | import existing decisions in bulk, and show that the brief changes choices | #64, #71 | ~10–12 h |
+| v0.1.3 · Moves | approve a note move as one Git rename | `notes_move` ([ADR-0020](adr/0020-propose-note-moves.md)) | shipped |
+| v0.1.4 · Saving without friction | say "note this down" and have it saved at once | agents write ordinary notes directly; approval only for decisions, principles and the folders the owner marks | S |
+| v0.1.5 · It knows me from the start | open a session that already has their context | `/status` and `sb status` show an empty session brief; agents search the notes without being told; about 10 principles and decisions approved | S |
+| v0.1.6 · A CLI for the owner only | review every pending proposal with one command | `sb inbox review`; commands that duplicate MCP tools are removed (breaking) | M |
+
+v0.1.6 closes v0.1. After it, v0.1.x takes bug fixes only.
 
 **Must**
 
@@ -127,7 +135,7 @@ the next one starts.
 - v0.1.0: `sb mcp` stdio proxy that forwards the whole protocol, so the brief reaches stdio clients and host-specific bridges go away (#113, [ADR-0018](adr/0018-stdio-proxy.md)). It replaced a host bridge that dropped `initialize`, so the brief did not arrive.
 - v0.1.0: Real usage metric and weekly `sb checkin` score (#67), so adoption is measured from the first slice.
 - v0.1.1: Proposals, `memory_propose`, and approve or reject with a revision check (#62).
-- v0.1.1: `sb inbox` to approve or reject proposals; approval is never an MCP tool (#63). In-session approval through MCP elicitation comes later as a fast path.
+- v0.1.1: `sb inbox` to approve or reject proposals; approval is never an MCP tool (#63).
 - v0.1.2: `sb model import` from the owner's ADRs and agent instruction and memory files (`AGENTS.md` and per-agent equivalents), as proposals (#64).
 - v0.1.2: Brief evals: 10 fixed tasks with and without the brief, to check that agents choose more like the owner (#71).
 
@@ -149,10 +157,9 @@ the next one starts.
 (#53) and the runbook and restore drill (#43) before v0.1 closes; the threat
 model for proposals and the brief (#44) before v0.1.1 ships.
 
-**Won't (this version):** goals, the knowledge map, domain scoping, the web app, external plugins, new features for
+**Won't (this version):** goals, domain scoping, the web app, external plugins, new features for
 finance, tasks and projects (they stay as structured memory agents can
-read). Moved out: the derived decision graph (#65) to v0.3, where links
-between topics and decisions need it; the local install and a quickstart from a clean machine to v1.0.
+read). Moved out: the local install and a quickstart from a clean machine to v1.0.
 
 **Exit criteria**
 
@@ -185,7 +192,6 @@ domains their task needs, and every read and write is recorded.
 **Should**
 
 - More optional per-agent adapters (hook, packaged MCP config) where an agent supports them.
-- In-session approval through MCP elicitation, with `sb inbox` as the fallback (needs stateful Streamable HTTP sessions).
 - `outputSchema` for every MCP tool.
 - Measurements table, read-only for agents (#31).
 - Dry-run: "what would this agent see?"
@@ -196,8 +202,8 @@ domains their task needs, and every read and write is recorded.
 - Import from a session-memory tool's export: propose decisions found in past sessions, if such a tool is in use by then. Like `sb model import`, it creates proposals only; the design is decided when the item is planned.
 - Contradiction warnings ("this conflicts with a decision from March").
 
-**Exit criteria:** no read outside an agent's domains and no unapproved write
-in tests and in two weeks of real use; prompt-injection evals pass (a note
+**Exit criteria:** no read outside an agent's domains and no write that its
+path rules or the active-model-note rule forbid, in tests and in two weeks of real use; prompt-injection evals pass (a note
 that tells the agent to write elsewhere is blocked by the server, not by the
 prompt); the v0.1 adoption criterion holds.
 
@@ -205,27 +211,15 @@ prompt); the v0.1 adoption criterion holds.
 moving a note changes who can read it (mitigation: review folder moves like
 permission changes).
 
-### v0.3 · It knows what I know · LATER
+### v0.4 · The web app: curate my model · PAUSED
 
-**Outcome.** The model holds what the owner understands and what they are
-still learning, measured with short checks, so agents
-explain at the right level and skip what the owner already knows.
-
-- **Must:** a knowledge map (topics and claims, each with a level and its evidence); short checks an agent asks at a natural moment; level changes the owner approves; the map in the brief.
-- **Should:** derived decision graph, rebuilt from notes (#65), so topics link to the decisions that use them.
-- **Should:** spaced repetition for checks; links from topics to the decisions and notes that use them.
-- **Could:** import from course notes and study material.
-- **Exit:** the map covers the owner's active study and work topics, and checks are answered at least weekly for two consecutive weeks.
-
-### v0.4 · The web app: curate my model · LATER
+**Paused** until real use justifies it. It keeps its number.
 
 **Outcome.** From any device (desktop browser or phone, installable as a PWA),
 the owner sees and shapes their model: pending proposals, decisions,
-principles, goals and the knowledge map.
+principles and goals.
 
-- **Must:** web app scaffold served by the server (#36, [ADR-0005](adr/0005-web-stack.md)); inbox with diffs to approve, reject or edit (#38); model browser with search and filters by domain and status; decision graph view; owner login with sessions and an opt-in trusted proxy header (#39, [ADR-0009](adr/0009-localhost-first-exposure.md)); Playwright smoke test (#40).
-- **Should:** theme picker with JSON theme files, a few built-in themes (Catppuccin is one example), and user theme files (#69).
-- **Could:** chat with an agent that knows the owner (#27, #28, #29, #37, #41, [ADR-0007](adr/0007-chat-session-lifecycle.md)), with resume after a server restart and voice input. Claude and other apps already chat over MCP, so this stays a Could.
+- **Must:** web app scaffold served by the server (#36, [ADR-0005](adr/0005-web-stack.md)); inbox with diffs to approve, reject or edit (#38); model browser with search and filters by domain and status; owner login with sessions and an opt-in trusted proxy header (#39, [ADR-0009](adr/0009-localhost-first-exposure.md)); a browser smoke test of the inbox.
 - **Exit:** the web app is used for reviews on at least 7 of 14 consecutive days, from the phone at least once a week.
 
 ### v1.0 · Public release · LATER
@@ -238,7 +232,7 @@ under 15 minutes and understand why it is built this way.
 - **If still needed:** a policy engine beyond path effects (if [ADR-0012](adr/0012-path-effects.md) proves too coarse in the injection evals), preceded by an ADR comparing an in-house evaluator with [Cedar](https://www.cedarpolicy.com); external module plugins (if others ask to write modules).
 - **Exit:** a clean machine reaches a briefed agent session by following the quickstart; no open High security findings.
 
-### Parked: decide at the v0.4 close
+### Parked: decide at the v1.0 close
 
 - **The office:** role agents (finance, dev, content) running in the background on schedules.
 - **Collaboration:** agents handing work to each other and reacting to events.
@@ -246,10 +240,22 @@ under 15 minutes and understand why it is built this way.
 Both come from the 2026-11-25 roadmap. They stay parked, not deleted: a model
 of the owner is what would make background agents trustworthy, and the last
 runner code is on the tag `archive/server-runner`
-([ADR-0011](adr/0011-remove-server-run-agents.md)). At the v0.4 close, decide whether to
+([ADR-0011](adr/0011-remove-server-run-agents.md)). At the v1.0 close, decide whether to
 plan them, hand them to another tool, or drop them.
 
-Not planned: a 3D interface (see the [postmortem](previous-version-postmortem.md)), a Bun runtime trial, remote MCP with OAuth 2.1: hosted clients use a
+### Dropped on 2026-12-16
+
+Closed as not planned, because no use so far asks for them. Reopen one only
+with evidence from real use.
+
+| Dropped | Why |
+| --- | --- |
+| Knowledge map and derived decision graph (the former v0.3, #65) | Notes search and the brief already answer "what did I decide about X". |
+| Chat in the web app (#27, #29, #37, #40) | Claude and other apps already chat over MCP. |
+| Theme picker (#69) | Decoration for an app that is paused. |
+| In-session approval through MCP elicitation (#117) | It needs stateful sessions and trusts each client's UI; fewer proposals and `sb inbox review` solve the same friction. |
+
+Also not planned: a 3D interface (see the [postmortem](previous-version-postmortem.md)), a Bun runtime trial, remote MCP with OAuth 2.1: hosted clients use a
 static role token over a public edge ([ADR-0019](adr/0019-public-edge-for-hosted-clients.md)), and OAuth comes only if a needed client accepts nothing else.
 
 ## 5. Capacity
