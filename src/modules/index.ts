@@ -1,4 +1,3 @@
-import { type CommandTable, commandsByModule } from "../cli/commands.js";
 import { createFinanceTools } from "../mcp/finance.js";
 import { createProposalTools } from "../mcp/proposals.js";
 import {
@@ -16,7 +15,7 @@ export { type ModuleId, moduleIds, parseModuleList } from "./ids.js";
 
 /**
  * A built-in domain (ADR-0016). A disabled module contributes nothing: no
- * MCP tools, no CLI commands and no scopes.
+ * MCP tools and no scopes.
  *
  * Tables are not part of the interface: migrations are one forward-only
  * Drizzle journal that always runs, so a disabled module's tables exist and
@@ -34,8 +33,6 @@ export interface Module {
   readonly scopes: readonly Scope[];
   /** MCP tools, in the order clients list them. */
   tools(context: ToolDependencies): ToolMap;
-  /** `sb` commands, each calling one of this module's tools. */
-  readonly commands: CommandTable;
 }
 
 function builtIn(
@@ -48,7 +45,6 @@ function builtIn(
     core: coreModuleIds.includes(id),
     scopes,
     tools,
-    commands: commandsByModule[id],
   };
 }
 

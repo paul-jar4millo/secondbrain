@@ -54,13 +54,28 @@ sb() {
     node dist/cli/main.js --json "$@"
 }
 
+# Calls one MCP tool over HTTP, as an agent does, and prints its result.
+# Fails on a transport error and on a tool error.
+mcp() {
+  jq -cn --arg name "$1" --argjson arguments "$2" \
+    '{jsonrpc: "2.0", id: 1, method: "tools/call", params: {name: $name, arguments: $arguments}}' |
+    curl --silent --show-error --fail --max-time 30 http://127.0.0.1:8787/mcp \
+      -H "authorization: Bearer $token" \
+      -H "content-type: application/json" \
+      -H "accept: application/json, text/event-stream" \
+      -H "mcp-protocol-version: 2025-06-18" \
+      --data-binary @- |
+    jq -e '.result | select(.isError != true) | .structuredContent'
+}
+
 configure_client
 sb status | jq -e '.overall == "ok" and .components.sqlite.state == "ok"'
-printf 'A synthetic note\n' | sb notes write smoke.md | jq -e '.commitOid | length > 0'
-sb task create --title "Synthetic Compose task" | jq -e '.id > 0'
+mcp notes_write '{"path":"smoke.md","markdown":"A synthetic note\n","expectedHash":null}' | jq -e '.commitOid | length > 0'
+mcp tasks_create '{"title":"Synthetic Compose task"}' | jq -e '.id > 0'
 
 compose restart server
 wait_for_health
 configure_client
-sb notes read smoke.md | jq -e '.markdown == "A synthetic note\n"'
-sb task list | jq -e 'any(.items[]; .title == "Synthetic Compose task")'
+sb status | jq -e '.overall == "ok"'
+mcp notes_read '{"path":"smoke.md"}' | jq -e '.markdown == "A synthetic note\n"'
+mcp tasks_list '{}' | jq -e 'any(.items[]; .title == "Synthetic Compose task")'
