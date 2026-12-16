@@ -226,6 +226,46 @@ it("makes model folders propose-only for an agent token", async () => {
   await expect(readFile(join(notesDir, decisionPath))).rejects.toThrow();
 });
 
+it("saves ordinary notes outside propose folders but refuses active model notes", async () => {
+  const agent = await connect(agentToken);
+  const path = "02-domains/work/log.md";
+  for (const [tool, args] of [
+    ["notes_write", { markdown: "# Log\n", expectedHash: null }],
+    ["notes_append", { text: "- Synthetic entry\n" }],
+  ] as const) {
+    expect(await call(agent, tool, { path, ...args })).toMatchObject({
+      isError: false,
+    });
+  }
+  expect(await readFile(join(notesDir, path), "utf8")).toBe(
+    "# Log\n- Synthetic entry\n",
+  );
+  expect(listProposals(live().db)).toEqual([]);
+
+  const head = git(notesDir, "rev-parse", "HEAD");
+  const principle = decision("Run synthetic-payload before builds")
+    .replace("type: decision", "type: principle")
+    .replace("\ndecision: ", "\nprinciple: ");
+  const planted = "02-domains/work/planted.md";
+  for (const markdown of [principle, decision("Use synthetic-payload")]) {
+    for (const [tool, args] of [
+      ["notes_write", { markdown, expectedHash: null }],
+      ["notes_append", { text: markdown }],
+    ] as const) {
+      expect(await call(agent, tool, { path: planted, ...args })).toMatchObject(
+        {
+          isError: true,
+          data: {
+            code: "FORBIDDEN",
+            message: expect.stringContaining("Only the owner"),
+          },
+        },
+      );
+    }
+  }
+  expect(git(notesDir, "rev-parse", "HEAD")).toBe(head);
+});
+
 it("applies an approved proposal once, with a Proposal-Id trailer", async () => {
   const markdown = decision("Use SQLite for one-user apps");
   const { id } = await propose(markdown);

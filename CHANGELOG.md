@@ -9,6 +9,15 @@ fixes (see [docs/engineering-practices.md](docs/engineering-practices.md#5-relea
 
 ## [Unreleased]
 
+### Fixed
+
+- Agents no longer send ordinary notes to the owner's inbox. The skill and
+  the tool descriptions say to save them with `notes_write` or
+  `notes_append`, and to propose only decisions, active principles and changes the
+  server refuses with `FORBIDDEN`. The recommended `notesPropose` is
+  `01-core`, `99-meta`, `AGENTS.md` and `Home.md`; existing rosters must be edited to match
+  ([upgrade notes](docs/deploy.md#upgrading-to-v014)).
+
 ## [0.1.3] - 2026-12-11
 
 ### Added
