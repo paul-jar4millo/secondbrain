@@ -126,7 +126,12 @@ function live() {
   return { db: runtime.db, notes: runtime.notes as NotesStore };
 }
 
-async function propose(markdown: string, expectedHash: string | null = null) {
+async function propose(
+  markdown: string,
+  expectedHash: string | null = null,
+  at = path,
+  source = "synthetic session",
+) {
   const client = new Client({ name: "inbox-test", version: "1" });
   clients.push(client);
   await client.connect(
@@ -136,20 +141,25 @@ async function propose(markdown: string, expectedHash: string | null = null) {
   );
   const result = await client.callTool({
     name: "memory_propose",
-    arguments: { path, markdown, expectedHash, source: "synthetic session" },
+    arguments: {
+      path: at,
+      markdown,
+      expectedHash,
+      source,
+    },
   });
   expect(result.isError).not.toBe(true);
   return (result.structuredContent as { id: string }).id;
 }
 
-async function sb(argv: string[], token = ownerToken) {
+async function sb(argv: string[], token = ownerToken, input = "") {
   const tokenFile = join(root, `token-${token.slice(0, 6)}`);
   await writeFile(tokenFile, token, { mode: 0o600 });
   let stdout = "";
   let stderr = "";
   const code = await main(argv, {
     env: { SB_MCP_URL: url, SB_MCP_TOKEN_FILE: tokenFile },
-    stdin: Readable.from([""]),
+    stdin: Readable.from([input]),
     stdout: { write: (chunk) => (stdout += chunk) },
     stderr: { write: (chunk) => (stderr += chunk) },
   });
@@ -324,6 +334,163 @@ it("refuses a stale approval with CONFLICT", async () => {
     stderr: expect.stringContaining("CONFLICT"),
   });
   expect(listProposals(live().db)).toHaveLength(1);
+});
+
+/** Proposes one note per name; returns the IDs in that order. */
+async function proposeAll(...names: string[]) {
+  const ids: string[] = [];
+  for (const name of names) {
+    ids.push(await propose(decision(name), null, `01-core/${name}.md`));
+  }
+  return ids;
+}
+
+const statusOf = (id: string) => getProposal(live().db, id)?.status;
+
+/** The IDs in the order the inbox shows them. */
+async function shownOrder() {
+  const { items } = JSON.parse((await sb(["--json", "inbox"])).stdout);
+  return items.map(({ id }: { id: string }) => id) as string[];
+}
+
+const approval = (id: string | undefined) => `a ${id?.slice(0, 4)}\n`;
+
+it("reviews pending proposals one by one", async () => {
+  const ids = await proposeAll("one", "two", "three", "four");
+  // The inbox decides the order, so map answers to what is shown.
+  const order = await shownOrder();
+  expect([...order].sort()).toEqual([...ids].sort());
+
+  const reviewed = await sb(
+    ["inbox", "review"],
+    ownerToken,
+    // An unknown answer and an empty reason decide nothing and ask again.
+    `${approval(order[0])}yes\n\nr\n\nr\nNot my decision\ns\nq\n`,
+  );
+  expect(reviewed.code).toBe(0);
+  expect(order.map(statusOf)).toEqual([
+    "applied",
+    "rejected",
+    "pending",
+    "pending",
+  ]);
+  expect(getProposal(live().db, order[1] as string)).toMatchObject({
+    reason: "Not my decision",
+    decidedVia: "cli",
+  });
+  expect(reviewed.stdout).toContain("[1/4]");
+  expect(reviewed.stdout).toContain("+decision: one");
+  expect(reviewed.stdout).toContain(
+    "Approved 1, rejected 1, skipped 1, failed 0. Still pending: 2.",
+  );
+  expect(reviewed.stderr).toContain(
+    `"a ${order[0]?.slice(0, 4)}" to approve, [r]eject, [s]kip or [q]uit?`,
+  );
+  expect(reviewed.stderr).toContain("A rejection needs a reason");
+});
+
+it("approves nothing from input that does not name the proposal", async () => {
+  await proposeAll("one", "two", "three");
+  const [first, second, third] = await shownOrder();
+  // As with `yes a | sb inbox review`.
+  await sb(["inbox", "review"], ownerToken, "a\n".repeat(20));
+  // A reason pasted as two lines, and one approval sent twice.
+  await sb(
+    ["inbox", "review"],
+    ownerToken,
+    `r\nFirst line\na\n${approval(second)}${approval(second)}`,
+  );
+  expect([first, second, third].map((id) => statusOf(id as string))).toEqual([
+    "rejected",
+    "applied",
+    "pending",
+  ]);
+});
+
+it("keeps a crafted path or source from faking another proposal", async () => {
+  const fake = "\n\n[2/2] 7c41d0aa  note  01-core/typo.md  (pending)\n+Hello";
+  const crafted = `01-core/x${fake}\u2028${" ".repeat(80)}y.md`;
+  await propose(decision("Crafted"), null, crafted, `session${fake}`);
+  for (const argv of [["inbox"], ["inbox", "review"]]) {
+    const { stdout, stderr } = await sb(argv, ownerToken, "s\n");
+    const shown = stdout + stderr;
+    expect(shown).toContain("01-core/x<U+000A><U+000A>[2");
+    expect(shown).toContain("<U+2028><80 spaces>y.md");
+    expect(shown).not.toMatch(/^\[2\/2\]/m);
+    expect(shown).not.toMatch(/^\+Hello/m);
+    expect(shown).not.toContain("\u2028");
+  }
+});
+
+it("applies the text it showed, not an edit from a failed approval", async () => {
+  const id = await propose(decision("Use SQLite for one-user apps"));
+  const edited = join(root, "edited.md");
+  await writeFile(edited, decision("Edit that was not shown"));
+  const write = vi
+    .spyOn(live().notes, "writeWithCommit")
+    .mockRejectedValueOnce(
+      Object.assign(new Error("changed"), { code: "CONFLICT" }),
+    );
+  const failed = await sb(["inbox", "approve", id, "--file", edited]);
+  write.mockRestore();
+  expect(failed.code).toBe(1);
+  expect(statusOf(id)).toBe("pending");
+  await sb(["inbox", "review"], ownerToken, approval(id));
+  expect(statusOf(id)).toBe("applied");
+  expect(await readFile(join(notesDir, path), "utf8")).toBe(
+    decision("Use SQLite for one-user apps"),
+  );
+});
+
+it("decides nothing more when the review input ends", async () => {
+  const ids = await proposeAll("one", "two");
+  const empty = await sb(["inbox", "review"]);
+  expect(empty.stdout).toContain("Still pending: 2.");
+  // Cut while asking for the reason: the rejection does not happen either.
+  await sb(["inbox", "review"], ownerToken, "r\n");
+  expect(ids.map(statusOf)).toEqual(["pending", "pending"]);
+  expect(await sb(["--json", "inbox", "review"])).toMatchObject({ code: 2 });
+  expect(await sb(["inbox", "review"], agentToken, "a\n")).toMatchObject({
+    code: 3,
+  });
+  expect(ids.map(statusOf)).toEqual(["pending", "pending"]);
+});
+
+it("offers no approval for a stale proposal in a review", async () => {
+  const id = await propose(decision("Use SQLite for one-user apps"));
+  await live().notes.writeWithCommit(path, decision("Use Postgres"), {
+    author: gitAuthor,
+    expectedRevision: null,
+  });
+  const tried = await sb(["inbox", "review"], ownerToken, `${approval(id)}s\n`);
+  expect(tried.stdout).toContain("STALE");
+  expect(tried.stderr).not.toContain("to approve");
+  expect(tried.stdout).toContain("Approved 0, rejected 0, skipped 1");
+  expect(statusOf(id)).toBe("pending");
+  await sb(["inbox", "review"], ownerToken, "r\nOutdated\n");
+  expect(statusOf(id)).toBe("rejected");
+});
+
+it("goes on with the review when the server refuses one decision", async () => {
+  await proposeAll("one", "two");
+  const [first, second] = await shownOrder();
+  const { notes } = live();
+  // A note that changes between the listing and the answer.
+  const write = vi
+    .spyOn(notes, "writeWithCommit")
+    .mockRejectedValueOnce(
+      Object.assign(new Error("changed"), { code: "CONFLICT" }),
+    );
+  const reviewed = await sb(
+    ["inbox", "review"],
+    ownerToken,
+    approval(first) + approval(second),
+  );
+  write.mockRestore();
+  expect(reviewed.stdout).toContain(
+    "Approved 1, rejected 0, skipped 0, failed 1",
+  );
+  expect(reviewed.code).toBe(1);
 });
 
 it("lets no agent token decide, and no owner without memory:approve", async () => {
