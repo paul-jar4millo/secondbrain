@@ -265,6 +265,16 @@ docker compose up -d
 - To roll back to v0.1.2, reject pending moves with `sb inbox` first; v0.1.2
   runs on the new schema but cannot approve a move.
 
+### Upgrading to v0.1.4
+
+- No migration. Agents are now told to save ordinary notes directly and to
+  propose only decisions, principles and what the server refuses.
+- For that to work, the agent's roster entry needs `notes:write`, and its
+  `notesPropose` must list only the folders you want to approve:
+  `["01-core", "99-meta"]` is the recommended start
+  ([note path rules](mcp.md#note-path-rules)). Leave `notesExclude` as it is.
+  Back up the roster file and restart the server after the change.
+
 ## Rollback
 
 Set `SB_IMAGE` back to the previous version and run `docker compose up -d`.

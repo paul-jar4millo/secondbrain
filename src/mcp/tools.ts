@@ -243,7 +243,7 @@ export function createNoteTools({
         "notes:write",
         "Write a note",
         write({ destructive: true, idempotent: true }),
-        "Create or replace a note and commit it with your role as author. Pass the hash from notes_read as expectedHash, or null to create a new note. On CONFLICT, read the note again, merge your change, and retry. A note with type: decision or type: principle must have status, tags, updated (YYYY-MM-DD) and a one-line decision or principle, or the write fails with VALIDATION_ERROR naming the field. Only the user can make such a note active; write yours with status: draft.",
+        "Create or replace a note and commit it with your role as author. Use it, or notes_append, when the user asks you to save something: ordinary notes need no approval. If it fails with FORBIDDEN, send the change with memory_propose instead. Pass the hash from notes_read as expectedHash, or null to create a new note. On CONFLICT, read the note again, merge your change, and retry. A note with type: decision or type: principle must have status, tags, updated (YYYY-MM-DD) and a one-line decision or principle, or the write fails with VALIDATION_ERROR naming the field. Only the user can make such a note active: propose it with memory_propose, or write it with status: draft.",
         notesWriteSchema,
         async ({ path, markdown, expectedHash }, credential) => {
           const current = isOwner(credential)

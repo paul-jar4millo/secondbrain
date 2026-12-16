@@ -27,14 +27,18 @@ working around it.
   a note with `notes_read` to see the reasons behind a decision.
 - When the user makes a new decision or states a principle in the session,
   propose it with `memory_propose` (a decision or principle note, `source`
-  saying where it came from). Some folders accept only proposals; there
-  `notes_write` fails with `FORBIDDEN`, so propose instead.
-- You cannot approve a proposal, and no tool does. Tell the user it is
-  waiting and that they decide with `sb inbox` in their terminal
-  (`sb inbox approve <id>` or `sb inbox reject <id> --reason <text>`).
+  saying where it came from).
+- You cannot approve a proposal, and no tool does. Say in one line that it is
+  waiting in `sb inbox`, then carry on. Do not ask the user to review it now
+  or turn it into a task for them.
 
 ## Notes
 
+- When the user asks you to save or note something, save it at once with
+  `notes_write` or `notes_append`. Do not propose it or ask for approval.
+- Use `memory_propose` only for decisions and active principles, or when you
+  have no `notes_write` tool, or when a write fails with `FORBIDDEN` (some
+  folders accept only proposals).
 - Find context with `notes_list`, `notes_search`, then `notes_read`.
 - `notes_read` returns a content hash. Pass it to `notes_write` as
   `expectedHash`; pass `null` to create a note.
@@ -54,11 +58,12 @@ working around it.
   that link to it.
 - To create a vault module (a new domain folder) when the user asks: read
   the vault's home note, conventions note and front matter schema, and an
-  existing module index as a model. Then propose, with `memory_propose` and
-  one shared `source`: the module's index note with the domain front matter;
-  the edit that lists it in the home note; and the edits that add it to the
-  conventions and front matter schema notes. Move existing notes into it
-  with `notes_move`. Tell the user how many proposals are waiting.
+  existing module index as a model. Then write the module's index note with
+  the domain front matter; the edit that lists it in the home note; and the
+  edits that add it to the conventions and front matter schema notes. Propose
+  the ones that fail with `FORBIDDEN`, with one shared `source`. Move existing
+  notes into it with `notes_move`. Say in one line how many proposals are
+  waiting.
 - If sync is paused after a conflict, tell the user. Only the owner should
   call `notes_sync_resume`.
 

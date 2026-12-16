@@ -131,9 +131,19 @@ path prefixes ([ADR-0012](adr/0012-path-effects.md)):
   `notes_append` return `NOT_FOUND`, and `notes_list` and `notes_search` leave it out.
 - `notesPropose` lists prefixes the credential may change only through
   `memory_propose`: `notes_write` and `notes_append` there return
-  `FORBIDDEN`. List the model
-  folders here for agent tokens, such as `01-core/`, so no agent writes a
-  decision or principle without the owner's approval.
+  `FORBIDDEN`. Recommended for agent tokens that also hold `notes:write`:
+
+  ```json
+  "notesPropose": ["01-core", "99-meta"]
+  ```
+
+  That protects the owner's profile and the vault's own rules, and leaves
+  every other folder open to direct writes, so "note this down" works without
+  an approval. A prefix can also name one file: add `AGENTS.md` if agents read
+  their rules from the vault root.
+- Active decisions and principles do not depend on this list: no agent can
+  create, change or retire one directly, in any folder
+  ([model](model-of-you.md#who-can-change-the-model)).
 - The `owner` credential cannot have rules; it always sees every note.
 
 ## Proposals

@@ -30,7 +30,7 @@ export function createProposalTools({
         "memory:propose",
         "Propose a memory",
         write({ destructive: false, idempotent: false }),
-        "Propose a new or changed note, such as a decision or principle the user just made, for the user to approve. Nothing changes until they approve it. Pass the hash from notes_read as expectedHash, or null for a new note; on a CONFLICT about the hash, read the note again and retry. A CONFLICT about too many pending proposals means the user must decide them with sb inbox first; do not retry. Say in source where the proposal comes from, such as the repository and task. Use it for notes your token may not write directly.",
+        "Propose a decision or principle the user just made, or a change that notes_write refused with FORBIDDEN, for the user to approve. Do not use it for ordinary notes your token may write: save those with notes_write or notes_append. Nothing changes until the user approves it; say in one line that it is pending and carry on. Pass the hash from notes_read as expectedHash, or null for a new note; on a CONFLICT about the hash, read the note again and retry. A CONFLICT about too many pending proposals means the user must decide them with sb inbox first; do not retry. Say in source where the proposal comes from, such as the repository and task.",
         proposeSchema,
         async (input, credential) => {
           const row = await createProposal(
