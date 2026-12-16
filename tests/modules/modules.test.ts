@@ -2,11 +2,9 @@ import { randomBytes } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Readable } from "node:stream";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { afterEach, describe, expect, it } from "vitest";
-import { main } from "../../src/cli/main.js";
 import {
   builtInModules,
   disabledScopes,
@@ -45,19 +43,11 @@ describe("module catalog", () => {
     );
   });
 
-  it("keeps each module's tools and commands inside its own scopes", () => {
+  it("keeps each module's tools inside its own scopes", () => {
     for (const module of builtInModules) {
       const tools = module.tools(context);
       for (const [name, { scope }] of tools) {
         expect(module.scopes, `${module.id}: ${name}`).toContain(scope);
-      }
-      for (const [name, { tool }] of Object.entries(module.commands)) {
-        // `notes sync resume` is listed with the notes commands; both
-        // modules are core, so it is never offered without its tool.
-        const owner = builtInModules.find((other) =>
-          other.tools(context).has(tool ?? ""),
-        );
-        expect(owner?.id === module.id || owner?.core, name).toBe(true);
       }
     }
   });
@@ -209,44 +199,5 @@ describe("a server with finance disabled", () => {
 
     const bookkeeper = await connect(bookkeeperToken);
     expect((await bookkeeper.listTools()).tools).toEqual([]);
-  });
-});
-
-describe("sb with modules", () => {
-  async function run(argv: string[], env: NodeJS.ProcessEnv) {
-    let stdout = "";
-    let stderr = "";
-    const code = await main(argv, {
-      env,
-      stdin: Readable.from([""]),
-      stdout: { write: (chunk) => (stdout += chunk) },
-      stderr: { write: (chunk) => (stderr += chunk) },
-    });
-    return { code, stdout, stderr };
-  }
-
-  it("offers no finance commands when finance is not listed", async () => {
-    const env = { SB_MODULES: "projects,tasks" };
-    const help = await run(["--help"], env);
-    expect(help.code).toBe(0);
-    expect(help.stdout).toContain("sb task list");
-    expect(help.stdout).toContain("sb notes write");
-    expect(help.stdout).not.toContain("sb finance");
-    expect(await run(["finance", "accounts"], env)).toMatchObject({
-      code: 2,
-      stderr: expect.stringContaining("Missing or unknown command."),
-    });
-    expect(await run(["finance", "--help"], env)).toMatchObject({ code: 2 });
-  });
-
-  it("lists every command when SB_MODULES is unset", async () => {
-    expect((await run(["--help"], {})).stdout).toContain("sb finance accounts");
-  });
-
-  it("rejects an unknown module id before connecting", async () => {
-    expect(await run(["status"], { SB_MODULES: "fnance" })).toMatchObject({
-      code: 3,
-      stderr: expect.stringContaining('unknown module "fnance"'),
-    });
   });
 });

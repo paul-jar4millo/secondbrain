@@ -47,47 +47,6 @@ function record(value: unknown): Result {
     : {};
 }
 
-const listColumns: Record<string, [label: string, field: string][]> = {
-  notes_list: [["Path", "path"]],
-  notes_search: [
-    ["Path", "path"],
-    ["Excerpt", "excerpt"],
-  ],
-  projects_list: [
-    ["ID", "id"],
-    ["Title", "title"],
-    ["Status", "status"],
-    ["Revision", "revision"],
-  ],
-  tasks_list: [
-    ["ID", "id"],
-    ["Title", "title"],
-    ["Status", "status"],
-    ["Project", "projectId"],
-    ["Due", "dueOn"],
-    ["Revision", "revision"],
-  ],
-  finance_accounts: [
-    ["ID", "id"],
-    ["Name", "name"],
-    ["Kind", "kind"],
-    ["Currency", "currency"],
-    ["Balance (minor)", "balanceMinor"],
-    ["Closed at", "closedAt"],
-  ],
-  finance_movements: [
-    ["ID", "id"],
-    ["Date", "effectiveOn"],
-    ["Kind", "kind"],
-    ["Debit", "debitAccountId"],
-    ["Credit", "creditAccountId"],
-    ["Currency", "currency"],
-    ["Amount (minor)", "amountMinor"],
-    ["Reverses", "reversesId"],
-    ["Memo", "memo"],
-  ],
-};
-
 function fields(result: Result) {
   return table(["Field", "Value"], Object.entries(result));
 }
@@ -131,21 +90,6 @@ function usageLines(usage: Result, now = Date.now()) {
 }
 
 export function formatResult(tool: string, result: Result) {
-  const columns = listColumns[tool];
-  if (columns && Array.isArray(result.items)) {
-    const rows = result.items.map((item) =>
-      columns.map(([, field]) => record(item)[field]),
-    );
-    const list = rows.length
-      ? table(
-          columns.map(([label]) => label),
-          rows,
-        )
-      : "No results.";
-    return typeof result.nextCursor === "string"
-      ? `${list}\n\nNext cursor: ${cell(result.nextCursor)}`
-      : list;
-  }
   if (tool === "status_get" || tool === "notes_sync_resume") {
     const { components, usage, ...summary } = result;
     const rows = Object.entries(record(components)).map(([name, item]) => {
@@ -174,10 +118,6 @@ export function formatResult(tool: string, result: Result) {
         ? ["", "Invalid model notes (left out of the brief):", ...invalid]
         : []),
     ].join("\n");
-  }
-  if (tool === "notes_read" && typeof result.markdown === "string") {
-    const { markdown, ...metadata } = result;
-    return `${fields(metadata)}\n\n${terminalMessage(markdown)}`;
   }
   return fields(result);
 }

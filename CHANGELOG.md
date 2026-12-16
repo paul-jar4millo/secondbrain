@@ -15,6 +15,14 @@ fixes (see [docs/engineering-practices.md](docs/engineering-practices.md#5-relea
   diff, and asks to approve, reject with a reason, skip or quit. An approval
   names the proposal (`a 3f2a`), so early or repeated input approves nothing.
 
+### Removed
+
+- **BREAKING:** `sb notes list`, `read`, `search` and `write`, and every
+  `sb project`, `sb task` and `sb finance` command. They repeated the MCP
+  tools, which stay the same: ask an agent, or call the tools from a script.
+  `sb` keeps `status`, `checkin`, `brief`, `inbox`, `model import`, `mcp` and
+  `notes sync resume`, and no longer reads `SB_MODULES`.
+
 ## [0.1.5] - 2026-12-16
 
 ### Added

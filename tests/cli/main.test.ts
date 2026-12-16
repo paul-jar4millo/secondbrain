@@ -132,8 +132,16 @@ async function run(
   return { code, stdout, stderr };
 }
 
-async function json(argv: string[], input?: string) {
-  const result = await run(["--json", ...argv], { input });
+/** Adds a note through the server's own store. */
+async function writeNote(path: string, markdown: string) {
+  await fixture?.runtime.notes?.writeWithCommit(path, markdown, {
+    author: { name: "CLI Fixture", email: "cli@example.invalid" },
+    expectedRevision: null,
+  });
+}
+
+async function json(argv: string[]) {
+  const result = await run(["--json", ...argv]);
   expect(result).toMatchObject({ code: 0, stderr: "" });
   return JSON.parse(result.stdout);
 }
@@ -190,80 +198,10 @@ it("records the weekly check-in by asking, or from --score, and shows it in stat
   });
 });
 
-it("lists, reads, searches and writes notes using content hashes", async () => {
-  const path = "cli note.md";
-  const markdown = "First line\r\nSecond line\n";
-  const created = await json(["notes", "write", path], markdown);
-  expect(created).toMatchObject({
-    path,
-    hash: expect.stringMatching(/^[a-f0-9]{64}$/),
-  });
-  expect(git(notes, "log", "-1", "--format=%an")).toBe("CLI Fixture");
-  const page = await json(["notes", "list", "--limit", "1"]);
-  expect(page).toMatchObject({
-    items: [{ path }],
-    nextCursor: expect.any(String),
-  });
-  expect(await json(["notes", "list", "--cursor", page.nextCursor])).toEqual({
-    items: [{ path: "fixture.md" }],
-    nextCursor: null,
-  });
-  expect((await run(["notes", "list", "--prefix", "cli"])).stdout).toContain(
-    path,
-  );
-  expect(await json(["notes", "read", path])).toEqual({
-    path,
-    markdown,
-    hash: created.hash,
-  });
-  expect((await run(["notes", "read", path])).stdout).toContain(
-    "First line\nSecond line",
-  );
-  expect(await json(["notes", "search", "Fixture"])).toMatchObject({
-    items: [
-      { path: "fixture.md", excerpt: expect.stringContaining("Fixture") },
-    ],
-  });
-
-  expect(
-    await run(["notes", "write", path], { input: "Duplicate" }),
-  ).toMatchObject({
-    code: 1,
-    stderr: expect.stringContaining("CONFLICT"),
-    stdout: "",
-  });
-  const source = join(root, "source.md");
-  await writeFile(source, "From file\n");
-  const updated = await json([
-    "notes",
-    "write",
-    path,
-    "--hash",
-    created.hash,
-    "--file",
-    source,
-  ]);
-  expect(updated.hash).not.toBe(created.hash);
-  expect((await json(["notes", "read", path])).markdown).toBe("From file\n");
-  expect(
-    await run(["notes", "write", path, "--hash", created.hash]),
-  ).toMatchObject({
-    code: 1,
-    stderr: expect.stringContaining("CONFLICT"),
-  });
-  expect(
-    await json(["notes", "write", path, "--hash", updated.hash], "From file\n"),
-  ).toEqual({
-    path,
-    hash: updated.hash,
-    commitOid: null,
-  });
-});
-
 it("prints the brief, filtered by tag, and the invalid model notes", async () => {
   const note = (statement: string, updated: string) =>
     `---\ntype: decision\nstatus: active\ntags: [database]\nupdated: ${updated}\ndecision: ${statement}\n---\n`;
-  await json(["notes", "write", "a.md"], note("Use SQLite", "2026-12-03"));
+  await writeNote("a.md", note("Use SQLite", "2026-12-03"));
   await writeFile(join(notes, "b.md"), note("Broken", "someday"));
   git(notes, "add", "b.md");
   git(
@@ -285,141 +223,6 @@ it("prints the brief, filtered by tag, and the invalid model notes", async () =>
   );
   expect(await json(["brief", "--query", "nothing like it"])).toMatchObject({
     included: 0,
-  });
-});
-
-it("lists, gets, creates and updates projects and tasks", async () => {
-  const project = await json([
-    "project",
-    "create",
-    "--title",
-    "Example project",
-    "--body",
-    "Project details",
-  ]);
-  const projectId = String(project.id);
-  expect(project).toMatchObject({
-    title: "Example project",
-    bodyMd: "Project details",
-    revision: 1,
-  });
-  expect(await json(["project", "get", projectId])).toEqual(project);
-  expect((await run(["project", "list", "--status", "active"])).stdout).toMatch(
-    /ID\s+Title\s+Status[\s\S]+Example project\s+active/,
-  );
-  expect(
-    await json([
-      "project",
-      "update",
-      projectId,
-      "--revision",
-      "1",
-      "--status",
-      "archived",
-    ]),
-  ).toMatchObject({
-    id: project.id,
-    status: "archived",
-    revision: 2,
-  });
-  expect(
-    await run([
-      "project",
-      "update",
-      projectId,
-      "--revision",
-      "1",
-      "--title",
-      "Stale",
-    ]),
-  ).toMatchObject({
-    code: 1,
-    stderr: expect.stringContaining("different revision"),
-  });
-  expect(await json(["project", "list", "--status", "archived"])).toMatchObject(
-    {
-      items: [{ id: project.id }],
-    },
-  );
-
-  const task = await json([
-    "task",
-    "create",
-    "--title",
-    "Example task",
-    "--body",
-    "Task details",
-    "--project-id",
-    projectId,
-    "--priority",
-    "--due-on",
-    "2027-01-15",
-    "--planned-on",
-    "2027-01-10",
-    "--recurrence",
-    "monthly",
-    "--recurrence-day",
-    "15",
-  ]);
-  const taskId = String(task.id);
-  expect(task).toMatchObject({
-    projectId: project.id,
-    priority: true,
-    status: "pending",
-    revision: 1,
-    bodyMd: "Task details",
-    dueOn: "2027-01-15",
-    plannedOn: "2027-01-10",
-    recurrence: "monthly",
-    recurrenceDay: 15,
-  });
-  expect(await json(["task", "get", taskId])).toEqual(task);
-  expect(
-    await json([
-      "task",
-      "list",
-      "--project-id",
-      projectId,
-      "--due-before",
-      "2027-01-15",
-      "--status",
-      "pending",
-    ]),
-  ).toMatchObject({
-    items: [{ id: task.id }],
-  });
-  expect((await run(["task", "list"])).stdout).toContain("Example task");
-  expect(
-    await json([
-      "task",
-      "update",
-      taskId,
-      "--revision",
-      "1",
-      "--status",
-      "done",
-      "--no-priority",
-      "--project-id",
-      "null",
-      "--due-on",
-      "null",
-      "--planned-on",
-      "null",
-      "--recurrence",
-      "null",
-      "--recurrence-day",
-      "null",
-    ]),
-  ).toMatchObject({
-    id: task.id,
-    projectId: null,
-    priority: false,
-    status: "done",
-    revision: 2,
-    dueOn: null,
-    plannedOn: null,
-    recurrence: null,
-    recurrenceDay: null,
   });
 });
 
@@ -471,8 +274,8 @@ function startProxy(argv: string[], config: NodeJS.ProcessEnv = env) {
 }
 
 it("relays the whole protocol over stdio with the given role token", async () => {
-  await json(
-    ["notes", "write", "principle.md"],
+  await writeNote(
+    "principle.md",
     "---\ntype: principle\nstatus: active\ntags: []\nupdated: 2026-12-03\nprinciple: Prefer boring technology\n---\n",
   );
   // SB_MCP_TOKEN_FILE holds the owner token; the proxy must not use it.
@@ -575,39 +378,46 @@ it("answers with a JSON-RPC error when the server cannot be reached", async () =
   expect(await proxy.exit).toBe(0);
 });
 
-it("prints help and rejects invalid usage before connecting", async () => {
+it("prints help on one screen and rejects invalid usage before connecting", async () => {
+  const { stdout } = await run(["--help"], { config: {} });
+  for (const command of [
+    "sb status",
+    "sb checkin",
+    "sb brief",
+    "sb notes sync resume",
+    "sb inbox",
+    "sb model import",
+    "sb mcp",
+  ]) {
+    expect(stdout).toContain(command);
+  }
+  expect(stdout.split("\n").length).toBeLessThanOrEqual(24);
   for (const args of [
-    ["--help"],
     ["notes", "--help"],
-    ["notes", "write", "--help"],
+    ["notes", "sync", "resume", "--help"],
   ]) {
     expect(await run(args, { config: {} })).toMatchObject({
       code: 0,
-      stdout: expect.stringContaining("sb notes write"),
+      stdout: expect.stringContaining("sb notes sync resume"),
       stderr: "",
     });
   }
   for (const args of [
     [],
-    ["task", "run", "1"],
-    ["notes", "delete", "fixture.md"],
-    ["notes", "write", "fixture.md", "--file"],
-    ["notes", "write", "fixture.md", "--file", ""],
-    ["notes", "write", "fixture.md", "--file", "   "],
-    ["notes", "write", "fixture.md", "--revision", "null"],
-    ["notes", "list", "--limit", "101"],
-    ["project", "create", "--title", ""],
-    ["task", "get", "1.0"],
-    ["task", "get", "1", "2"],
-    ["task", "update", "1", "--revision", "1"],
-    ["task", "create", "--title", "Task", "--due-on", "2027-02-30"],
-    ["status", "--file", "unused"],
-    ["status", "--no-help", "--help"],
-    ["notes", "list", "--no-json"],
-    ["status", "--no-priority"],
+    // Agents use the MCP tools for these; the owner's CLI dropped them.
+    ["notes", "read", "fixture.md"],
+    ["notes", "write", "fixture.md"],
+    ["project", "list"],
+    ["task", "list"],
+    ["finance", "accounts"],
+    ["status", "extra"],
     ["status", "extra", "--help"],
-    ["status", "--file", "unused", "--help"],
-    ["notes", "--file", "unused", "--help"],
+    ["status", "--file", "unused"],
+    ["status", "--score", "4"],
+    ["status", "--no-help", "--help"],
+    ["checkin", "--score"],
+    ["checkin", "--score", "4.5"],
+    ["checkin", "--score", ""],
   ]) {
     expect(await run(args, { config: {} }), args.join(" ")).toMatchObject({
       code: 2,
@@ -615,61 +425,6 @@ it("prints help and rejects invalid usage before connecting", async () => {
       stdout: "",
     });
   }
-  expect(
-    await run(
-      ["notes", "write", "fixture.md", "--file", join(root, "absent.md")],
-      { config: {} },
-    ),
-  ).toMatchObject({
-    code: 2,
-    stderr: expect.stringContaining("--file"),
-  });
-});
-
-it("identifies invalid operands and flags by their CLI names", async () => {
-  const cases: [string[], string][] = [
-    [["notes", "write", "fixture.md", "--hash", "invalid"], "--hash"],
-    [["project", "update", "1", "--title", "Updated"], "--revision"],
-    [["task", "list", "--project-id", "invalid"], "--project-id"],
-    [["task", "create", "--title", "Task", "--due-on", "invalid"], "--due-on"],
-    [["task", "get", "invalid"], "<id>"],
-    [
-      ["task", "create", "--title", "Task", "--recurrence-day", "invalid"],
-      "--recurrence-day",
-    ],
-  ];
-  for (const [args, label] of cases) {
-    const result = await run(args, { config: {} });
-    expect(result).toMatchObject({
-      code: 2,
-      stderr: expect.stringContaining(label),
-    });
-    expect(result.stderr).not.toMatch(
-      /expectedHash|expectedRevision|projectId|dueOn/,
-    );
-  }
-});
-
-it("preserves Markdown tabs and escapes other control characters in terminal output", async () => {
-  const markdown = "First\r\n\tSecond\u001b\u202e\rThird\n";
-  const path = "terminal-output.md";
-  await json(["notes", "write", path, "--hash", "null"], markdown);
-  expect((await run(["notes", "read", path])).stdout).toContain(
-    "First\n\tSecond\\u001b\\u202e\\u000dThird\n",
-  );
-  expect((await json(["notes", "read", path])).markdown).toBe(markdown);
-
-  const project = await json([
-    "project",
-    "create",
-    "--title",
-    "Formatting",
-    "--body",
-    markdown,
-  ]);
-  expect((await run(["project", "get", String(project.id)])).stdout).toContain(
-    "First\\n\\u0009Second\\u001b\\u202e\\u000dThird\\n",
-  );
 });
 
 it("reports configuration, connection and auth errors without printing credentials", async () => {
@@ -781,212 +536,9 @@ it("keeps the command result when closing the client fails", async () => {
       throw new Error("Cleanup failed");
     });
   try {
-    expect(await run(["notes", "read", "does-not-exist.md"])).toMatchObject({
-      code: 1,
-      stderr: expect.stringContaining("Note was not found"),
-    });
+    expect(await run(["status"])).toMatchObject({ code: 0, stderr: "" });
+    expect(closeSpy).toHaveBeenCalled();
   } finally {
     closeSpy.mockRestore();
-  }
-});
-
-it("creates and closes accounts, lists balances and movements, and records idempotently", async () => {
-  async function create(name: string, kind: string) {
-    return json([
-      "finance",
-      "account",
-      "create",
-      "--name",
-      name,
-      "--kind",
-      kind,
-      "--currency",
-      "KWD",
-      "--idempotency-key",
-      name,
-    ]);
-  }
-  const cash = await create("Cash", "asset");
-  const equity = await create("Equity", "equity");
-  const closeable = await create("Unused", "asset");
-  const base = [
-    "finance",
-    "record",
-    "--kind",
-    "opening",
-    "--currency",
-    "KWD",
-    "--debit-account-id",
-    String(cash.id),
-    "--credit-account-id",
-    String(equity.id),
-    "--effective-on",
-    "2099-01-02",
-    "--memo",
-    "Opening fixture",
-    "--idempotency-key",
-    "opening",
-  ];
-  const posted = await json([...base, "--amount", "9007199254740.993"]);
-  expect(posted).toMatchObject({
-    amountMinor: "9007199254740993",
-    memo: "Opening fixture",
-  });
-  expect(await json([...base, "--amount-minor", "9007199254740993"])).toEqual(
-    posted,
-  );
-  expect(await run([...base, "--amount", "1.0001"])).toMatchObject({
-    code: 2,
-    stderr: expect.stringMatching(/--amount.*3/),
-  });
-  expect(
-    await run([...base, "--amount", "9223372036854775.808"]),
-  ).toMatchObject({
-    code: 2,
-    stderr: expect.stringMatching(/--amount\..*64 bits/),
-  });
-  expect(
-    await run([...base, "--amount", "1", "--amount-minor", "1"]),
-  ).toMatchObject({
-    code: 2,
-    stderr: expect.stringContaining("--amount-minor"),
-  });
-  expect(await run([...base, "--amount", "1"])).toMatchObject({
-    code: 1,
-    stderr: expect.stringContaining("CONFLICT"),
-  });
-
-  const accountList = ["finance", "accounts", "--as-of", "2099-01-02"];
-  const page = await json([...accountList, "--limit", "1"]);
-  expect(page).toMatchObject({
-    items: [{ id: cash.id, balanceMinor: "9007199254740993" }],
-    nextCursor: expect.any(String),
-  });
-  expect(
-    await json([...accountList, "--limit", "1", "--cursor", page.nextCursor]),
-  ).toMatchObject({
-    items: [{ id: equity.id }],
-  });
-  expect(
-    await json(["finance", "accounts", "--as-of", "2099-01-01"]),
-  ).toMatchObject({
-    items: expect.arrayContaining([
-      expect.objectContaining({ id: cash.id, balanceMinor: "0" }),
-    ]),
-  });
-  expect((await run(accountList)).stdout).toMatch(
-    /Balance \(minor\)[\s\S]+Cash.*9007199254740993/,
-  );
-
-  const reversal = await json([
-    "finance",
-    "record",
-    "--kind",
-    "reversal",
-    "--reverses-id",
-    String(posted.id),
-    "--effective-on",
-    "2099-01-03",
-    "--idempotency-key",
-    "correction",
-  ]);
-  expect(reversal).toMatchObject({
-    reversesId: posted.id,
-    creditAccountId: cash.id,
-  });
-  const movements = [
-    "finance",
-    "movements",
-    "--account",
-    String(cash.id),
-    "--from",
-    "2099-01-01",
-    "--to",
-    "2099-01-02",
-  ];
-  expect(await json(movements)).toEqual({ items: [posted], nextCursor: null });
-  expect((await run(movements)).stdout).toMatch(
-    /Amount \(minor\)[\s\S]+opening/,
-  );
-  expect(
-    await json([
-      "finance",
-      "account",
-      "close",
-      String(closeable.id),
-      "--idempotency-key",
-      "close-unused",
-    ]),
-  ).toMatchObject({ id: closeable.id, closedAt: expect.any(Number) });
-});
-
-it("explains finance amount, currency and date-range mistakes precisely", async () => {
-  const record = (...flags: string[]) => [
-    "finance",
-    "record",
-    "--kind",
-    "opening",
-    "--debit-account-id",
-    "1",
-    "--credit-account-id",
-    "2",
-    "--effective-on",
-    "2099-01-02",
-    "--idempotency-key",
-    "precision",
-    ...flags,
-  ];
-  const cases: [string[], RegExp][] = [
-    [
-      record("--currency", "MXN", "--amount", "0"),
-      /^--amount must be a positive decimal string\.$/m,
-    ],
-    [
-      record("--currency", "MXN", "--amount", "0.00"),
-      /^--amount must be a positive decimal string\.$/m,
-    ],
-    [
-      record("--currency", "MXN", "--amount", "100000000000000000.00"),
-      /Invalid --amount\..*fits 64 bits/,
-    ],
-    [
-      record("--currency", "MXN", "--amount-minor", "10000000000000000000"),
-      /Invalid --amount-minor\..*fits 64 bits/,
-    ],
-    [
-      record("--currency", "mxn", "--amount", "10"),
-      /Invalid --currency\..*three-letter uppercase/,
-    ],
-    [
-      record("--currency", "US", "--amount", "10"),
-      /Invalid --currency\..*three-letter uppercase/,
-    ],
-    [
-      record("--currency", "XXX", "--amount", "10"),
-      /Use --amount-minor for other codes/,
-    ],
-    [
-      record("--currency", "MXN"),
-      /Invalid --amount or --amount-minor\. Required/,
-    ],
-    [
-      ["finance", "movements", "--from", "invalid", "--to", "2026-11-23"],
-      /Invalid --from\./,
-    ],
-    [
-      ["finance", "movements", "--from", "2026-11-23", "--to", "2026-02-30"],
-      /Invalid --to\./,
-    ],
-    [
-      ["finance", "movements", "--from", "2026-11-23", "--to", "2026-11-22"],
-      /^--from must be on or before --to\.$/m,
-    ],
-  ];
-  for (const [args, message] of cases) {
-    const result = await run(args, { config: {} });
-    expect(result, args.join(" ")).toMatchObject({
-      code: 2,
-      stderr: expect.stringMatching(message),
-    });
   }
 });

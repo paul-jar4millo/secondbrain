@@ -1,7 +1,5 @@
 #!/usr/bin/env node
-import { readFile } from "node:fs/promises";
 import { createInterface } from "node:readline/promises";
-import { text } from "node:stream/consumers";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import {
   type StreamableHTTPClientTransport,
@@ -13,8 +11,7 @@ import {
   McpError,
 } from "@modelcontextprotocol/sdk/types.js";
 import { VERSION } from "../index.js";
-import { type ModuleId, parseModuleList } from "../modules/ids.js";
-import { CHECKIN_QUESTION, commandsFor, parseCommand } from "./commands.js";
+import { CHECKIN_QUESTION, parseCommand } from "./commands.js";
 import {
   type CliIO,
   endpointFrom,
@@ -153,15 +150,7 @@ export async function main(
       return fail(1, "The inbox request failed.");
     }
   }
-  // Commands of modules left out of SB_MODULES are not offered (ADR-0016).
-  let modules: ModuleId[];
-  try {
-    modules = parseModuleList(io.env.SB_MODULES);
-  } catch (error) {
-    return fail(3, `Invalid SB_MODULES: ${(error as Error).message}.`);
-  }
   // Many calls from local files, so it runs outside the one-tool table.
-  // Proposals are core (ADR-0016), so no SB_MODULES value turns it off.
   if (isModelImport(argv)) {
     return runModelImport(argv, io, (work) =>
       withServer(io, fail, (client) =>
@@ -171,7 +160,7 @@ export async function main(
   }
   let invocation: ReturnType<typeof parseCommand>;
   try {
-    invocation = parseCommand(argv, commandsFor(modules));
+    invocation = parseCommand(argv);
   } catch (error) {
     return fail(2, `${(error as Error).message}\nSee sb --help for usage.`);
   }
@@ -179,25 +168,11 @@ export async function main(
     io.stdout.write(invocation.help);
     return 0;
   }
-  const { tool, args, json, file } = invocation;
+  const { tool, args, json } = invocation;
   const writeResult = (name: string, data: ToolResult) => {
     const output = json ? JSON.stringify(data) : formatResult(name, data);
     io.stdout.write(output.endsWith("\n") ? output : `${output}\n`);
   };
-  if (tool === "notes_write") {
-    try {
-      args.markdown =
-        file === undefined
-          ? await text(io.stdin)
-          : await readFile(file, "utf8");
-    } catch {
-      const source = file === undefined ? "stdin" : "--file";
-      return fail(
-        2,
-        `Could not read note Markdown from ${source}. See sb notes write --help.`,
-      );
-    }
-  }
   // Asked after the configuration checks, so a setup error never costs
   // the owner an answer they already typed.
   const askScore = async () => {

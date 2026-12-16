@@ -53,9 +53,8 @@ A disabled module exposes no tools, and no credential holds its scopes: a
 roster may still list them, and the server logs that it ignores them, so
 turning a module off needs no roster change. The owner then no longer needs
 that module's scopes. Its tables stay in the database, empty or as they were,
-because migrations always run in one sequence. Set `SB_MODULES` where `sb`
-runs as well to hide the module's commands; without it, they answer
-`NOT_FOUND`.
+because migrations always run in one sequence. `sb` has no commands for these
+modules and does not read `SB_MODULES`.
 
 ## Tools and scopes
 

@@ -1,7 +1,6 @@
 /**
  * Built-in module ids (ADR-0016). Kept apart from the module definitions so
- * configuration and the CLI can validate `SB_MODULES` without loading the
- * tools.
+ * configuration can validate `SB_MODULES` without loading the tools.
  */
 export const moduleIds = [
   "notes",
