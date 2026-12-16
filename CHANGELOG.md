@@ -12,7 +12,8 @@ fixes (see [docs/engineering-practices.md](docs/engineering-practices.md#5-relea
 ### Added
 
 - `sb inbox review` goes through the pending proposals one by one, with the
-  diff, and asks to approve, reject with a reason, skip or quit.
+  diff, and asks to approve, reject with a reason, skip or quit. An approval
+  names the proposal (`a 3f2a`), so early or repeated input approves nothing.
 
 ## [0.1.5] - 2026-12-16
 

@@ -191,9 +191,9 @@ function render(item: InboxProposal, full = false): string {
     `  proposed by ${item.actor} at ${item.createdAt}`,
   ];
   if (item.source) {
-    lines.push(
-      `  source (claimed by agent, unverified): ${reveal(item.source)}`,
-    );
+    // One line, so a source cannot fake a second proposal or a diff.
+    const source = reveal(item.source).replace(/\s+/g, " ");
+    lines.push(`  source (claimed by agent, unverified): ${source}`);
   }
   if (item.status === "pending") {
     if (item.stale) {
@@ -231,8 +231,10 @@ function render(item: InboxProposal, full = false): string {
 /**
  * `sb inbox review`: one pass over the pending proposals, one decision each.
  * There is deliberately no "approve all": approving without reading would
- * defeat the gate (threat model T21). When the input ends, nothing more is
- * decided. Prompts go to stderr, like `sb checkin`.
+ * defeat the gate (threat model T21). An approval names the proposal, so a
+ * line typed or piped before the proposal was shown cannot approve it. When
+ * the input ends, nothing more is decided. Prompts go to stderr, like
+ * `sb checkin`.
  */
 async function review(request: Request, io: CliIO): Promise<0 | 1> {
   const items = await list(request, "pending");
@@ -255,9 +257,9 @@ async function review(request: Request, io: CliIO): Promise<0 | 1> {
   /** Asks until the proposal is settled; false ends the review. */
   const settle = async (item: InboxProposal): Promise<boolean> => {
     const path = `proposals/${encodeURIComponent(item.id)}`;
-    const choices = item.stale
-      ? "[r]eject, [s]kip or [q]uit?"
-      : "[a]pprove, [r]eject, [s]kip or [q]uit?";
+    const choices = terminalMessage(
+      `${reveal(item.path)}: ${item.stale ? "" : `"a ${item.id.slice(0, 4)}" to approve, `}[r]eject, [s]kip or [q]uit?`,
+    );
     for (;;) {
       const answer = (await ask(choices))?.toLowerCase();
       if (answer === undefined || answer === "q" || answer === "quit")
@@ -266,8 +268,15 @@ async function review(request: Request, io: CliIO): Promise<0 | 1> {
         count.skipped += 1;
         return true;
       }
-      if (!item.stale && (answer === "a" || answer === "approve")) {
-        await request("POST", `${path}/approve`, {});
+      const [, named] = /^a(?:pprove)?\s+([0-9a-f-]{4,})$/.exec(answer) ?? [];
+      if (!item.stale && named && item.id.startsWith(named)) {
+        // Send the text that was shown: the server may hold an owner edit
+        // from an approval that failed. A move has no text to send.
+        await request(
+          "POST",
+          `${path}/approve`,
+          item.fromPath ? {} : { markdown: item.markdown },
+        );
         count.approved += 1;
         say(`Applied ${short(item.id)}.`);
         return true;

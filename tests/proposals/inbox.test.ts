@@ -346,19 +346,25 @@ async function proposeAll(...names: string[]) {
 
 const statusOf = (id: string) => getProposal(live().db, id)?.status;
 
+/** The IDs in the order the inbox shows them. */
+async function shownOrder() {
+  const { items } = JSON.parse((await sb(["--json", "inbox"])).stdout);
+  return items.map(({ id }: { id: string }) => id) as string[];
+}
+
+const approval = (id: string | undefined) => `a ${id?.slice(0, 4)}\n`;
+
 it("reviews pending proposals one by one", async () => {
   const ids = await proposeAll("one", "two", "three", "four");
   // The inbox decides the order, so map answers to what is shown.
-  const order = JSON.parse((await sb(["--json", "inbox"])).stdout).items.map(
-    ({ id }: { id: string }) => id,
-  ) as string[];
+  const order = await shownOrder();
   expect([...order].sort()).toEqual([...ids].sort());
 
   const reviewed = await sb(
     ["inbox", "review"],
     ownerToken,
     // An unknown answer and an empty reason decide nothing and ask again.
-    "a\nyes\n\nr\n\nr\nNot my decision\ns\nq\n",
+    `${approval(order[0])}yes\n\nr\n\nr\nNot my decision\ns\nq\n`,
   );
   expect(reviewed.code).toBe(0);
   expect(order.map(statusOf)).toEqual([
@@ -376,8 +382,48 @@ it("reviews pending proposals one by one", async () => {
   expect(reviewed.stdout).toContain(
     "Approved 1, rejected 1, skipped 1, failed 0. Still pending: 2.",
   );
-  expect(reviewed.stderr).toContain("[a]pprove, [r]eject, [s]kip or [q]uit?");
+  expect(reviewed.stderr).toContain(
+    `"a ${order[0]?.slice(0, 4)}" to approve, [r]eject, [s]kip or [q]uit?`,
+  );
   expect(reviewed.stderr).toContain("A rejection needs a reason");
+});
+
+it("approves nothing from input that does not name the proposal", async () => {
+  await proposeAll("one", "two", "three");
+  const [first, second, third] = await shownOrder();
+  // As with `yes a | sb inbox review`.
+  await sb(["inbox", "review"], ownerToken, "a\n".repeat(20));
+  // A reason pasted as two lines, and one approval sent twice.
+  await sb(
+    ["inbox", "review"],
+    ownerToken,
+    `r\nFirst line\na\n${approval(second)}${approval(second)}`,
+  );
+  expect([first, second, third].map((id) => statusOf(id as string))).toEqual([
+    "rejected",
+    "applied",
+    "pending",
+  ]);
+});
+
+it("applies the text it showed, not an edit from a failed approval", async () => {
+  const id = await propose(decision("Use SQLite for one-user apps"));
+  const edited = join(root, "edited.md");
+  await writeFile(edited, decision("Edit that was not shown"));
+  const write = vi
+    .spyOn(live().notes, "writeWithCommit")
+    .mockRejectedValueOnce(
+      Object.assign(new Error("changed"), { code: "CONFLICT" }),
+    );
+  const failed = await sb(["inbox", "approve", id, "--file", edited]);
+  write.mockRestore();
+  expect(failed.code).toBe(1);
+  expect(statusOf(id)).toBe("pending");
+  await sb(["inbox", "review"], ownerToken, approval(id));
+  expect(statusOf(id)).toBe("applied");
+  expect(await readFile(join(notesDir, path), "utf8")).toBe(
+    decision("Use SQLite for one-user apps"),
+  );
 });
 
 it("decides nothing more when the review input ends", async () => {
@@ -400,9 +446,9 @@ it("offers no approval for a stale proposal in a review", async () => {
     author: gitAuthor,
     expectedRevision: null,
   });
-  const tried = await sb(["inbox", "review"], ownerToken, "a\ns\n");
+  const tried = await sb(["inbox", "review"], ownerToken, `${approval(id)}s\n`);
   expect(tried.stdout).toContain("STALE");
-  expect(tried.stderr).not.toContain("[a]pprove");
+  expect(tried.stderr).not.toContain("to approve");
   expect(tried.stdout).toContain("Approved 0, rejected 0, skipped 1");
   expect(statusOf(id)).toBe("pending");
   await sb(["inbox", "review"], ownerToken, "r\nOutdated\n");
@@ -411,6 +457,7 @@ it("offers no approval for a stale proposal in a review", async () => {
 
 it("goes on with the review when the server refuses one decision", async () => {
   await proposeAll("one", "two");
+  const [first, second] = await shownOrder();
   const { notes } = live();
   // A note that changes between the listing and the answer.
   const write = vi
@@ -418,7 +465,11 @@ it("goes on with the review when the server refuses one decision", async () => {
     .mockRejectedValueOnce(
       Object.assign(new Error("changed"), { code: "CONFLICT" }),
     );
-  const reviewed = await sb(["inbox", "review"], ownerToken, "a\na\n");
+  const reviewed = await sb(
+    ["inbox", "review"],
+    ownerToken,
+    approval(first) + approval(second),
+  );
   write.mockRestore();
   expect(reviewed.stdout).toContain(
     "Approved 1, rejected 0, skipped 0, failed 1",

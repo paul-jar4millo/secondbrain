@@ -85,7 +85,9 @@ note would hide. `sb inbox show` prints the whole proposed text. The
 `source` line is the agent's own claim; nothing checks it.
 
 `sb inbox review` shows each pending proposal with its diff and asks whether
-to approve, reject (with a reason), skip or quit. A `STALE` one can only be
+to approve, reject (with a reason), skip or quit. To approve, type `a` and
+the first characters of its ID, such as `a 3f2a`, so an answer typed before
+the proposal is on screen cannot approve it. A `STALE` one can only be
 rejected or skipped. If the input ends, nothing more is decided. It exits `1`
 when a decision was refused, for example because the note changed meanwhile.
 There is no "approve all" on purpose: approving without reading would remove
