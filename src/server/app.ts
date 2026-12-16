@@ -11,7 +11,11 @@ import {
 } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { VERSION } from "../index.js";
-import { INSTRUCTIONS_BRIEF_CHARS, instructionsFor } from "../mcp/brief.js";
+import {
+  INSTRUCTIONS_BRIEF_CHARS,
+  instructionsFor,
+  loadModel,
+} from "../mcp/brief.js";
 import type { ToolDependencies } from "../mcp/tools.js";
 import { handleMcp, jsonRpcError } from "../mcp/transport.js";
 import { enabledModules, moduleTools } from "../modules/index.js";
@@ -24,7 +28,7 @@ import {
 import { hostName, type ServerConfig } from "./config.js";
 import { type InboxNotes, registerInboxRoutes } from "./inbox-routes.js";
 import { createLogger } from "./logger.js";
-import { modelFrom, renderBrief } from "./model/brief.js";
+import { renderBrief } from "./model/brief.js";
 import { PROPOSALS_COMPONENT, rolesAtProposalCap } from "./proposals.js";
 import {
   NOTES_COMPONENT,
@@ -37,6 +41,8 @@ export const DEFAULT_BODY_LIMIT = 1_048_576;
 export const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 export const DEFAULT_CONNECTION_TIMEOUT_MS = 10_000;
 export const DEFAULT_KEEP_ALIVE_TIMEOUT_MS = 5_000;
+/** How long /status waits for the notes, which a running sync locks. */
+const BRIEF_COUNT_TIMEOUT_MS = 1_000;
 
 export const healthResponseSchema = z.object({
   status: z.literal("ok"),
@@ -180,16 +186,24 @@ export function buildApp(options: BuildAppOptions) {
   /**
    * How full the session brief is, so the owner notices an empty one. It is
    * not a health problem: a new install has no decisions yet. Left out when
-   * the notes cannot be read, which `notes` and `model` already report.
+   * the notes cannot be read, which degrades `model`, or when a sync holds
+   * them for too long: health must answer exactly then.
    */
   async function briefNow(caller: Credential) {
     const notes = options.mcp?.notes;
     if (!notes) return undefined;
+    let timer: NodeJS.Timeout | undefined;
     try {
-      const { included, omitted } = renderBrief(
-        modelFrom(await notes.view(caller.notesVisible).readAll()),
-        { maxChars: INSTRUCTIONS_BRIEF_CHARS },
-      );
+      const model = await Promise.race([
+        loadModel(notes.view(caller.notesVisible), caller, registry),
+        new Promise<undefined>((resolve) => {
+          timer = setTimeout(() => resolve(undefined), BRIEF_COUNT_TIMEOUT_MS);
+        }),
+      ]);
+      if (!model) return undefined;
+      const { included, omitted } = renderBrief(model, {
+        maxChars: INSTRUCTIONS_BRIEF_CHARS,
+      });
       return { included, omitted };
     } catch (error) {
       app.log.warn(
@@ -197,6 +211,8 @@ export function buildApp(options: BuildAppOptions) {
         "Could not count the notes in the session brief",
       );
       return undefined;
+    } finally {
+      clearTimeout(timer);
     }
   }
 

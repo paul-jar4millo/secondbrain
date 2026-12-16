@@ -75,4 +75,6 @@ Agents never see the `checkin_record` tool, so they cannot grade themselves.
 
 The metric never breaks the tools. If an event cannot be stored, the lookup
 still succeeds and the server logs a warning; if the summary cannot be
-computed, `/status` answers without `usage`.
+computed, `/status` answers without `usage`. While a sync holds the notes for
+more than a second, it answers without the session brief count; if the notes
+cannot be read, `model` is degraded (`brief_failed`).

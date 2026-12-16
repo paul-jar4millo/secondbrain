@@ -626,13 +626,22 @@ it("tells the owner how many notes the session brief holds", async () => {
   expect(brief.included + brief.omitted).toBe(12);
   expect(await call(owner, "status_get")).toMatchObject({ usage: { brief } });
 
-  // Health still answers when the notes cannot be read.
-  vi.spyOn(NotesStore.prototype, "readAll").mockRejectedValue(
-    new Error("synthetic failure"),
-  );
+  // Health still answers while a sync holds the notes, which is no failure.
+  const readAll = vi.spyOn(NotesStore.prototype, "readAll");
+  readAll.mockReturnValueOnce(new Promise(() => {}));
+  const busy = await status();
+  expect(busy.usage).toHaveProperty("usedDays");
+  expect(busy.usage).not.toHaveProperty("brief");
+  expect(busy.overall).toBe("ok");
+
+  // A failed read shows on /status, not only in a log.
+  readAll.mockRejectedValue(new Error("synthetic failure"));
   const failed = await status();
-  expect(failed.usage).toHaveProperty("usedDays");
   expect(failed.usage).not.toHaveProperty("brief");
+  expect(failed.components.model).toMatchObject({
+    state: "degraded",
+    code: "brief_failed",
+  });
 });
 
 it("records the weekly check-in through an owner-only tool", async () => {
