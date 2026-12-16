@@ -45,8 +45,9 @@ flowchart LR
 - **Your notes are the source.** The search index is built from them and can
   be rebuilt at any time; the Markdown stays readable without SecondBrain.
 - **Agents ask, you change.** Agents read the model over MCP with a scoped
-  token. A change to a decision, a principle or a folder you protect arrives
-  as a proposal you approve; ordinary notes are saved as Git commits.
+  token. A change to an active decision or principle, or to a folder you
+  protect, arrives as a proposal you approve; ordinary notes are saved as Git
+  commits.
 - **Each agent sees only what it needs.** A coding session gets the
   decisions and principles that apply to it, not your finances.
 - **It runs where you are.** A local install on your own computer, or a server install if you want one.

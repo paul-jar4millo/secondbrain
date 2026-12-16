@@ -29,7 +29,7 @@ of each version, not in this file.
 | Principle | In practice |
 | --- | --- |
 | Daily use is the only measure of success | Every version has an adoption exit criterion. |
-| The owner stays in control | No decision or principle becomes active, and nothing in `01-core` changes, without the owner's approval. Agents save ordinary notes directly; Git keeps every version. |
+| The owner stays in control | No decision or principle becomes active without the owner's approval, and neither does any change in the folders the operator lists in `notesPropose` (`01-core` is recommended). Agents save ordinary notes directly; Git keeps every version. |
 | Each agent sees only what its task needs | Notes carry domain tags; health and finance stay out of a coding session unless asked. |
 | Don't rebuild a commodity | Session memory comes from tools built for it, note editing from any Markdown editor, chat from apps that already speak MCP. |
 | Runs where you are | A local install (one command on your own computer) and a server install (Docker) are both supported; the local install ships in v1.0. |
@@ -43,7 +43,7 @@ of each version, not in this file.
   (`sb checkin`). A served brief alone does not count, because a hook can
   serve one on every session.
 - **Guardrails** (must not get worse):
-  - zero active decisions or principles, and zero changes in `01-core`, written by an agent without the owner's approval;
+  - zero active decisions or principles, and zero changes in `notesPropose` folders, written by an agent without the owner's approval;
   - zero lost or corrupted notes (Git sync conflicts stop sync and show on `/status`);
   - no memory outside an agent's domains reaches its prompt (from v0.2);
   - restore from backup verified at least once per quarter.
@@ -253,7 +253,7 @@ with evidence from real use.
 | Knowledge map and derived decision graph (the former v0.3, #65) | Notes search and the brief already answer "what did I decide about X". |
 | Chat in the web app (#27, #29, #37, #40) | Claude and other apps already chat over MCP. |
 | Theme picker (#69) | Decoration for an app that is paused. |
-| In-session approval through MCP elicitation (#117) | It needs stateful sessions and trusts each client's UI; fewer proposals and `sb inbox review` solve the same friction. |
+| In-session approval through MCP elicitation (#117) | It needs stateful sessions and trusts each client's UI; fewer proposals (v0.1.4) and `sb inbox review` (v0.1.6) address the same friction. |
 
 Also not planned: a 3D interface (see the [postmortem](previous-version-postmortem.md)), a Bun runtime trial, remote MCP with OAuth 2.1: hosted clients use a
 static role token over a public edge ([ADR-0019](adr/0019-public-edge-for-hosted-clients.md)), and OAuth comes only if a needed client accepts nothing else.
