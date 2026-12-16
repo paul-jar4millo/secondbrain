@@ -10,6 +10,12 @@ owner's token only (agents may check health but not the metric or the score):
 - **Weekly check-in:** the owner's latest answer, from 1 to 5, to "Did my
   agents decide my way this week?", recorded with `sb checkin`.
 
+Next to them, **Session brief** counts the decisions and principles every
+session starts with, and the active ones that did not fit, as the owner's
+token sees them. `EMPTY` means agents start without knowing you: make a
+decision or principle active. It is not a health problem, so `overall` stays
+`ok`; a new install starts empty.
+
 The first is behaviour; the second is the outcome. Use both: an agent can
 read the memory every day and still ignore it, and good weeks can happen by
 chance.

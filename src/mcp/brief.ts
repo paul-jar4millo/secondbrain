@@ -14,7 +14,7 @@ const BRIEF_KEY = "brief";
 const NOTE_KEY = "note:";
 
 export const USAGE =
-  "SecondBrain holds a model of the user you are working with: the decisions they made and the principles they follow. Prefer choices consistent with it, and say when you deviate from it. Call brief_get for more of the model, filtered by tags or a query, and read a note with notes_read to see the reasons behind it.";
+  "SecondBrain holds a model of the user you are working with: the decisions they made and the principles they follow. Prefer choices consistent with it, and say when you deviate from it. Call brief_get for more of the model, filtered by tags or a query, and read a note with notes_read to see the reasons behind it. The brief is only a summary: when a task touches the user's life, work, projects or past decisions, look in their notes with notes_search before you answer, without waiting to be asked.";
 
 /**
  * Reads the model through the caller's view and reports its health. Invalid

@@ -9,6 +9,19 @@ fixes (see [docs/engineering-practices.md](docs/engineering-practices.md#5-relea
 
 ## [Unreleased]
 
+### Added
+
+- `/status`, `status_get` and `sb status` show the owner how many decisions
+  and principles the session brief holds and how many did not fit
+  (`usage.brief`), and say `EMPTY` when agents start without knowing them.
+  `overall` does not change.
+
+### Changed
+
+- The instructions agents receive at connect time tell them to search the
+  notes without being asked when a task touches the owner's life, work,
+  projects or past decisions.
+
 ## [0.1.4] - 2026-12-16
 
 ### Fixed

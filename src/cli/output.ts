@@ -107,10 +107,25 @@ function usageLines(usage: Result, now = Date.now()) {
     : `${cell(checkin.score)}/5 on ${cell(checkin.at).slice(0, 10)}${
         now - at > WEEK_MS ? ". Due again: run sb checkin." : ""
       }`;
+  // Older servers do not send it.
+  const { included, omitted } = record(usage.brief);
+  const briefLine =
+    typeof included !== "number"
+      ? []
+      : [
+          included === 0
+            ? "  Session brief:          EMPTY: agents start without knowing you"
+            : `  Session brief:          ${included} note${included === 1 ? "" : "s"}${
+                typeof omitted === "number" && omitted > 0
+                  ? `, ${omitted} left out (no room)`
+                  : ""
+              }`,
+        ];
   return [
     `Usage (days in ${cell(usage.timeZone)}):`,
     `  Agents used the memory: ${days(usage.usedDays)}`,
     `  Sessions with a brief:  ${days(usage.briefDays)}`,
+    ...briefLine,
     `  Weekly check-in:        ${score}`,
   ].join("\n");
 }

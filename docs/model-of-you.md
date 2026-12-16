@@ -59,7 +59,9 @@ editing them.
 Agents receive the model in two ways ([ADR-0014](adr/0014-brief-in-mcp-instructions.md)):
 
 - **At connect time.** The MCP `initialize` response carries short usage
-  instructions and a brief of about 400 tokens: active principles first,
+  instructions, which tell agents to search the notes without being asked
+  when a task touches the owner's life, work, projects or past decisions,
+  and a brief of about 400 tokens: active principles first,
   then active decisions, newest first, until the budget is full. MCP clients
   that support server instructions put it in the model's context, with no
   tool call.
